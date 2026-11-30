@@ -750,6 +750,16 @@ function overInvConfirm(l, inv, recv, ok) {
   document.body.appendChild(d);
   d.addEventListener('click', ev => { if (ev.target.closest('[data-oi-x]')) { d.remove(); return; } if (ev.target.closest('[data-oi-ok]')) { d.remove(); ok(); } });
 }
+function grnSplitRows(p, grp, inv, recv, rack) {
+  const idxs = grp.idxs || [grp.first]; let iLeft = r3(inv), rLeft = r3(recv); const out = [];
+  idxs.forEach(k => {
+    const pen = poLinePending(p, p.lines[k], k); const ti = r3(Math.min(pen, iLeft)), tr = r3(Math.min(pen, rLeft));
+    iLeft = r3(iLeft - ti); rLeft = r3(rLeft - tr);
+    out.push({ i: k, idxs: [k], inv: ti, recv: tr, rej: 0, rack: rack || '' });
+  });
+  const last = out[out.length - 1]; last.inv = r3(last.inv + iLeft); last.recv = r3(last.recv + rLeft);
+  return out.filter((r, n) => n === 0 || r.inv > 1e-9 || r.recv > 1e-9);
+}
 function grnDialog(p, k, done) {
   const l = p.lines[k]; const m = matBy(l.material) || {}; const grp = grnGroupOf(p, k); const pen = grp.pen;
   const iw = Store.get('inwards', GRN_UI.inw); const il = inwLineOf(iw, k, l.material);   // item-wise qty fixed at the gate
@@ -765,8 +775,8 @@ function grnDialog(p, k, done) {
     const inv = il ? num(il.inv_qty) : num($('[data-gd="inv"]', d).value), recv = num($('[data-gd="recv"]', d).value);
     if (inv <= 0) { $('#gdMsg', d).textContent = 'Enter the invoice qty.'; return; }
     if ($('[data-gd="recv"]', d).value === '' || recv < 0) { $('#gdMsg', d).textContent = 'Enter the received qty (0 or more).'; return; }
-    if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, () => done({ i: k, idxs: grp.idxs, inv, recv, rej: 0, rack: m.rack || '' })); return; }
-    d.remove(); done({ i: k, idxs: grp.idxs, inv, recv, rej: 0, rack: m.rack || '' });
+    if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, () => done(grnSplitRows(p, grp, inv, recv, m.rack || ''))); return; }
+    d.remove(); done(grnSplitRows(p, grp, inv, recv, m.rack || ''));
   });
   d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); if (ev.key === 'Enter') { ev.preventDefault(); $('[data-gd-ok]', d).click(); } });
 }
@@ -795,15 +805,13 @@ VIEWS.grn = {
       if (iw) {
         const tot = { inv: 0, rec: 0, rej: 0, short: 0, excess: 0, over: 0, grn: 0, total: 0 };
         const body = U.rows.map((r, n) => { const l = p.lines[r.i]; const mt = matBy(l.material) || {}; const pen = grnPen(p, r); const c = grnCalc(r, pen); Object.keys(tot).forEach(k => { tot[k] += c[k]; });
-          return '<tr data-gr="' + n + '"><td class="num">' + (n + 1) + '</td><td><b>' + esc(l.material) + '</b></td><td>' + esc(mt.name || '') + '</td><td>' + esc(l.uom || mt.uom || '') + '</td><td class="num">' + qtyFmt(pen) + '</td><td class="num">' + qtyFmt(c.inv) + '</td><td class="num">' + qtyFmt(c.rec) + '</td><td class="num late-txt">' + (c.short ? qtyFmt(c.short) : '') + '</td>' +
-            '<td><input class="qty" type="number" min="0" step="1" data-grrej value="' + (r.rej || '') + '"></td><td class="num"><b>' + qtyFmt(c.grn) + '</b></td><td class="num">' + (c.excess ? qtyFmt(c.excess) : '') + '</td><td class="num late-txt">' + (c.over ? qtyFmt(c.over) : '') + '</td><td class="num">' + qtyFmt(c.total) + '</td><td><input data-grrack value="' + esc(r.rack || '') + '" style="width:80px"></td><td><button class="btn ghost sm danger" data-act="gr-del" data-n="' + n + '">×</button></td></tr>' +
-            ((r.idxs || [r.i]).length > 1 || l.jc_no ? grnSplitLines(p, Object.assign({ r, l }, c)).map(s => { const j = s.jc_no ? jcBy(s.jc_no) : null; const jl = j ? (j.lines || []).find(x => norm(x.material) === norm(s.material)) : null; const resv = jl ? Math.max(0, Math.min(num(s.accepted), num(jl.required) - num(jl.reserved))) : 0;
-              return '<tr class="gr-sub"><td></td><td colspan="3" class="small">↳ <b>' + esc(s.jc_no || 'No job card') + '</b>' + (j ? ' · ' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') : '') + (j && typeof mtPlanDate === 'function' && mtPlanDate(j) ? ' · plan ' + fmtD(mtPlanDate(j)) : j ? ' · made ' + fmtD((j.at || '').slice(0, 10)) : '') + '</td><td class="num small">' + qtyFmt(s.po_pending) + '</td><td colspan="4" class="small muted">' + (jl ? 'required ' + qtyFmt(jl.required) + ' · reserved ' + qtyFmt(jl.reserved) : '') + '</td><td class="num small"><b>' + qtyFmt(s.accepted) + '</b></td><td colspan="2" class="small">' + (resv > 0 ? '<span class="ok-txt">reserve +' + qtyFmt(resv) + '</span>' : jl ? '<span class="muted">to free stock</span>' : '') + '</td><td colspan="3"></td></tr>'; }).join('') : ''); }).join('');
+          return '<tr data-gr="' + n + '"><td class="num">' + (n + 1) + '</td><td><b>' + esc(l.material) + '</b></td><td>' + esc(mt.name || '') + '</td><td>' + esc(l.uom || mt.uom || '') + '</td><td>' + (l.jc_no ? '<b>' + esc(l.jc_no) + '</b>' + (() => { const j = jcBy(l.jc_no); return j ? '<div class="small muted">' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') + '</div>' : ''; })() : '<span class="muted">No job card</span>') + '</td><td class="num">' + qtyFmt(pen) + '</td><td class="num">' + qtyFmt(c.inv) + '</td><td class="num">' + qtyFmt(c.rec) + '</td><td class="num late-txt">' + (c.short ? qtyFmt(c.short) : '') + '</td>' +
+            '<td><input class="qty" type="number" min="0" step="1" data-grrej value="' + (r.rej || '') + '"></td><td class="num"><b>' + qtyFmt(c.grn) + '</b></td><td class="num">' + (c.excess ? qtyFmt(c.excess) : '') + '</td><td class="num late-txt">' + (c.over ? qtyFmt(c.over) : '') + '</td><td class="num">' + qtyFmt(c.total) + '</td><td><input data-grrack value="' + esc(r.rack || '') + '" style="width:80px"></td><td><button class="btn ghost sm danger" data-act="gr-del" data-n="' + n + '">×</button></td></tr>'; }).join('');
         const match = U.rows.length && Math.abs(tot.total - num(iw.qty)) < 1e-6;
         const badRej = U.rows.some(r => { const c = grnCalc(r, grnPen(p, r)); return c.rej > c.avail + 1e-9; });
-        h += '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th class="num">Sr</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">PO Pending</th><th class="num">Invoice Qty</th><th class="num">Received Qty</th><th class="num">Short</th><th class="num">Reject</th><th class="num">GRN Qty</th><th class="num">Excess</th><th class="num">No invoice</th><th class="num">Total</th><th>Rack</th><th></th></tr>' +
-          (body || '<tr><td colspan="15" class="empty">Select an item</td></tr>') +
-          '<tr class="tt"><td></td><td colspan="4"><b>Grand Total</b></td><td class="num"><b>' + qtyFmt(tot.inv) + '</b></td><td class="num"><b>' + qtyFmt(tot.rec) + '</b></td><td class="num"><b>' + qtyFmt(tot.short) + '</b></td><td class="num"><b>' + qtyFmt(tot.rej) + '</b></td><td class="num"><b>' + qtyFmt(tot.grn) + '</b></td><td class="num"><b>' + qtyFmt(tot.excess) + '</b></td><td class="num"><b>' + qtyFmt(tot.over) + '</b></td><td class="num"><b>' + qtyFmt(tot.total) + '</b></td><td></td><td></td></tr></table></div>' +
+        h += '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th class="num">Sr</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th>Job Card</th><th class="num">PO Pending</th><th class="num">Invoice Qty</th><th class="num">Received Qty</th><th class="num">Short</th><th class="num">Reject</th><th class="num">GRN Qty</th><th class="num">Excess</th><th class="num">No invoice</th><th class="num">Total</th><th>Rack</th><th></th></tr>' +
+          (body || '<tr><td colspan="16" class="empty">Select an item</td></tr>') +
+          '<tr class="tt"><td></td><td colspan="5"><b>Grand Total</b></td><td class="num"><b>' + qtyFmt(tot.inv) + '</b></td><td class="num"><b>' + qtyFmt(tot.rec) + '</b></td><td class="num"><b>' + qtyFmt(tot.short) + '</b></td><td class="num"><b>' + qtyFmt(tot.rej) + '</b></td><td class="num"><b>' + qtyFmt(tot.grn) + '</b></td><td class="num"><b>' + qtyFmt(tot.excess) + '</b></td><td class="num"><b>' + qtyFmt(tot.over) + '</b></td><td class="num"><b>' + qtyFmt(tot.total) + '</b></td><td></td><td></td></tr></table></div>' +
           (tot.rej > 0 ? '<div class="row" style="margin-top:8px"><label style="flex:1">Reject Reason *<input id="grWhy" value="' + esc(U.why || '') + '"></label></div>' : '');
         h += '</div><div class="card-f"><span class="grn-no">GRN No: <b>' + (match && !badRej ? esc(iw.grn_no || '') : '—') + '</b></span><span class="small muted">Invoice Qty ' + qtyFmt(iw.qty) + ' · Total ' + qtyFmt(tot.total) + '</span><span class="grow"></span><button class="btn primary" data-act="grn-save"' + (match && !badRej ? '' : ' disabled') + '>Save GRN</button><span id="grnMsg" class="small">' + (badRej ? '<span class="late-txt">Reject is more than the qty received against the PO.</span>' : '') + '</span></div></div>';
       } else h += '</div></div>';
@@ -819,7 +827,7 @@ VIEWS.grn = {
       if (t.id === 'grVen') { Object.assign(U, { ven: t.value, po: '', inw: '', rows: [], why: '' }); VIEWS.grn.render(); }
       if (t.id === 'grPo') { Object.assign(U, { po: t.value, inw: '', rows: [], why: '' }); VIEWS.grn.render(); }
       if (t.id === 'grInv') { Object.assign(U, { inw: t.value, rows: [], why: '' }); VIEWS.grn.render(); }
-      if (t.id === 'grItem' && t.value !== '') { const k = +t.value; t.value = ''; grnDialog(p, k, r => { U.rows.push(r); VIEWS.grn.render(); }); }
+      if (t.id === 'grItem' && t.value !== '') { const k = +t.value; t.value = ''; grnDialog(p, k, rows => { U.rows.push(...rows); VIEWS.grn.render(); }); }
       const tr = t.closest && t.closest('tr[data-gr]');
       if (tr && t.dataset.grrej != null) { U.rows[+tr.dataset.gr].rej = Math.max(0, num(t.value)); VIEWS.grn.render(); }
     });
