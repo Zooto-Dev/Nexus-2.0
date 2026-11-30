@@ -74,7 +74,7 @@ function paRows() {
           if (got + 1e-9 >= num(l.qty)) { doneAt = ts(g.at || g.date); doneBy = g.by || ''; break; }
         }
         if (pen <= 1e-9 && !doneAt) { const g = grns[grns.length - 1]; doneAt = g ? ts(g.at || g.date) : ts(p.approved_at); doneBy = g ? g.by || '' : ''; }
-        add('inward', { ref: p.no + ' · ' + code, party: p.vendor, start: ts(p.approved_at), plan, actual: doneAt, by: doneAt ? doneBy : '', result: doneAt ? (nos.join(', ') || 'Received') : (rec > 0 ? qtyFmt(rec) + ' received · ' + qtyFmt(pen) + ' pending' : qtyFmt(pen) + ' pending') });
+        add('inward', { ref: p.no + ' · ' + code, party: p.vendor, start: ts(p.approved_at), plan, owners: p.created_by ? [doerOfName(p.created_by)] : [], actual: doneAt, by: doneAt ? doneBy : '', result: doneAt ? (nos.join(', ') || 'Received') : (rec > 0 ? qtyFmt(rec) + ' received · ' + qtyFmt(pen) + ' pending' : qtyFmt(pen) + ' pending') });
       });
     }
   });

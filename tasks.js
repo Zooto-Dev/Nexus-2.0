@@ -11,6 +11,8 @@ function actRules(k) { return ((settings().act_doer || {})[k] || []).filter(r =>
 function actDoer(r) {
   if (r.amend && (r.owners || []).length && r.owners[0]) return String(r.owners[0]).toUpperCase();
   if (r.k === 'swatch' && (r.owners || []).length) return doerOfName(r.owners[0]);
+  // Material Inwarding follows the person who raised the PO (the follow-up task is theirs too); Doer Setup is the fallback
+  if (r.k === 'inward' && (r.owners || []).length && r.owners[0]) return String(r.owners[0]).toUpperCase();
   const def = actRules(r.k).find(x => !x.field);
   if (def) return def.doer;
   if ((r.owners || []).length) return String(r.owners[0]).toUpperCase();
