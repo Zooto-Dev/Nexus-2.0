@@ -365,6 +365,7 @@ tr.moqrow td { background: #fff8e6; }
 @media(max-width:800px){.inwform{grid-template-columns:1fr}}
 .inwform .jckv td.k{white-space:nowrap;width:130px}.inwform .icphoto{display:inline-flex;flex-direction:row;align-items:center;gap:8px}.inwform .icphoto img{height:28px}
 #grnDate{width:160px}
+.tbl-wrap table tr.gr-sub td{background:var(--sub,#f6f9f9);border-top:0;padding-top:2px;padding-bottom:2px}
 .bomflat td,.bomflat th{white-space:nowrap}.bomflat tr.bomfirst td{border-top:2px solid var(--line,#cfdede)}
 .tbl-wrap table td,.tbl-wrap table th{white-space:nowrap}.tbl-wrap table tr.bomfirst td{border-top:2px solid var(--line,#cfdede)}
 .phico{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;color:#0e6a73;background:#eef6f7;cursor:pointer}
