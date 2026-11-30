@@ -106,6 +106,27 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
 
 // Booking at job card creation: whatever is free now, after every earlier job card's reservation, up to Required.
 // `lines` are the new job card's lines (not yet saved); the same item twice on the card books in order.
+// what is free for a new job card right now: stock − open requisitions − what other job cards hold
+function mtFreeNow(code) {
+  const k = norm(code); const A = mtAll();
+  const held = (A.byMat[k] || []).reduce((a, r) => a + r.resEff, 0);
+  return Math.max(0, r3(stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - held));
+}
+/* GRN against a PO line that names a job card: the accepted quantity is reserved for THAT job card at once,
+   up to what the line still needs. So material bought for ZF-0001 never becomes free stock for a later job card. */
+function mtReserveFromGrn(g) {
+  const out = []; const touched = new Map();
+  (g.lines || []).forEach(l => {
+    if (!l.jc_no || num(l.accepted) <= 1e-9) return;
+    const j = touched.get(norm(l.jc_no)) || jcBy(l.jc_no); if (!j || j.status === 'Closed') return;
+    const jl = (j.lines || []).find(x => norm(x.material) === norm(l.material)); if (!jl) return;
+    const add = r3(Math.max(0, Math.min(num(l.accepted), num(jl.required) - num(jl.reserved))));
+    if (add <= 1e-9) return;
+    jl.reserved = r3(num(jl.reserved) + add); touched.set(norm(j.no), j); out.push({ jc: j.no, material: l.material, add });
+  });
+  touched.forEach(j => { Store.put('job_cards', j); audit('jc.reserve', j.no, 'from GRN ' + g.no + ': ' + out.filter(x => x.jc === j.no).map(x => x.material + ' +' + qtyFmt(x.add)).join(', ')); });
+  return out;
+}
 function mtBookLines(lines) {
   const A = mtAll(); const used = {};
   lines.forEach(l => {

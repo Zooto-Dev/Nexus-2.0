@@ -850,7 +850,7 @@ function jcForm() {
     '<h2>Material Requirements BOM</h2><div class="toolbar"><a class="small" data-act="jcf-bomrow">+ Add</a><a class="small" data-act="jcf-paste">Bulk Paste</a><span id="jfBomTag" class="muted small"></span></div>' +
     '<div id="jfPasteBox" class="hidden" style="margin-bottom:6px"><textarea id="jfPaste" rows="5" class="mono" placeholder="PROCESS | SECTION | ITEM NAME | NORMS | SUPPLIER  (one row per line; separate with Tab or | — Excel/Sheets paste works directly. Item name alone also works.)"></textarea> <button class="btn sm" data-act="jcf-paste-go">Import</button></div>' +
     dlMat('dlMatJc') + dlVendor() +
-    '<div class="jcdoc"><table id="jfBom" class="jcbom"><tr class="hd"><th style="width:36px">Sr No</th><th style="width:100px">Process</th><th style="width:110px">Section</th><th style="width:120px">Item Category</th><th>Item Name</th><th style="width:90px">Item Code</th><th style="width:60px">Uom</th><th style="width:85px">Norms</th><th style="width:90px">Required Qty</th><th style="width:150px">Supplier</th><th style="width:26px"></th></tr></table></div>' +
+    '<div class="jcdoc"><table id="jfBom" class="jcbom"><tr class="hd"><th style="width:36px">Sr No</th><th style="width:100px">Process</th><th style="width:110px">Section</th><th style="width:120px">Item Category</th><th>Item Name</th><th style="width:90px">Item Code</th><th style="width:60px">Uom</th><th style="width:85px">Norms</th><th style="width:90px">Required Qty</th><th style="width:90px" title="Free stock right now — this much gets reserved for this job card on save">Free now</th><th style="width:150px">Supplier</th><th style="width:26px"></th></tr></table></div>' +
     '</div><div class="card-f"><button class="btn primary" data-save data-act="jc-save">Submit Job Card</button><button class="btn" data-act="jc-new">Close</button><span id="njMsg" class="small"></span></div></div>';
 }
 function jcfSizeRow(size, act, sp) {
@@ -908,7 +908,7 @@ function jcfBomRow(l) {
   return '<tr data-bomrow' + (z ? ' data-size="' + esc(z) + '"' : '') + '><td class="c" data-idx></td><td><input data-b="process" value="' + esc(l.process || '') + '"></td><td><input data-b="section" value="' + esc(l.section || '') + '"></td><td><input data-b="category" list="dlCatJc" value="' + esc(l.category || m.group || '') + '"></td>' +
     (z ? '<td><div class="jcnamecell"><input data-b="mat" list="dlMatJc" value="' + esc(m.name || l.material || '') + '"><span class="szbadge">Size ' + esc(z) + '</span></div></td>'
       : '<td><input data-b="mat" list="dlMatJc" value="' + esc(m.name || l.material || '') + '"></td>') + '<td class="c muted" data-b-code>' + esc(l.material || '') + '</td><td class="c muted" data-b-uom>' + esc(l.uom || m.uom || '') + '</td>' +
-    '<td><input data-b="norms" type="number" min="0" step="any" class="right" value="' + esc(l.norms || l.qty || '') + '"></td><td class="c" data-b-req>0</td><td>' + vendorSel('data-b="supplier"', l.supplier || '') + '</td><td class="c"><a data-act="jcf-bom-del" title="Remove">×</a></td></tr>';
+    '<td><input data-b="norms" type="number" min="0" step="any" class="right" value="' + esc(l.norms || l.qty || '') + '"></td><td class="c" data-b-req>0</td><td class="c" data-b-free></td><td>' + vendorSel('data-b="supplier"', l.supplier || '') + '</td><td class="c"><a data-act="jcf-bom-del" title="Remove">×</a></td></tr>';
 }
 // +2% extra on the TOTAL (rounded up once), shared over the sizes by largest remainder — not rounded up per size
 function jcExtraSplit(acts) {
@@ -993,7 +993,8 @@ function jcfRecalc() {
     const n = num($('[data-b="norms"]', tr).value);
     const z = tr.dataset.size;
     const basis = z ? ((zn.find(x => String(x.size) === String(z)) || {}).ext || 0) : ext;
-    $('[data-b-req]', tr).textContent = n && basis ? qtyFmt(Math.ceil(n * basis * 1000) / 1000) : '0';
+    const reqQ = n && basis ? qWhole(n * basis) : 0; $('[data-b-req]', tr).textContent = qtyFmt(reqQ);
+    const fc = $('[data-b-free]', tr); if (fc) { const mt = matBy($('[data-b="mat"]', tr).value); const fr = mt && typeof mtFreeNow === 'function' ? mtFreeNow(mt.code) : 0; fc.innerHTML = mt ? '<span class="' + (fr >= reqQ && reqQ > 0 ? 'ok-txt' : fr > 0 ? 'pend-txt' : 'late-txt') + '">' + qtyFmt(fr) + '</span>' : ''; }
   });
   jcfDecorate();
   return { act, ext };
@@ -1132,7 +1133,8 @@ ACTIONS['jc-save'] = () => {
   waSend('jc_created', j.id, false, { short: shortTxt });
   pptJcMail(j);   // the job card PDF and the packaging PPT go to the brand merchant together
   JC_UI.form = false; JCF = null;
-  flash(esc(j.no) + ' created — material requirement generated (' + lines.length + ' items, extra +2%). Swatch approval pending.' + (bomNote ? ' ' + bomNote : ''));
+  const full = lines.filter(l => num(l.reserved) + 1e-9 >= num(l.required)).length, part = lines.filter(l => num(l.reserved) > 1e-9 && num(l.reserved) + 1e-9 < num(l.required)).length;
+  flash(esc(j.no) + ' created — ' + lines.length + ' items (extra +2%). Reserved from stock: ' + full + ' in full, ' + part + ' in part, ' + (lines.length - full - part) + ' nothing (to order).' + (bomNote ? ' ' + bomNote : ''));
   VIEWS.jobcards.render();
 };
 /* An item changed or added on the job card goes onto the article's approved BOM at once, so the next job card
