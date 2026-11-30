@@ -180,6 +180,23 @@ function grnAcceptedOf(p, l, k) { return r3(grnLinesOf(p, l, k).reduce((a, x) =>
 // a line with GRNs is read from its GRNs; the stored figure only counts where no GRN exists (opening data)
 function recvOf(p, l, k) { return grnLinesOf(p, l, k).length ? grnRecvOf(p, l, k) : r3(l.received); }
 // pending on a line: nothing once it is short-closed; tiny decimal leftovers count as 0
+/* One item ordered against several job cards is several PO lines in the data (one per job card) but ONE row wherever a
+   person reads it: the PO document, invoice approval, GRN. poItemGroups merges the lines of one item; the lines inside a
+   group are ordered by who gets the material first — the earliest Line Plan date, then the job card made first. */
+function poLineOrder(p) {
+  const key = l => { const j = l.jc_no ? jcBy(l.jc_no) : null; if (!j) return '9999-99-99|9999'; const pl = typeof mtPlanDate === 'function' ? mtPlanDate(j) : ''; return (pl || '9999-99-99') + '|' + (j.at || '9999'); };
+  return (p.lines || []).map((l, k) => ({ k, l, o: key(l) })).sort((a, b) => a.o < b.o ? -1 : a.o > b.o ? 1 : a.k - b.k).map(x => x.k);
+}
+function poItemGroups(p, byRate) {
+  const order = poLineOrder(p); const groups = []; const by = {};
+  (p.lines || []).forEach((l, k) => {
+    const key = norm(l.material) + (byRate ? '|' + num(l.rate) + '|' + num(l.gst) + '|' + norm(l.uom || '') : '');
+    let g = by[key]; if (!g) { g = by[key] = { key, material: l.material, first: k, idxs: [], qty: 0, pen: 0, received: 0 }; groups.push(g); }
+    g.idxs.push(k); g.qty = r3(g.qty + num(l.qty)); g.pen = r3(g.pen + poLinePending(p, l, k)); g.received = r3(g.received + recvOf(p, l, k));
+  });
+  groups.forEach(g => { g.idxs.sort((a, b) => order.indexOf(a) - order.indexOf(b)); g.lines = g.idxs.map(k => p.lines[k]); g.jcs = Array.from(new Set(g.lines.map(l => l.jc_no).filter(Boolean))); });
+  return groups;
+}
 function poLinePending(p, l, k) { if (!l || l.closed) return 0; const v = r3(num(l.qty) - recvOf(p, l, k)); return v > 1e-6 ? v : 0; }
 function poPending(po) { return (po.lines || []).reduce((s, l, k) => s + poLinePending(po, l, k), 0); }
 function poStatus(po) {
