@@ -154,6 +154,7 @@ const kitChip = k => '<span class="st ' + ({ Planned: 'Pending', Built: 'Pending
 VIEWS.kits = {
   mod: 'production', render() {
     try { kitRun(); } catch (e) { console.error(e); }
+    if (KIT_UI.tab !== 'kits') return kitTabRender();
     const plan = kitCanPlan(), build = kitCanBuild();
     let list = kitAll().slice().sort((a, b) => a.at < b.at ? 1 : -1);
     if (KIT_UI.f === 'open') list = list.filter(k => KIT_OPEN.includes(k.status)); else if (KIT_UI.f === 'mine') list = list.filter(k => (build && k.status === 'Planned') || (plan && k.status === 'Built') || (build && k.status === 'Approved'));
@@ -161,7 +162,7 @@ VIEWS.kits = {
     const due = []; const horizon = ymdOf(new Date(Date.now() + KIT_LEAD_DAYS * 86400000));
     if (typeof mtOpenJcs === 'function') mtOpenJcs().forEach(j => kitProcesses(j).forEach(proc => { if (kitOf(j.no, proc)) return; const d = kitProdDate(j, proc); const rows = kitNeedRows(j, proc); if (!rows.length) return; due.push({ j, proc, d, rows, short: rows.filter(r => r.short > 1e-9), soon: d && d <= horizon }); }));
     due.sort((a, b) => (a.d || '9999') < (b.d || '9999') ? -1 : 1);
-    let h = '<div class="toolbar">' + seg('kitf', [{ v: 'mine', l: 'With me' }, { v: 'open', l: 'Open kits' }, { v: 'all', l: 'All' }], KIT_UI.f) + '<span class="grow"></span>' +
+    let h = '<div class="toolbar">' + kitTabs() + seg('kitf', [{ v: 'mine', l: 'With me' }, { v: 'open', l: 'Open kits' }, { v: 'all', l: 'All' }], KIT_UI.f) + '<span class="grow"></span>' +
       (plan ? '<button class="btn ' + (KIT_UI.form ? '' : 'primary') + '" data-act="kit-new">' + (KIT_UI.form ? 'Close' : '+ Digital kit') + '</button>' : '') + '</div>';
     if (KIT_UI.form && plan) {
       const jcs = (typeof mtOpenJcs === 'function' ? mtOpenJcs() : []).slice().sort((a, b) => String(a.no).localeCompare(String(b.no)));
@@ -194,7 +195,183 @@ VIEWS.kits = {
       '<div class="small muted">Made by ' + esc(o.by) + ' ' + fmtDT(o.at) + (o.built_at ? ' · built by ' + esc(o.built_by) + ' ' + fmtDT(o.built_at) : '') + (o.approved_at ? ' · approved by ' + esc(o.approved_by) + ' ' + fmtDT(o.approved_at) : '') + (o.issued_at ? ' · issued by ' + esc(o.issued_by) + ' ' + fmtDT(o.issued_at) + (o.picker ? ' to ' + esc(o.picker) : '') : '') + (o.broken_at ? ' · <span class="late-txt">broken by ' + esc(o.broken_by) + ' ' + fmtDT(o.broken_at) + ': ' + esc(o.broken_why) + '</span>' : '') + (o.sent_back ? ' · sent back: ' + esc(o.sent_back) : '') + '</div>' +
       '<div class="tbl-wrap" style="margin-top:8px"><table class="nofilter nopage"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Planned</th><th class="num">In kit</th></tr>' + (o.lines || []).map(l => '<tr><td><b>' + esc(l.material) + '</b></td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + qtyFmt(l.planned_qty != null ? l.planned_qty : l.qty) + '</td><td class="num' + (l.planned_qty != null && num(l.qty) < num(l.planned_qty) - 1e-9 ? ' late-txt' : '') + '"><b>' + qtyFmt(l.qty) + '</b></td></tr>').join('') + '</table></div></div></div>';
     const m = setMain(h);
-    onSeg(e => { if (e.target.dataset.seg === 'kitf') { KIT_UI.f = e.detail; VIEWS.kits.render(); } });
+    onSeg(e => { if (kitTabSeg(e)) return; if (e.target.dataset.seg === 'kitf') { KIT_UI.f = e.detail; VIEWS.kits.render(); } });
     m.addEventListener('change', e => { if (e.target.id === 'kitJc') { KIT_UI.jc = e.target.value; KIT_UI.proc = ''; VIEWS.kits.render(); } else if (e.target.id === 'kitProc') { KIT_UI.proc = e.target.value; VIEWS.kits.render(); } });
   }
 };
+
+/* ---------------- Full kit: reserve by date range, process-wise view, kit status ----------------
+   Reserve locks material to one job card: free stock first, then from job cards that are planned LATER
+   (the one that can wait longest gives up first). A job card planned earlier is never robbed.
+   Everything is written to the audit log, and the Store sees item · job card · process · quantity. */
+Object.assign(KIT_UI, { tab: 'kits', from: '', to: '', view: '', sel: [], q: '', np: false });
+
+const kitTabs = () => seg('kittab', [{ v: 'kits', l: 'Kits' }, { v: 'reserve', l: 'Reserve' }, { v: 'status', l: 'Kit status' }, { v: 'stock', l: 'Reserved stock' }], KIT_UI.tab);
+function kitTabSeg(e) { if (e.target.dataset.seg !== 'kittab') return false; KIT_UI.tab = e.detail; KIT_UI.view = ''; VIEWS.kits.render(); return true; }
+const kitDot = r => r.short <= 1e-9 ? '<span class="st Done">Full</span>' : (r.issued + r.reserved) > 1e-9 ? '<span class="st Pending">Part</span>' : '<span class="st Late">Short</span>';
+
+// one row per process + item of a job card, with what is already issued and locked
+function kitProcRows(j) {
+  const g = {};
+  (j.lines || []).forEach(l => {
+    const code = (matBy(l.material) || {}).code || l.material; if (!code) return;
+    const key = kitProcKey(l) + '|' + norm(code);
+    const r = g[key] || (g[key] = { process: kitProcKey(l), code, name: (matBy(l.material) || {}).name || '', uom: l.uom || (matBy(l.material) || {}).uom || '', required: 0, reserved: 0 });
+    r.required += num(l.required); r.reserved += num(l.reserved);
+  });
+  const rows = Object.values(g); const iss = {};
+  rows.forEach(r => { const k = norm(r.code); if (iss[k] == null) iss[k] = issuedToJc(j.no, r.code); const t = r3(Math.min(iss[k], r.required)); r.issued = t; iss[k] = r3(iss[k] - t); });
+  rows.forEach(r => { r.short = r3(Math.max(0, r.required - r.issued - r.reserved)); });
+  return rows;
+}
+function kitSum(j) { const rows = kitProcRows(j); return { rows, items: rows.length, full: rows.filter(r => r.short <= 1e-9).length, short: rows.filter(r => r.short > 1e-9).length }; }
+
+// what one Reserve click would lock: free stock first, then job cards planned after this one
+function kitResPlan(j) {
+  const A = mtAll(); const g = {};
+  (j.lines || []).forEach((l, li) => {
+    const code = (matBy(l.material) || {}).code || l.material; if (!code) return;
+    const k = norm(code); const r = g[k] || (g[k] = { code, uom: l.uom || (matBy(l.material) || {}).uom || '', idxs: [], required: 0, reserved: 0 });
+    r.idxs.push(li); r.required += num(l.required); r.reserved += num(l.reserved);
+  });
+  const mine = { j, plan: typeof mtPlanDate === 'function' ? mtPlanDate(j) : '' };
+  return Object.values(g).map(r => {
+    const k = norm(r.code);
+    const want = r3(Math.max(0, r.required - issuedToJc(j.no, r.code) - r.reserved));
+    const o = Object.assign(r, { want, fromFree: 0, from: [], add: 0, short: want });
+    if (want <= 1e-9) return o;
+    o.fromFree = r3(Math.min(want, Math.max(0, A.byMat[k] ? (A.free[k] || 0) : mtFreeNow(r.code))));
+    let left = r3(want - o.fromFree);
+    (A.byMat[k] || []).filter(x => norm(x.jc) !== norm(j.no) && x.resEff > 1e-9 && mtOrder(x, mine) > 0)
+      .sort((a, b) => mtOrder(b, a))
+      .forEach(d => { if (left <= 1e-9) return; const t = r3(Math.min(d.resEff, left)); if (t <= 1e-9) return; left = r3(left - t); o.from.push({ jc: d.jc, plan: d.plan, qty: t }); });
+    o.add = r3(o.fromFree + o.from.reduce((a, x) => a + x.qty, 0)); o.short = r3(want - o.add);
+    return o;
+  }).filter(r => r.want > 1e-9);
+}
+function kitResApply(j, plan) {
+  const log = [];
+  plan.filter(p => p.add > 1e-9).forEach(p => {
+    p.from.forEach(f => {
+      const d = jcBy(f.jc); if (!d) return; let need = f.qty;
+      for (let i = (d.lines || []).length - 1; i >= 0 && need > 1e-9; i--) {
+        const dl = d.lines[i]; if (norm((matBy(dl.material) || {}).code || dl.material) !== norm(p.code)) continue;
+        const cut = r3(Math.min(num(dl.reserved), need)); if (cut <= 1e-9) continue;
+        dl.reserved = r3(num(dl.reserved) - cut); need = r3(need - cut);
+      }
+      Store.put('job_cards', d); audit('jc.reserve', d.no, 'given to ' + j.no + ': ' + p.code + ' −' + qtyFmt(f.qty));
+    });
+    let add = p.add;
+    p.idxs.forEach(li => {
+      if (add <= 1e-9) return; const l = j.lines[li];
+      const t = r3(Math.min(Math.max(0, num(l.required) - num(l.reserved)), add));
+      if (t <= 1e-9) return; l.reserved = r3(num(l.reserved) + t); add = r3(add - t);
+    });
+    log.push(p.code + ' +' + qtyFmt(p.add) + (p.from.length ? ' (from ' + p.from.map(f => f.jc + ' ' + qtyFmt(f.qty)).join(', ') + ')' : ''));
+  });
+  j.kit_res_at = nowIso(); j.kit_res_by = ME.name; Store.put('job_cards', j);
+  audit('kit.reserve', j.no, log.join(' · ') || 'nothing to lock');
+  RES_CACHE.clear(); return log;
+}
+
+ACTIONS['kit-reserve'] = el => {
+  if (!kitCanPlan()) return; const j = jcBy(el.dataset.jc); if (!j) return;
+  const plan = kitResPlan(j); const can = plan.filter(p => p.add > 1e-9);
+  if (!can.length) { flash('Nothing more can be locked for ' + esc(j.no) + ' — no stock anywhere.'); return; }
+  const pull = can.filter(p => p.from.length);
+  const few = (L, n) => L.slice(0, n).join(', ') + (L.length > n ? ' + ' + (L.length - n) + ' more' : '');
+  const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') },
+    { k: 'b', l: 'Locking', type: 'static', value: few(can.map(p => p.code + ' ' + qtyFmt(p.add) + ' ' + p.uom), 8) }];
+  if (pull.length) f.push({ k: 'c', l: 'Taken from', type: 'static', value: few(pull.map(p => p.code + ': ' + p.from.map(x => x.jc + ' ' + qtyFmt(x.qty)).join(', ')), 8) });
+  const st = plan.filter(p => p.short > 1e-9);
+  if (st.length) f.push({ k: 'd', l: 'Still short', type: 'static', value: few(st.map(p => p.code + ' ' + qtyFmt(p.short) + ' ' + p.uom), 6) });
+  formDialog('Reserve material for ' + j.no, f, 'Reserve', () => {
+    kitResApply(j, plan); KIT_UI.view = j.no;
+    flash(can.length + ' item(s) locked to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : ''));
+    VIEWS.kits.render(); return '';
+  }, pull.length > 0);
+};
+ACTIONS['kit-res-view'] = el => { KIT_UI.view = KIT_UI.view === el.dataset.jc ? '' : el.dataset.jc; VIEWS.kits.render(); };
+ACTIONS['kit-sel-all'] = () => { KIT_UI.sel = kitStatJcs().map(j => j.no); VIEWS.kits.render(); };
+ACTIONS['kit-sel-none'] = () => { KIT_UI.sel = []; VIEWS.kits.render(); };
+
+function kitStatJcs() {
+  const q = norm(KIT_UI.q);
+  return (typeof mtOpenJcs === 'function' ? mtOpenJcs() : []).filter(j => !q || [j.no, j.article, j.colour, j.brand, j.order_no].some(x => norm(x || '').includes(q)))
+    .sort((a, b) => String(mtPlanDate(a) || '9999').localeCompare(String(mtPlanDate(b) || '9999')) || String(a.no).localeCompare(String(b.no)));
+}
+
+/* ---- Reserve tab: pick a date range, every job card planned in it, one Reserve button each ---- */
+function kitResHtml() {
+  const from = KIT_UI.from || todayYmd(), to = KIT_UI.to || ymdOf(new Date(Date.now() + 30 * 86400000));
+  const plan = kitCanPlan();
+  const jcs = (typeof mtOpenJcs === 'function' ? mtOpenJcs() : []).map(j => ({ j, d: mtPlanDate(j) })).filter(x => x.d && x.d >= from && x.d <= to).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : String(a.j.no).localeCompare(String(b.j.no)));
+  const unplanned = (typeof mtOpenJcs === 'function' ? mtOpenJcs() : []).filter(j => !mtPlanDate(j)).sort((a, b) => String(a.no).localeCompare(String(b.no)));
+  if (KIT_UI.np) unplanned.forEach(j => jcs.push({ j, d: '' }));
+  const noPlan = unplanned.length;
+  let h = '<div class="toolbar">' + kitTabs() + '<span class="grow"></span><span class="small">From</span> <input type="date" id="krFrom" value="' + esc(from) + '"> <span class="small">To</span> <input type="date" id="krTo" value="' + esc(to) + '"> <label class="small"><input type="checkbox" id="krNp"' + (KIT_UI.np ? ' checked' : '') + '> No plan date too</label></div>';
+  h += '<div class="tbl-wrap"><table><tr><th>Job Card</th><th>Brand</th><th>Article</th><th>Colour</th><th>Plan Date</th><th class="num">Items</th><th class="num">Full</th><th class="num">Short</th><th>Status</th><th></th></tr>' +
+    (jcs.length ? jcs.map(x => { const s = kitSum(x.j); const ok = s.short === 0;
+      return '<tr><td><b>' + esc(x.j.no) + '</b></td><td>' + esc(x.j.brand || '') + '</td><td>' + esc(x.j.article || '') + '</td><td>' + esc(x.j.colour || '') + '</td><td>' + (x.d ? fmtD(x.d) : '<span class="muted">—</span>') + '</td><td class="num">' + s.items + '</td><td class="num">' + s.full + '</td><td class="num">' + (s.short || '') + '</td>' +
+        '<td>' + (ok ? '<span class="st Done">Full kit</span>' : '<span class="st Late">' + s.short + ' short</span>') + '</td>' +
+        '<td class="nowrap">' + (plan && !ok ? '<button class="btn sm primary" data-act="kit-reserve" data-jc="' + esc(x.j.no) + '">Reserve</button> ' : '') +
+        '<button class="btn sm ghost" data-act="kit-res-view" data-jc="' + esc(x.j.no) + '">View</button></td></tr>'; }).join('')
+      : '<tr><td colspan="10" class="empty">No job card planned between ' + fmtD(from) + ' and ' + fmtD(to) + '</td></tr>') + '</table></div>';
+  if (noPlan && !KIT_UI.np) h += '<div class="small muted" style="margin-top:6px">' + noPlan + ' open job card(s) have no Line Plan date — tick "No plan date too" to list them.</div>';
+  const vj = KIT_UI.view ? jcBy(KIT_UI.view) : null;
+  if (vj) h += kitViewHtml(vj);
+  return h;
+}
+function kitViewHtml(j) {
+  const rows = kitProcRows(j).sort((a, b) => String(a.process).localeCompare(String(b.process)) || String(a.code).localeCompare(String(b.code)));
+  return '<div class="card" style="margin-top:12px"><div class="card-b"><h2 style="margin:0 0 4px">' + esc(j.no) + ' · ' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') + '</h2>' +
+    '<div class="small muted">Plan date ' + (mtPlanDate(j) ? fmtD(mtPlanDate(j)) : '—') + (j.kit_res_at ? ' · last reserved by ' + esc(j.kit_res_by || '') + ' ' + fmtDT(j.kit_res_at) : '') + '</div>' +
+    '<div class="tbl-wrap" style="margin-top:8px"><table class="nofilter nopage"><tr><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num">Short</th><th>Status</th></tr>' +
+    (rows.length ? rows.map(r => '<tr><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num"><b>' + qtyFmt(r.reserved) + '</b></td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('')
+      : '<tr><td colspan="9" class="empty">No BOM line</td></tr>') + '</table></div></div></div>';
+}
+
+/* ---- Kit status tab: tick any number of job cards, see every process and item, green or red ---- */
+function kitStatHtml() {
+  const list = kitStatJcs(); const sel = new Set(KIT_UI.sel.map(norm));
+  let h = '<div class="toolbar">' + kitTabs() + '<span class="grow"></span><input id="kitQ" placeholder="Find a job card…" value="' + esc(KIT_UI.q) + '" style="width:220px"> <button class="btn sm" data-act="kit-sel-all">Select all</button> <button class="btn sm ghost" data-act="kit-sel-none">Clear</button></div>';
+  h += '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th style="width:40px"></th><th>Job Card</th><th>Brand</th><th>Article</th><th>Colour</th><th>Plan Date</th><th class="num">Items</th><th>Status</th></tr>' +
+    (list.length ? list.map(j => { const s = kitSum(j);
+      return '<tr><td class="c"><input type="checkbox" data-kitsel="' + esc(j.no) + '"' + (sel.has(norm(j.no)) ? ' checked' : '') + '></td><td><b>' + esc(j.no) + '</b></td><td>' + esc(j.brand || '') + '</td><td>' + esc(j.article || '') + '</td><td>' + esc(j.colour || '') + '</td><td>' + (mtPlanDate(j) ? fmtD(mtPlanDate(j)) : '—') + '</td><td class="num">' + s.items + '</td><td>' + (s.short ? '<span class="st Late">' + s.short + ' short</span>' : '<span class="st Done">Full kit</span>') + '</td></tr>'; }).join('')
+      : '<tr><td colspan="8" class="empty">No open job card</td></tr>') + '</table></div>';
+  const picked = KIT_UI.sel.map(jcBy).filter(Boolean);
+  if (!picked.length) return h + '<div class="small muted" style="margin-top:10px">Tick the job cards above to see their full kit status.</div>';
+  const out = []; picked.forEach(j => kitProcRows(j).forEach(r => out.push(Object.assign({ jc: j.no, article: j.article || '', plan: mtPlanDate(j) }, r))));
+  out.sort((a, b) => String(a.jc).localeCompare(String(b.jc)) || String(a.process).localeCompare(String(b.process)) || String(a.code).localeCompare(String(b.code)));
+  const full = out.filter(r => r.short <= 1e-9).length;
+  h += '<div class="small" style="margin:12px 0 6px"><b>' + picked.length + '</b> job card(s) · <b>' + out.length + '</b> process-item line(s) · <span class="ok-txt">' + full + ' full</span> · <span class="late-txt">' + (out.length - full) + ' short</span></div>';
+  h += '<div class="tbl-wrap"><table><tr><th>Job Card</th><th>Article</th><th>Plan Date</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num">Short</th><th>Status</th></tr>' +
+    out.map(r => '<tr><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + (r.plan ? fmtD(r.plan) : '—') + '</td><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num">' + qtyFmt(r.reserved) + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('') + '</table></div>';
+  return h;
+}
+
+/* ---- Reserved stock tab: the Store's list — which job card holds how much of which item ---- */
+function kitStockHtml() {
+  const out = [];
+  (typeof mtOpenJcs === 'function' ? mtOpenJcs() : []).forEach(j => kitProcRows(j).forEach(r => { if (num(r.reserved) <= 1e-9) return; out.push({ jc: j.no, article: j.article || '', brand: j.brand || '', plan: mtPlanDate(j), process: r.process, code: r.code, name: r.name, uom: r.uom, reserved: r.reserved }); }));
+  out.sort((a, b) => String(a.code).localeCompare(String(b.code)) || String(a.plan || '9999').localeCompare(String(b.plan || '9999')) || String(a.jc).localeCompare(String(b.jc)));
+  const tot = {}; out.forEach(r => { tot[norm(r.code)] = r3((tot[norm(r.code)] || 0) + r.reserved); });
+  let h = '<div class="toolbar">' + kitTabs() + '<span class="grow"></span><span class="small muted">' + out.length + ' line(s) locked</span></div>';
+  h += '<div class="tbl-wrap"><table><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Stock</th><th class="num">Reserved (all)</th><th class="num">Free</th><th>Job Card</th><th>Brand</th><th>Article</th><th>Plan Date</th><th>Process</th><th class="num">Reserved</th></tr>' +
+    (out.length ? out.map(r => '<tr><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(stockOf(r.code)) + '</td><td class="num">' + qtyFmt(tot[norm(r.code)] || 0) + '</td><td class="num">' + qtyFmt(mtFreeNow(r.code)) + '</td><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.brand) + '</td><td>' + esc(r.article) + '</td><td>' + (r.plan ? fmtD(r.plan) : '—') + '</td><td>' + esc(r.process) + '</td><td class="num"><b>' + qtyFmt(r.reserved) + '</b></td></tr>').join('')
+      : '<tr><td colspan="12" class="empty">Nothing is reserved</td></tr>') + '</table></div>';
+  return h;
+}
+
+function kitTabRender() {
+  const m = setMain(KIT_UI.tab === 'reserve' ? kitResHtml() : KIT_UI.tab === 'status' ? kitStatHtml() : kitStockHtml());
+  onSeg(kitTabSeg);
+  m.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'krFrom') { KIT_UI.from = t.value; VIEWS.kits.render(); }
+    else if (t.id === 'krTo') { KIT_UI.to = t.value; VIEWS.kits.render(); }
+    else if (t.id === 'krNp') { KIT_UI.np = t.checked; VIEWS.kits.render(); }
+    else if (t.dataset.kitsel) { const no = t.dataset.kitsel; KIT_UI.sel = t.checked ? KIT_UI.sel.concat([no]) : KIT_UI.sel.filter(x => norm(x) !== norm(no)); VIEWS.kits.render(); }
+  });
+  let tm; m.addEventListener('input', e => { if (e.target.id !== 'kitQ') return; clearTimeout(tm); tm = setTimeout(() => { KIT_UI.q = e.target.value; VIEWS.kits.render(); const i = $('#kitQ'); if (i) { i.focus(); i.selectionStart = i.value.length; } }, 350); });
+}
