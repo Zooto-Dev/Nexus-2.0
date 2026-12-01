@@ -95,7 +95,7 @@ const reasonDialog = (title, okLabel, cb, danger) => formDialog(title, [{ k: 'wh
 /* ---- change log: every create / edit / delete is written to the audit log with who, when and what changed ---- */
 const SNAP = new Map();                       // col|id -> JSON of the last saved copy
 const NOLOG = new Set(['audit', 'mail_queue', 'wa_log', 'checklist_log']);
-const SKIP_KEYS = new Set(['updated_at', 'updated_by', 'created_at', 'created_by']);
+const SKIP_KEYS = new Set(['updated_at', 'updated_by', 'created_at', 'created_by', 'rev']);
 const SECRET_KEY = /pin|pwd|password|hash|secret/i;
 function snapAll() { SNAP.clear(); COLS.forEach(c => (DB[c] || []).forEach(d => SNAP.set(c + '|' + d.id, JSON.stringify(d)))); if (DB.settings) SNAP.set('settings|main', JSON.stringify(DB.settings)); }
 function shortVal(k, v) { if (SECRET_KEY.test(k)) return '•••'; if (v == null || v === '') return '—'; if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return fmtDT(v); const t = typeof v === 'object' ? JSON.stringify(v) : String(v); return t.length > 60 ? t.slice(0, 57) + '…' : t; }
@@ -146,6 +146,7 @@ const Store = {
     if (!doc.created_at) doc.created_at = now;
     if (!doc.created_by) doc.created_by = who;
     doc.updated_at = now; doc.updated_by = who;
+    doc.rev = (typeof doc.rev === 'number' && isFinite(doc.rev) ? doc.rev : 0) + 1;   // the copy this change was made from
     changeLog(col, doc, false);
     const list = DB[col] || (DB[col] = []);
     const i = list.findIndex(d => d.id === doc.id);
@@ -231,6 +232,7 @@ async function cloudWriteNow(col, doc, isDelete) {
         const live = Store.get(col, doc.id);
         if (live) { try { SYNC_BUSY = false; await cloudSync(); } catch (e2) { } const was = live.no; live.no = col === 'grns' ? reserveGrnNo() : fyNo('purchase_orders', 'PO', 3); Store.put(col, live); audit(col === 'grns' ? 'grn.renumber' : 'po.renumber', live.no, 'was ' + was + ' — the number was taken'); flash('Number ' + esc(was) + ' was taken — saved as ' + esc(live.no) + '.', 'err'); return; }
       }
+      if (/changed this a moment ago|out of date/i.test(e.message) && ['checklist', 'escalations', 'requirements'].includes(col)) { console.warn('version clash on an automatic record', col, doc.id); cloudReload(col, doc.id); return; }
       flash('Not saved — ' + esc(String(e.message).replace(/^NX:\s*/, '')), 'err'); cloudReload(col, doc.id); return;
     }
     // the database refused this row on its own rules: that is final, not a sign to sign in again
