@@ -206,9 +206,9 @@ VIEWS.kits = {
    Everything is written to the audit log, and the Store sees item · job card · process · quantity. */
 Object.assign(KIT_UI, { tab: 'kits', from: '', to: '', view: '', sel: [], q: '', np: false });
 
-const kitTabs = () => seg('kittab', [{ v: 'kits', l: 'Kits' }, { v: 'reserve', l: 'Reserve' }, { v: 'status', l: 'Kit status' }, { v: 'stock', l: 'Reserved stock' }], KIT_UI.tab);
+const kitTabs = () => seg('kittab', [{ v: 'kits', l: 'Kits' }, { v: 'reserve', l: 'Reserve' }, { v: 'status', l: 'Kit status' }, { v: 'stock', l: 'Reserved stock' }, { v: 'borrow', l: 'Borrow log' }], KIT_UI.tab);
 function kitTabSeg(e) { if (e.target.dataset.seg !== 'kittab') return false; KIT_UI.tab = e.detail; KIT_UI.view = ''; VIEWS.kits.render(); return true; }
-const kitDot = r => r.short <= 1e-9 ? '<span class="st Done">Full</span>' : (r.issued + r.reserved) > 1e-9 ? '<span class="st Pending">Part</span>' : '<span class="st Late">Short</span>';
+const kitDot = r => r.short <= 1e-9 ? '<span class="st Done">Full</span>' : num(r.lent) >= r.short - 1e-9 ? '<span class="st Pending">Lent out</span>' : (r.issued + r.reserved) > 1e-9 ? '<span class="st Pending">Part</span>' : '<span class="st Late">Short</span>';
 
 // one row per process + item of a job card, with what is already issued and locked
 function kitProcRows(j) {
@@ -221,7 +221,15 @@ function kitProcRows(j) {
   });
   const rows = Object.values(g); const iss = {};
   rows.forEach(r => { const k = norm(r.code); if (iss[k] == null) iss[k] = issuedToJc(j.no, r.code); const t = r3(Math.min(iss[k], r.required)); r.issued = t; iss[k] = r3(iss[k] - t); });
-  rows.forEach(r => { r.short = r3(Math.max(0, r.required - r.issued - r.reserved)); });
+  rows.forEach(r => {
+    const L = typeof brwLentOf === 'function' ? brwLentOf(j.no, r.code, r.process) : [];
+    r.lent = r3(L.reduce((a, b) => a + brwLeft(b), 0));
+    r.lentTo = Array.from(new Set(L.map(b => b.to_jc))).join(', ');
+    r.lentDue = L.map(b => b.po_expected).filter(Boolean).sort().pop() || '';
+    r.lentPo = Array.from(new Set(L.map(b => b.po_no).filter(Boolean))).join(', ');
+    r.borrowed = typeof brwOwes === 'function' ? r3(Math.min(brwOwes(j.no, r.code), r.reserved)) : 0;
+    r.short = r3(Math.max(0, r.required - r.issued - r.reserved));
+  });
   return rows;
 }
 function kitSum(j) { const rows = kitProcRows(j); return { rows, items: rows.length, full: rows.filter(r => r.short <= 1e-9).length, short: rows.filter(r => r.short > 1e-9).length }; }
@@ -234,40 +242,29 @@ function kitResPlan(j) {
     const k = norm(code); const r = g[k] || (g[k] = { code, uom: l.uom || (matBy(l.material) || {}).uom || '', idxs: [], required: 0, reserved: 0 });
     r.idxs.push(li); r.required += num(l.required); r.reserved += num(l.reserved);
   });
-  const mine = { j, plan: typeof mtPlanDate === 'function' ? mtPlanDate(j) : '' };
   return Object.values(g).map(r => {
     const k = norm(r.code);
     const want = r3(Math.max(0, r.required - issuedToJc(j.no, r.code) - r.reserved));
     const o = Object.assign(r, { want, fromFree: 0, from: [], add: 0, short: want });
     if (want <= 1e-9) return o;
     o.fromFree = r3(Math.min(want, Math.max(0, A.byMat[k] ? (A.free[k] || 0) : mtFreeNow(r.code))));
-    let left = r3(want - o.fromFree);
-    (A.byMat[k] || []).filter(x => norm(x.jc) !== norm(j.no) && x.resEff > 1e-9 && mtOrder(x, mine) > 0)
-      .sort((a, b) => mtOrder(b, a))
-      .forEach(d => { if (left <= 1e-9) return; const t = r3(Math.min(d.resEff, left)); if (t <= 1e-9) return; left = r3(left - t); o.from.push({ jc: d.jc, plan: d.plan, qty: t }); });
+    const left = r3(want - o.fromFree);
+    if (left > 1e-9 && typeof brwPlanFor === 'function') { const bp = brwPlanFor(j, r.code, left); o.from = bp.from; o.why = bp.why; o.cap = bp.cap; o.po = bp.po ? bp.po.p.no : ''; }
     o.add = r3(o.fromFree + o.from.reduce((a, x) => a + x.qty, 0)); o.short = r3(want - o.add);
     return o;
   }).filter(r => r.want > 1e-9);
 }
-function kitResApply(j, plan) {
+function kitResApply(j, plan, reason) {
   const log = [];
   plan.filter(p => p.add > 1e-9).forEach(p => {
-    p.from.forEach(f => {
-      const d = jcBy(f.jc); if (!d) return; let need = f.qty;
-      for (let i = (d.lines || []).length - 1; i >= 0 && need > 1e-9; i--) {
-        const dl = d.lines[i]; if (norm((matBy(dl.material) || {}).code || dl.material) !== norm(p.code)) continue;
-        const cut = r3(Math.min(num(dl.reserved), need)); if (cut <= 1e-9) continue;
-        dl.reserved = r3(num(dl.reserved) - cut); need = r3(need - cut);
-      }
-      Store.put('job_cards', d); audit('jc.reserve', d.no, 'given to ' + j.no + ': ' + p.code + ' −' + qtyFmt(f.qty));
-    });
+    if (p.from.length && typeof brwMake === 'function') brwMake(j, p.code, p.uom, p.from, reason);
     let add = p.add;
     p.idxs.forEach(li => {
       if (add <= 1e-9) return; const l = j.lines[li];
       const t = r3(Math.min(Math.max(0, num(l.required) - num(l.reserved)), add));
       if (t <= 1e-9) return; l.reserved = r3(num(l.reserved) + t); add = r3(add - t);
     });
-    log.push(p.code + ' +' + qtyFmt(p.add) + (p.from.length ? ' (from ' + p.from.map(f => f.jc + ' ' + qtyFmt(f.qty)).join(', ') + ')' : ''));
+    log.push(p.code + ' +' + qtyFmt(p.add) + (p.from.length ? ' (borrowed from ' + p.from.map(f => f.jc + ' ' + qtyFmt(f.qty)).join(', ') + ')' : ''));
   });
   j.kit_res_at = nowIso(); j.kit_res_by = ME.name; Store.put('job_cards', j);
   audit('kit.reserve', j.no, log.join(' · ') || 'nothing to lock');
@@ -285,8 +282,10 @@ ACTIONS['kit-reserve'] = el => {
   if (pull.length) f.push({ k: 'c', l: 'Taken from', type: 'static', value: few(pull.map(p => p.code + ': ' + p.from.map(x => x.jc + ' ' + qtyFmt(x.qty)).join(', ')), 8) });
   const st = plan.filter(p => p.short > 1e-9);
   if (st.length) f.push({ k: 'd', l: 'Still short', type: 'static', value: few(st.map(p => p.code + ' ' + qtyFmt(p.short) + ' ' + p.uom), 6) });
-  formDialog('Reserve material for ' + j.no, f, 'Reserve', () => {
-    kitResApply(j, plan); KIT_UI.view = j.no;
+  if (pull.length && !brwCanDo()) { flash('This needs material from other job cards — only the Planning Head or a Super Admin can do it.', 'err'); return; }
+  if (pull.length) f.push({ k: 'why', l: 'Reason', type: 'textarea', req: true });
+  formDialog('Reserve material for ' + j.no, f, 'Reserve', v => {
+    kitResApply(j, plan, (v || {}).why || ''); KIT_UI.view = j.no;
     flash(can.length + ' item(s) locked to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : ''));
     VIEWS.kits.render(); return '';
   }, pull.length > 0);
@@ -326,9 +325,9 @@ function kitViewHtml(j) {
   const rows = kitProcRows(j).sort((a, b) => String(a.process).localeCompare(String(b.process)) || String(a.code).localeCompare(String(b.code)));
   return '<div class="card" style="margin-top:12px"><div class="card-b"><h2 style="margin:0 0 4px">' + esc(j.no) + ' · ' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') + '</h2>' +
     '<div class="small muted">Plan date ' + (mtPlanDate(j) ? fmtD(mtPlanDate(j)) : '—') + (j.kit_res_at ? ' · last reserved by ' + esc(j.kit_res_by || '') + ' ' + fmtDT(j.kit_res_at) : '') + '</div>' +
-    '<div class="tbl-wrap" style="margin-top:8px"><table class="nofilter nopage"><tr><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num">Short</th><th>Status</th></tr>' +
-    (rows.length ? rows.map(r => '<tr><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num"><b>' + qtyFmt(r.reserved) + '</b></td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('')
-      : '<tr><td colspan="9" class="empty">No BOM line</td></tr>') + '</table></div></div></div>';
+    '<div class="tbl-wrap" style="margin-top:8px"><table class="nofilter nopage"><tr><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num">Lent out</th><th>Back on</th><th class="num">Borrowed in</th><th class="num">Short</th><th>Status</th></tr>' +
+    (rows.length ? rows.map(r => '<tr><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num"><b>' + qtyFmt(r.reserved) + '</b></td><td class="num">' + (r.lent ? qtyFmt(r.lent) + ' <span class="small muted">' + esc(r.lentTo) + '</span>' : '') + '</td><td class="small">' + (r.lent ? esc(r.lentPo || '') + (r.lentDue ? ' · ' + fmtD(r.lentDue) : '') : '') + '</td><td class="num">' + (r.borrowed ? qtyFmt(r.borrowed) : '') + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('')
+      : '<tr><td colspan="12" class="empty">No BOM line</td></tr>') + '</table></div></div></div>';
 }
 
 /* ---- Kit status tab: tick any number of job cards, see every process and item, green or red ---- */
@@ -343,10 +342,10 @@ function kitStatHtml() {
   if (!picked.length) return h + '<div class="small muted" style="margin-top:10px">Tick the job cards above to see their full kit status.</div>';
   const out = []; picked.forEach(j => kitProcRows(j).forEach(r => out.push(Object.assign({ jc: j.no, article: j.article || '', plan: mtPlanDate(j) }, r))));
   out.sort((a, b) => String(a.jc).localeCompare(String(b.jc)) || String(a.process).localeCompare(String(b.process)) || String(a.code).localeCompare(String(b.code)));
-  const full = out.filter(r => r.short <= 1e-9).length;
-  h += '<div class="small" style="margin:12px 0 6px"><b>' + picked.length + '</b> job card(s) · <b>' + out.length + '</b> process-item line(s) · <span class="ok-txt">' + full + ' full</span> · <span class="late-txt">' + (out.length - full) + ' short</span></div>';
-  h += '<div class="tbl-wrap"><table><tr><th>Job Card</th><th>Article</th><th>Plan Date</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num">Short</th><th>Status</th></tr>' +
-    out.map(r => '<tr><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + (r.plan ? fmtD(r.plan) : '—') + '</td><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num">' + qtyFmt(r.reserved) + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('') + '</table></div>';
+  const full = out.filter(r => r.short <= 1e-9).length; const lentOut = out.filter(r => num(r.lent) > 1e-9).length;
+  h += '<div class="small" style="margin:12px 0 6px"><b>' + picked.length + '</b> job card(s) · <b>' + out.length + '</b> process-item line(s) · <span class="ok-txt">' + full + ' full</span> · <span class="late-txt">' + (out.length - full) + ' short</span>' + (lentOut ? ' · <span class="pend-txt">' + lentOut + ' lent out</span>' : '') + '</div>';
+  h += '<div class="tbl-wrap"><table><tr><th>Job Card</th><th>Article</th><th>Plan Date</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num">Lent out</th><th>Back on</th><th class="num">Borrowed in</th><th class="num">Short</th><th>Status</th></tr>' +
+    out.map(r => '<tr><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + (r.plan ? fmtD(r.plan) : '—') + '</td><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num">' + qtyFmt(r.reserved) + '</td><td class="num">' + (r.lent ? qtyFmt(r.lent) + ' <span class="small muted">' + esc(r.lentTo) + '</span>' : '') + '</td><td class="small">' + (r.lent ? esc(r.lentPo || '') + (r.lentDue ? ' · ' + fmtD(r.lentDue) : '') : '') + '</td><td class="num">' + (r.borrowed ? qtyFmt(r.borrowed) : '') + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('') + '</table></div>';
   return h;
 }
 
@@ -364,8 +363,8 @@ function kitStockHtml() {
 }
 
 function kitTabRender() {
-  const m = setMain(KIT_UI.tab === 'reserve' ? kitResHtml() : KIT_UI.tab === 'status' ? kitStatHtml() : kitStockHtml());
-  onSeg(kitTabSeg);
+  const m = setMain(KIT_UI.tab === 'reserve' ? kitResHtml() : KIT_UI.tab === 'status' ? kitStatHtml() : KIT_UI.tab === 'borrow' ? brwHtml() : kitStockHtml());
+  onSeg(e => { if (kitTabSeg(e)) return; if (e.target.dataset.seg === 'brwf') { BRW_UI.f = e.detail; VIEWS.kits.render(); } });
   m.addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'krFrom') { KIT_UI.from = t.value; VIEWS.kits.render(); }

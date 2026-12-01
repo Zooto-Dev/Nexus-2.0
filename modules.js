@@ -727,8 +727,11 @@ ACTIONS['po-cancel'] = el => {
   const p = Store.get('purchase_orders', el.dataset.id); if (!p || p.cancelled) return;
   const st = poStatus(p); if (!(st === 'Open' || st === 'Pending Approval' || st === 'Amend')) { flash('A PO with receipts cannot be cancelled — short close it instead.', 'err'); return; }
   if (pendingInwardOf(p.no)) { flash('A gate entry is waiting on this PO — finish or correct it first.', 'err'); return; }
+  const owe = typeof brwPoBlock === 'function' ? brwPoBlock(p) : '';
+  if (owe && !isAdminRole()) { flash('This PO has to pay a borrow back — ' + owe + '. Only a Super Admin can cancel it.', 'err'); return; }
   formDialog('Cancel ' + p.no + ' · ' + p.vendor, [{ k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Cancel PO', v => {
     p.cancelled = true; p.cancel_reason = v.why; p.cancelled_by = ME.name; p.cancelled_at = nowIso(); Store.put('purchase_orders', p);
+    if (owe && typeof brwBreakOnPo === 'function') brwBreakOnPo(p, 'PO cancelled: ' + v.why);
     try { poInwSync(p); } catch (e) { console.error(e); }
     if (p.approval === 'Approved') poJcRaise(p, -1);
     audit('po.cancel', p.no, v.why + (p.approval === 'Approved' ? ' · was approved — inform ' + p.vendor : '')); flash(esc(p.no) + ' cancelled.' + (p.approval === 'Approved' ? ' Inform the vendor.' : '')); VIEWS.po.render();
@@ -739,10 +742,13 @@ ACTIONS['po-close'] = el => {
   if (!requirePerm('purchase', 'edit')) return; if (!canApprove()) { flash('Only an approver can short close a PO.', 'err'); return; }
   const p = Store.get('purchase_orders', el.dataset.id); if (!p || poStatus(p) !== 'Partial') return;
   if (pendingInwardOf(p.no)) { flash('A gate entry is waiting on this PO — finish it first.', 'err'); return; }
+  const owe = typeof brwPoBlock === 'function' ? brwPoBlock(p) : '';
+  if (owe && !isAdminRole()) { flash('This PO has to pay a borrow back — ' + owe + '. Only a Super Admin can short close it.', 'err'); return; }
   const open = p.lines.map((l, k) => ({ l, k, pen: poLinePending(p, l, k) })).filter(x => x.pen > 0);
   formDialog('Short close ' + p.no + ' · ' + p.vendor, [{ k: 'what', l: 'Closing', type: 'static', value: open.map(x => x.l.material + ' ' + qtyFmt(x.pen) + ' ' + (x.l.uom || '')).join(', ') }, { k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Short close', v => {
     open.forEach(x => { x.l.closed = true; x.l.closed_qty = x.pen; x.l.closed_by = ME.name; x.l.closed_at = nowIso(); x.l.closed_why = v.why; });
     Store.put('purchase_orders', p); audit('po.short_close', p.no, open.map(x => x.l.material + ' −' + qtyFmt(x.pen)).join(', ') + ' · ' + v.why);
+    if (owe && typeof brwBreakOnPo === 'function') brwBreakOnPo(p, 'PO short closed: ' + v.why);
     flash(esc(p.no) + ' short closed — the balance can be ordered again.'); VIEWS.po.render();
   });
 };

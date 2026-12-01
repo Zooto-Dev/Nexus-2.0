@@ -860,7 +860,8 @@ ACTIONS['grn-save'] = async el => {
   if (calc.some(c => c.rej > 0) && !why) return bad('Reject reason is required.');
   const lines = calc.flatMap(c => grnSplitLines(p, c));   // one item → its job-card lines, first-needed first
   const g = Store.put('grns', { id: uid(), no: iw.grn_no || reserveGrnNo(), date: todayYmd(), at: nowIso(), inward_id: iw.id, inward_no: iw.no, po_id: p.id, po_no: p.no, vendor: p.vendor, invoice: iw.bill_no, invoice_date: iw.bill_date, reject_reason: why, lines, by: ME.name });
-  const resv = typeof mtReserveFromGrn === 'function' ? mtReserveFromGrn(g) : [];   // bought for a job card → reserved for it
+  const paid = typeof brwSettleFromGrn === 'function' ? brwSettleFromGrn(g) : null;   // a loan is paid back before anything else
+  const resv = typeof mtReserveFromGrn === 'function' ? mtReserveFromGrn(g, paid) : [];   // bought for a job card → reserved for it
   // the PO copies what its GRNs now record (never += on a possibly stale line)
   if (!smp) {   // a sample has no PO to write back to
     calc.forEach(c => (c.r.idxs || [c.r.i]).forEach(k => { const l = p.lines[k]; l.received = grnRecvOf(p, l, k); l.rejected = r3(grnLinesOf(p, l, k).reduce((a, x) => a + num(x.rejected), 0)); }));

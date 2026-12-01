@@ -61,6 +61,19 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
     let f = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof adjPending === 'function' ? adjPending(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0));
     byMat[k].forEach(r => { r.resEff = r3(Math.min(r.resLeft, f)); f = r3(f - r.resEff); r.borrowed = r3(r.resLeft - r.resEff); });
     free[k] = f;
+    // a loan: the lender is owed that quantity back, and it is already paid for on the borrower's PO
+    byMat[k].forEach(r => { r.owed = 0; r.owedDue = ''; r.owedTo = ''; r.owedPo = ''; r.lentIn = 0; });
+    if (typeof brwOpenList === 'function') brwOpenList().filter(b => norm(b.material) === k).forEach(b => {
+      const left = r3(num(b.qty) - num(b.settled)); if (left <= 1e-9) return;
+      const d = byMat[k].find(r => norm(r.jc) === norm(b.from_jc));
+      const t = byMat[k].find(r => norm(r.jc) === norm(b.to_jc)); if (t) t.lentIn = r3(t.lentIn + left);
+      if (!d) return;
+      d.owed = r3(d.owed + left); d.owedDue = [d.owedDue, b.po_expected].filter(Boolean).sort().pop() || '';
+      d.owedTo = Array.from(new Set((d.owedTo ? d.owedTo.split(', ') : []).concat([b.to_jc]))).join(', ');
+      d.owedPo = Array.from(new Set((d.owedPo ? d.owedPo.split(', ') : []).concat([b.po_no].filter(Boolean)))).join(', ');
+      let need = left;   // that quantity on the borrower's PO line belongs to the lender, not to the next in line
+      L.filter(x => x.jc === norm(b.to_jc) && (!b.po_no || x.p.no === b.po_no)).forEach(x => { if (need <= 1e-9) return; const q = r3(Math.min(x.left, need)); x.left = r3(x.left - q); need = r3(need - q); });
+    });
     // 2. its own PO lines first, then what is left on any open line, in Plan-date order
     byMat[k].forEach(r => {
       r.poOrdered = 0; r.poReceived = 0; r.poNos = []; r.transit = 0; r.transitDue = ''; r.transitPend = 0; r.pendNos = [];
@@ -68,14 +81,14 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
         if (norm(l.material) !== k || norm(l.jc_no || '') !== norm(r.jc)) return;
         r.poOrdered += num(l.qty); r.poReceived += recvOf(p, l, i); if (!r.poNos.includes(p.no)) r.poNos.push(p.no);
       }));
-      let gap = r3(Math.max(0, r.needRest - r.resEff));
+      let gap = r3(Math.max(0, r.needRest - r.resEff - num(r.owed)));
       L.filter(x => x.jc === norm(r.jc)).forEach(x => { const t = Math.min(x.left, gap); if (t > 1e-9) { x.left = r3(x.left - t); gap = r3(gap - t); r.transit += t; if (!x.appr) { r.transitPend += t; if (!r.pendNos.includes(x.p.no)) r.pendNos.push(x.p.no); } else if (!r.transitDue || (x.exp && x.exp < r.transitDue)) r.transitDue = x.exp; } });
       r.gap = gap;
     });
     byMat[k].forEach(r => {
       let gap = r.gap;
       L.forEach(x => { if (gap <= 1e-9 || x.left <= 1e-9) return; const t = Math.min(x.left, gap); x.left = r3(x.left - t); gap = r3(gap - t); r.transit += t; if (!x.appr) { r.transitPend += t; if (!r.pendNos.includes(x.p.no)) r.pendNos.push(x.p.no); } else if (!r.transitDue || (x.exp && x.exp < r.transitDue)) r.transitDue = x.exp; });
-      r.toOrder = r3(gap); r.transit = r3(r.transit); r.short = r3(Math.max(0, r.needRest - r.resEff));
+      r.toOrder = r3(gap); r.transit = r3(r.transit); r.short = r3(Math.max(0, r.needRest - r.resEff - num(r.owed)));
       r.poOrdered = r3(r.poOrdered); r.poReceived = r3(r.poReceived);
     });
     poLeft[k] = r3(L.reduce((a, x) => a + x.left, 0));
@@ -91,6 +104,8 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
     else if (r.transit > 1e-9 && r.transitPend > 1e-9 && r.transit - r.transitPend <= 1e-9) { r.st = 'PO awaiting approval · ' + r.pendNos.join(', '); r.tone = 'warn'; }
     else if (r.transit > 1e-9) { r.st = 'Transit' + (r.transitDue ? ' · due ' + fmtD(r.transitDue) : '') + (r.transitPend > 1e-9 ? ' · ' + qtyFmt(r.transitPend) + ' awaiting PO approval' : ''); r.tone = 'warn'; }
     else { r.st = 'Reserved · in stock'; r.tone = 'ok'; }
+    if (num(r.owed) > 1e-9) { r.st += ' · lent to ' + r.owedTo + ' back' + (r.owedPo ? ' on ' + r.owedPo : '') + (r.owedDue ? ' by ' + fmtD(r.owedDue) : ''); if (r.tone === 'ok') r.tone = 'warn'; }
+    else if (num(r.lentIn) > 1e-9) r.st += ' · ' + qtyFmt(r.lentIn) + ' borrowed';
   });
   // per job card
   const cards = jcs.map(x => {
@@ -114,13 +129,14 @@ function mtFreeNow(code) {
 }
 /* GRN against a PO line that names a job card: the accepted quantity is reserved for THAT job card at once,
    up to what the line still needs. So material bought for ZF-0001 never becomes free stock for a later job card. */
-function mtReserveFromGrn(g) {
+function mtReserveFromGrn(g, used) {
   const out = []; const touched = new Map();
-  (g.lines || []).forEach(l => {
-    if (!l.jc_no || num(l.accepted) <= 1e-9) return;
+  (g.lines || []).forEach((l, i) => {
+    const paid = used ? num(used[i]) : 0;
+    if (!l.jc_no || num(l.accepted) - paid <= 1e-9) return;
     const j = touched.get(norm(l.jc_no)) || jcBy(l.jc_no); if (!j || j.status === 'Closed') return;
     const jl = (j.lines || []).find(x => norm(x.material) === norm(l.material)); if (!jl) return;
-    const add = r3(Math.max(0, Math.min(num(l.accepted), num(jl.required) - num(jl.reserved))));
+    const add = r3(Math.max(0, Math.min(num(l.accepted) - paid, num(jl.required) - num(jl.reserved))));
     if (add <= 1e-9) return;
     jl.reserved = r3(num(jl.reserved) + add); touched.set(norm(j.no), j); out.push({ jc: j.no, material: l.material, add });
   });
