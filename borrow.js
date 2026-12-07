@@ -18,6 +18,16 @@ const brwAll = () => Store.all('borrows');
 const brwOpenList = () => brwAll().filter(b => b.status === 'Open');
 const brwLeft = b => r3(num(b.qty) - num(b.settled));
 const brwPlanOf = jc => { const j = jcBy(jc); return j && typeof mtPlanDate === 'function' ? mtPlanDate(j) : ''; };
+// the day a job card needs one item: the earliest of the processes that use it, minus the lead time
+function brwNeedOf(jc, code) {
+  const j = jcBy(jc); if (!j || typeof mtNeedDate !== 'function') return '';
+  let d = '';
+  (j.lines || []).forEach(l => {
+    if (norm((matBy(l.material) || {}).code || l.material) !== norm(code)) return;
+    const nd = mtNeedDate(j, mtProcKey(l)); if (nd && (!d || nd < d)) d = nd;
+  });
+  return d || brwPlanOf(jc);
+}
 const brwCanDo = () => (typeof kitCanBreak === 'function' ? kitCanBreak() : isAdminRole());
 
 // what this job card is owed back by others · what it still owes, because it is holding someone else's material
@@ -59,7 +69,9 @@ function brwDonorRows(code, borrowerJc) {
   const me = (A.byMat[k] || []).find(r => norm(r.jc) === norm(borrowerJc));
   (A.byMat[k] || []).forEach(r => {
     if (norm(r.jc) === norm(borrowerJc)) return;
-    if (me && mtOrder(r, me) <= 0) return;                               // planned before the borrower — never touched
+    const dMe = me ? (me.needDate || me.plan || '') : '', dIt = r.needDate || r.plan || '';
+    // a job card that needs this item before the borrower does is never robbed
+    if (me && !((dIt || '9999-99-99') > (dMe || '9999-99-99') || (dIt === dMe && mtOrder(r, me) > 0))) return;
     let left = r3(Math.max(0, num(r.resEff) - brwOwes(r.jc, code)));     // its own reserve only, not what it owes
     if (left <= 1e-9) return;
     kitProcRows(r.j).filter(x => norm(x.code) === k && num(x.reserved) > 1e-9)
@@ -67,10 +79,11 @@ function brwDonorRows(code, borrowerJc) {
         if (left <= 1e-9) return;
         if (kitPctOf(r.j, x.process) > pct) return;                      // that process is already mostly kitted
         const t = r3(Math.min(num(x.reserved), left)); if (t <= 1e-9) return;
-        left = r3(left - t); out.push({ jc: r.jc, j: r.j, plan: r.plan, process: x.process, qty: t });
+        left = r3(left - t); out.push({ jc: r.jc, j: r.j, plan: r.plan, need: r.needDate || r.plan || '', process: x.process, qty: t });
       });
   });
-  return out.sort((a, b) => mtOrder({ j: b.j, plan: b.plan }, { j: a.j, plan: a.plan }));
+  // the one that needs it last gives first
+  return out.sort((a, b) => String(b.need || '0').localeCompare(String(a.need || '0')) || mtOrder({ j: b.j, plan: b.plan }, { j: a.j, plan: a.plan }));
 }
 
 // how much of `want` can be borrowed for this job card, and from where
@@ -108,7 +121,7 @@ function brwMake(j, code, uom, from, reason) {
       material: code, uom: uom || '', process: f.process || '', qty: r3(f.qty - need), settled: 0,
       from_rate: brwRateOf(f.jc, code), settle_rate: 0,
       po_no: po ? po.p.no : '', po_id: po ? po.p.id : '', po_rate: po ? po.rate : 0, po_expected: po ? po.exp : '',
-      from_plan: brwPlanOf(f.jc), to_plan: brwPlanOf(j.no), status: 'Open', settles: []
+      from_plan: brwNeedOf(f.jc, code) || brwPlanOf(f.jc), to_plan: brwNeedOf(j.no, code) || brwPlanOf(j.no), status: 'Open', settles: []
     });
     made.push(b);
     audit('borrow.make', b.no, f.jc + ' → ' + j.no + ' · ' + code + ' ' + qtyFmt(b.qty) + (po ? ' · back on ' + po.p.no : '') + ' · ' + (reason || ''));
@@ -125,7 +138,7 @@ function brwSettleFromGrn(g) {
     let left = num(l.accepted);
     const rate = p && p.lines && p.lines[l.po_line] ? num(p.lines[l.po_line].rate) : 0;
     brwOpenList().filter(b => norm(b.to_jc) === norm(l.jc_no) && norm(b.material) === norm(l.material))
-      .sort((a, b) => String(brwPlanOf(a.from_jc) || '9999-99-99').localeCompare(String(brwPlanOf(b.from_jc) || '9999-99-99')))
+      .sort((a, b) => String(a.from_plan || brwPlanOf(a.from_jc) || '9999-99-99').localeCompare(String(b.from_plan || brwPlanOf(b.from_jc) || '9999-99-99')))
       .forEach(b => {
         if (left <= 1e-9) return;
         const t = r3(Math.min(brwLeft(b), left)); if (t <= 1e-9) return;
@@ -177,7 +190,7 @@ function brwRun() {
     if (b.po_expected && b.po_expected < today && !has('borrow_late', b.id))
       autoTask('Vendor late and ' + b.from_jc + ' is waiting — ' + b.material + ' ' + qtyFmt(brwLeft(b)) + ' on ' + b.po_no + ' (due ' + fmtD(b.po_expected) + ')',
         autoDoer('borrow_late', 'PURCHASE'), 0, { kind: 'borrow_late', brw_id: b.id, party: b.from_jc, ref: b.no }, 'Borrow');
-    const pl = brwPlanOf(b.from_jc);
+    const pl = b.from_plan || brwPlanOf(b.from_jc);
     if (pl && pl <= soon && !has('borrow_due', b.id))
       autoTask(b.from_jc + ' runs on ' + fmtD(pl) + ' and its ' + b.material + ' ' + qtyFmt(brwLeft(b)) + ' is still with ' + b.to_jc,
         autoDoer('borrow_due', 'PURCHASE'), 0, { kind: 'borrow_due', brw_id: b.id, party: b.from_jc, ref: b.no }, 'Borrow');
@@ -248,7 +261,7 @@ function brwHtml() {
   const can = brwCanDo(), adm = isAdminRole();
   let h = '<div class="toolbar">' + kitTabs() + seg('brwf', [{ v: 'open', l: 'Open' }, { v: 'late', l: 'Needs attention' }, { v: 'all', l: 'All' }], BRW_UI.f) +
     '<span class="grow"></span><span class="small muted">Borrow blocked when the lender\'s process kit is over ' + brwPct() + '%</span></div>';
-  h += '<div class="tbl-wrap"><table><tr><th>Borrow No</th><th>Date</th><th>From Job Card</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Qty</th><th class="num">Rate</th><th>To Job Card</th><th>Lender runs on</th><th>Back on PO</th><th>PO Expected</th><th class="num">PO Rate</th><th class="num">Settled</th><th class="num">Left</th><th>Status</th><th>Reason</th><th>By</th><th></th></tr>' +
+  h += '<div class="tbl-wrap"><table><tr><th>Borrow No</th><th>Date</th><th>From Job Card</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Qty</th><th class="num">Rate</th><th>To Job Card</th><th>Lender needs it by</th><th>Back on PO</th><th>PO Expected</th><th class="num">PO Rate</th><th class="num">Settled</th><th class="num">Left</th><th>Status</th><th>Reason</th><th>By</th><th></th></tr>' +
     (list.length ? list.map(b => {
       const late = b.status === 'Open' && b.po_expected && b.po_expected < today;
       const due = b.status === 'Open' && b.from_plan && b.from_plan <= today;

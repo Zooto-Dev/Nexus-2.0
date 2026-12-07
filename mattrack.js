@@ -14,6 +14,33 @@ function mtPlanDate(j) {
   const ds = (typeof lpPlans === 'function' ? lpPlans() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date).sort();
   return ds[0] || '';
 }
+const MT_LEAD_DAYS = 7;      // material must be in the store this many days before its process runs
+const mtLeadDays = () => { const v = num(((typeof settings === 'function' ? settings() : null) || {}).material_lead_days); return v > 0 ? v : MT_LEAD_DAYS; };
+const mtProcKey = l => String((l || {}).process || '').trim().toUpperCase() || 'GENERAL';
+// the day this job card runs one line, from the Line Plan
+function mtLineDate(jc, line) {
+  const ds = (typeof lpPlans === 'function' ? lpPlans() : [])
+    .filter(p => norm(p.jc_no) === norm(jc) && norm(p.line || '') === norm(line) && p.date).map(p => p.date).sort();
+  return ds[0] || '';
+}
+// when a process is due: its own plan; else the nearest line planned BEFORE it; else whatever the job card has
+function mtProcDate(j, proc) {
+  const own = mtLineDate(j.no, proc); if (own) return own;
+  const lines = typeof lpLines === 'function' ? lpLines() : [];
+  const i = lines.findIndex(l => norm(l) === norm(proc));
+  for (let k = i - 1; k >= 0; k--) { const d = mtLineDate(j.no, lines[k]); if (d) return d; }
+  return mtPlanDate(j);
+}
+// the day the material has to be in the store for that process
+function mtNeedDate(j, proc) {
+  const d = mtProcDate(j, proc); if (!d) return '';
+  const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() - mtLeadDays()); return ymdOf(t);
+}
+// who gets a given item first: the earliest day it is needed, then the job card made first
+function mtNeedOrder(a, b) {
+  const da = a.needDate || a.plan || '9999-99-99', db = b.needDate || b.plan || '9999-99-99';
+  return da < db ? -1 : da > db ? 1 : String(a.j.at || '').localeCompare(String(b.j.at || '')) || String(a.jc).localeCompare(String(b.jc));
+}
 function mtOpenJcs() {
   const frozen = new Set(Store.all('orders').filter(o => o.priority === 'Cancelled' || o.priority === 'On Hold').map(o => norm(o.no)));
   return Store.all('job_cards').filter(j => j.status !== 'Closed' && j.status !== 'Cancelled' && !frozen.has(norm(j.order_no || '')));
@@ -42,8 +69,10 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
     const j = x.j; const g = {};
     (j.lines || []).forEach(l => {
       const k = norm(l.material);
-      const r = g[k] || (g[k] = { jc: j.no, j, plan: x.plan, material: (matBy(l.material) || {}).code || l.material, uom: l.uom || (matBy(l.material) || {}).uom || '', required: 0, reserved: 0, hasRes: false });
+      const r = g[k] || (g[k] = { jc: j.no, j, plan: x.plan, material: (matBy(l.material) || {}).code || l.material, uom: l.uom || (matBy(l.material) || {}).uom || '', required: 0, reserved: 0, hasRes: false, needDate: '', procDate: '', procs: [] });
       r.required += num(l.required); if (l.reserved != null) { r.reserved += num(l.reserved); r.hasRes = true; }
+      const pr = mtProcKey(l); if (!r.procs.includes(pr)) r.procs.push(pr);
+      const nd = mtNeedDate(j, pr); if (nd && (!r.needDate || nd < r.needDate)) { r.needDate = nd; r.procDate = mtProcDate(j, pr); }
     });
     Object.values(g).forEach(r => {
       r.issued = issuedToJc(j.no, r.material);
@@ -56,6 +85,7 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
   });
   const free = {}, poLeft = {};
   Object.keys(byMat).forEach(k => {
+    byMat[k].sort(mtNeedOrder);
     const L = poByMat[k] || [];
     // 1. stock: a reservation holds only while the material is physically there; the earliest Plan date keeps it
     let f = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof adjPending === 'function' ? adjPending(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0));
@@ -104,6 +134,7 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
     else if (r.transit > 1e-9 && r.transitPend > 1e-9 && r.transit - r.transitPend <= 1e-9) { r.st = 'PO awaiting approval · ' + r.pendNos.join(', '); r.tone = 'warn'; }
     else if (r.transit > 1e-9) { r.st = 'Transit' + (r.transitDue ? ' · due ' + fmtD(r.transitDue) : '') + (r.transitPend > 1e-9 ? ' · ' + qtyFmt(r.transitPend) + ' awaiting PO approval' : ''); r.tone = 'warn'; }
     else { r.st = 'Reserved · in stock'; r.tone = 'ok'; }
+    if (r.needDate && r.needRest > 1e-9 && r.resEff < r.needRest - 1e-9 && r.needDate < today && r.tone !== 'bad') r.tone = 'bad';
     if (num(r.owed) > 1e-9) { r.st += ' · lent to ' + r.owedTo + ' back' + (r.owedPo ? ' on ' + r.owedPo : '') + (r.owedDue ? ' by ' + fmtD(r.owedDue) : ''); if (r.tone === 'ok') r.tone = 'warn'; }
     else if (num(r.lentIn) > 1e-9) r.st += ' · ' + qtyFmt(r.lentIn) + ' borrowed';
   });
@@ -218,16 +249,17 @@ VIEWS.mattrack = {
     const jcLineOf = (j, mat) => (j.lines || []).find(l => norm(l.material) === norm(mat)) || {};
     const th = (l, full, num) => '<th' + (num ? ' class="num"' : '') + (full ? ' title="' + esc(full) + '"' : '') + '>' + l + '</th>';
     h += '<div class="tbl-wrap"><table class="bomflat"><tr>' + th('CREATED AT', 'When the job card was made') + th('JOB CARD / BRAND', 'Job card number, brand, article and colour') + th('ITEM / UOM', 'Item code, name, category and unit') + th('NORMS', 'Consumption per pair', 1) +
-      th('REQUIRED QTY', 'Norms × (pairs + 2% extra), rounded up', 1) + th('RESERVE QTY', 'Stock booked for this job card', 1) + th('VENDOR / PO', 'Supplier on the job card, and the purchase orders raised for this line') +
+      th('REQUIRED QTY', 'Norms × (pairs + 2% extra), rounded up', 1) + th('RESERVE QTY', 'Stock booked for this job card', 1) + th('NEEDED BY', 'The day this item must be in the store: its process runs later, and the lead days in Settings are taken off') + th('VENDOR / PO', 'Supplier on the job card, and the purchase orders raised for this line') +
       th('TBO', 'To Be Ordered = Required − Reserve', 1) + th('POR', 'Purchase Order Raised for this job card', 1) + th('POB', 'Purchase Order Balance = TBO − POR', 1) + th('ISSUED QTY', 'Issued from the store to this job card', 1) + th('IB', 'Issuance Balance = Required − Issued', 1) + th('STATUS', 'Where this line stands right now') + '</tr>' +
       (cards.length ? cards.map(c => {
         const rows = c.rows.slice().sort((a, b) => tone[a.tone] - tone[b.tone] || String(a.material).localeCompare(String(b.material)));
         const head = '<td class="nowrap">' + fmtDT(c.j.at) + '</td><td><b>' + esc(c.j.no) + '</b> ' + esc(c.j.brand || '') + '<div class="small muted">' + esc(c.j.article || '') + (c.j.colour ? ' · ' + esc(c.j.colour) : '') + '</div></td>';
-        if (!rows.length) return '<tr class="bomfirst">' + head + '<td colspan="10" class="muted">No material lines on this job card</td></tr>';
+        if (!rows.length) return '<tr class="bomfirst">' + head + '<td colspan="11" class="muted">No material lines on this job card</td></tr>';
         return rows.map((r, k) => { const m = matBy(r.material) || {}; const jl = jcLineOf(c.j, r.material);
           return '<tr' + (k === 0 ? ' class="bomfirst"' : '') + '>' + head +
             '<td><b>' + esc(r.material) + '</b> ' + esc(m.name || '') + '<div class="small muted">' + esc(jl.category || m.group || '') + ' · ' + esc(r.uom) + '</div></td><td class="num">' + (jl.norms != null ? esc(jl.norms) : '') + '</td>' +
             '<td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + qtyFmt(r.resEff) + (r.kit > 1e-9 ? '<div class="small muted">kit ' + qtyFmt(r.kit) + '</div>' : '') + '</td>' +
+            '<td class="nowrap' + (r.needDate && r.needDate < todayYmd() && r.resEff < r.needRest - 1e-9 ? ' late-txt' : '') + '">' + (r.needDate ? fmtD(r.needDate) : '<span class="muted">—</span>') + '<div class="small muted">' + esc((r.procs || []).join(', ')) + (r.procDate ? ' · runs ' + fmtD(r.procDate) : '') + '</div></td>' +
             '<td>' + esc(jl.supplier || '') + ((r.poNos || []).length ? '<div class="small muted">' + esc(r.poNos.join(', ')) + (r.poReceived > 0 ? ' · recd ' + qtyFmt(r.poReceived) : '') + '</div>' : '') + '</td>' +
             (() => { const tbo = Math.max(0, r3(r.required - r.resEff)); const pob = Math.max(0, r3(tbo - r.poOrdered)); const ib = Math.max(0, r3(r.required - r.issued));
               return '<td class="num">' + qtyFmt(tbo) + '</td>' +

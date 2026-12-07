@@ -184,7 +184,16 @@ function recvOf(p, l, k) { return grnLinesOf(p, l, k).length ? grnRecvOf(p, l, k
    person reads it: the PO document, invoice approval, GRN. poItemGroups merges the lines of one item; the lines inside a
    group are ordered by who gets the material first — the earliest Line Plan date, then the job card made first. */
 function poLineOrder(p) {
-  const key = l => { const j = l.jc_no ? jcBy(l.jc_no) : null; if (!j) return '9999-99-99|9999'; const pl = typeof mtPlanDate === 'function' ? mtPlanDate(j) : ''; return (pl || '9999-99-99') + '|' + (j.at || '9999'); };
+  const key = l => {
+    const j = l.jc_no ? jcBy(l.jc_no) : null; if (!j) return '9999-99-99|9999';
+    let d = '';
+    if (typeof mtNeedDate === 'function') (j.lines || []).forEach(x => {
+      if (norm((matBy(x.material) || {}).code || x.material) !== norm(l.material)) return;
+      const nd = mtNeedDate(j, mtProcKey(x)); if (nd && (!d || nd < d)) d = nd;
+    });
+    if (!d && typeof mtPlanDate === 'function') d = mtPlanDate(j);
+    return (d || '9999-99-99') + '|' + (j.at || '9999');
+  };
   return (p.lines || []).map((l, k) => ({ k, l, o: key(l) })).sort((a, b) => a.o < b.o ? -1 : a.o > b.o ? 1 : a.k - b.k).map(x => x.k);
 }
 function poItemGroups(p, byRate) {
