@@ -68,7 +68,7 @@ function pmNotes(jc) {
 let PM_GRID = null, PM_T = null, PM_SAVE = null;
 const pmDirty = () => { clearTimeout(PM_T); const tag = $('#pmTag'); if (tag) tag.textContent = 'saving…'; PM_T = setTimeout(() => { if (PM_SAVE) PM_SAVE(); }, 700); };
 function pmTag(saved, bad) {
-  const base = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' adhoori' : '') + ' · ' + fmtDT(nowIso());
+  const base = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' adhoori (laal cell baad mein theek kar lena, data saved hai)' : '') + ' · ' + fmtDT(nowIso());
   const tag = $('#pmTag'); if (tag) tag.textContent = base;
   let tries = 0;
   const check = () => {
@@ -87,13 +87,14 @@ function pmStore(col, rowsOnGrid, want, make) {
   rowsOnGrid.forEach(r => {
     const w = want(r);
     if (w === false) return;
-    if (w === 'bad') { bad++; return; }
+    if (w === 'bad') bad++;
     keep.add(r.id);
     const cur = Store.get(col, r.id) || { id: r.id };
     Store.put(col, Object.assign(cur, make(r)));
     saved++;
   });
   const onScreen = new Set(rowsOnGrid.map(x => x.id));
+  // a row still on screen but no longer wanted (cleared by the user) is the only one deleted
   Store.all(col).filter(x => onScreen.has(x.id) && !keep.has(x.id)).forEach(x => Store.del(col, x.id));
   RES_CACHE.clear(); pmTag(saved, bad);
 }
@@ -137,8 +138,8 @@ function masterTab(m, dept) {
     locked: pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.'
   });
   PM_SAVE = () => pmStore('plan_master', PM_GRID.rows(),
-    r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !String(r.notes || '').trim() && !num(r.qty)) return false; return (jc && r.date && jcBy(jc)) ? true : 'bad'; },
-    r => Object.assign({ dept, date: r.date, jc_no: pmJc(r.jc_no), notes: String(r.notes || '').trim(), qty: num(r.qty) }, pmOverSave(r)));
+    r => { const typed = [r.jc_no, r.date, r.notes, r.qty, r.brand, r.merchant, r.article, r.colour, r.category].some(v => String(v == null ? '' : v).trim() !== ''); if (!typed) return false; const jc = String(r.jc_no || '').trim(); return (jc && r.date && jcBy(jc)) ? true : 'bad'; },
+    r => Object.assign({ dept, date: r.date || '', jc_no: pmJc(r.jc_no), notes: String(r.notes || '').trim(), qty: num(r.qty) }, pmOverSave(r)));
 }
 
 /* ---- 2. Weekly Plan: the frozen week, exactly the sheet's columns ---- */
@@ -169,8 +170,8 @@ function weeklyTab(m) {
     locked: pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.'
   });
   PM_SAVE = () => pmStore('plan_weekly', PM_GRID.rows(),
-    r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !r.dept && !num(r.qty)) return false; return (jc && r.date && jcBy(jc) && pmDeptOk(r.dept)) ? true : 'bad'; },
-    r => Object.assign({ date: r.date, jc_no: pmJc(r.jc_no), dept: String(r.dept).trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty), mat_notes: String(r.mat_notes || '').trim() }, pmOverSave(r)));
+    r => { const typed = [r.jc_no, r.date, r.dept, r.notes, r.mat_notes, r.qty, r.brand, r.merchant, r.article, r.colour, r.category].some(v => String(v == null ? '' : v).trim() !== ''); if (!typed) return false; const jc = String(r.jc_no || '').trim(); return (jc && r.date && jcBy(jc) && pmDeptOk(r.dept)) ? true : 'bad'; },
+    r => Object.assign({ date: r.date || '', jc_no: pmJc(r.jc_no), dept: String(r.dept || '').trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty), mat_notes: String(r.mat_notes || '').trim() }, pmOverSave(r)));
 }
 
 /* ---- 3. Daily Actual: the sheet's exact logic — planned from the weekly row, spill on the key's first row ---- */
@@ -211,7 +212,7 @@ function dailyCols(allRows) {
 function dailyTab(m) {
   const have = new Set(daAll().map(daKey).filter(Boolean));
   const echo = wpAll().filter(w => w.date && w.dept && w.jc_no && !have.has(w.date + '|' + norm(w.dept) + '|' + norm(w.jc_no)))
-    .map(w => ({ id: 'da' + w.id, date: w.date, dept: String(w.dept).toUpperCase(), jc_no: w.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' }));
+    .map(w => ({ id: 'da' + w.id, _echo: true, date: w.date, dept: String(w.dept).toUpperCase(), jc_no: w.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' }));
   const rows = pmSortRows(daAll().map(r => Object.assign({}, r)).concat(echo).filter(r => pmRange(r) && pmFind(r, [r.dept, r.sub_jc, r.reason])));
   PM_GRID = sheetGrid($('#pmHost', m), {
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
@@ -223,9 +224,10 @@ function dailyTab(m) {
   PM_SAVE = () => pmStore('plan_actual', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim();
       const filled = [r.qty, r.sub_qty].some(v => String(v === 0 ? '0' : v == null ? '' : v).trim() !== '') || String(r.sub_jc || '').trim() !== '' || String(r.reason || '').trim() !== '';
-      if (!filled) return false;
+      if (r._echo && !filled) return false;   // an untouched weekly echo stays virtual
+      if (!filled && ![r.date, r.dept, r.jc_no].some(v => String(v == null ? '' : v).trim() !== '')) return false;
       return (jc && r.date && pmDeptOk(r.dept) && jcBy(jc) && (!String(r.sub_jc || '').trim() || jcBy(r.sub_jc))) ? true : 'bad'; },
-    r => ({ date: r.date, dept: String(r.dept).trim().toUpperCase(), jc_no: String(r.jc_no).trim().toUpperCase(), qty: r.qty === '' ? '' : num(r.qty),
+    r => ({ date: r.date || '', dept: String(r.dept || '').trim().toUpperCase(), jc_no: String(r.jc_no || '').trim().toUpperCase(), qty: r.qty === '' || r.qty == null ? '' : num(r.qty),
       sub_jc: String(r.sub_jc || '').trim().toUpperCase(), sub_qty: r.sub_qty === '' ? '' : num(r.sub_qty), reason: String(r.reason || '').trim() }));
 }
 
