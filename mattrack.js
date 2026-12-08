@@ -11,7 +11,8 @@ const MTK_TAT_H = 4;          // hours Purchase has to raise a PO before the lin
 
 // the day a job card is planned on a line (Line Plan); '' when it is not planned yet
 function mtPlanDate(j) {
-  const ds = (typeof lpPlans === 'function' ? lpPlans() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date).sort();
+  const ds = (typeof pmAll === 'function' ? pmAll() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date)
+    .concat((typeof lpPlans === 'function' ? lpPlans() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date)).sort();
   return ds[0] || '';
 }
 const MT_LEAD_DAYS = 7;      // material must be in the store this many days before its process runs
@@ -19,8 +20,10 @@ const mtLeadDays = () => { const v = num(((typeof settings === 'function' ? sett
 const mtProcKey = l => String((l || {}).process || '').trim().toUpperCase() || 'GENERAL';
 // the day this job card runs one line, from the Line Plan
 function mtLineDate(jc, line) {
-  const ds = (typeof lpPlans === 'function' ? lpPlans() : [])
-    .filter(p => norm(p.jc_no) === norm(jc) && norm(p.line || '') === norm(line) && p.date).map(p => p.date).sort();
+  const ds = (typeof pmAll === 'function' ? pmAll() : [])
+    .filter(p => norm(p.jc_no) === norm(jc) && norm(p.dept || '') === norm(line) && p.date).map(p => p.date)
+    .concat((typeof lpPlans === 'function' ? lpPlans() : [])
+      .filter(p => norm(p.jc_no) === norm(jc) && norm(p.line || '') === norm(line) && p.date).map(p => p.date)).sort();
   return ds[0] || '';
 }
 // when a process is due: its own plan; else the nearest line planned BEFORE it; else whatever the job card has
