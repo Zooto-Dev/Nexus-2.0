@@ -15,6 +15,7 @@ const pmDepts = () => (typeof lpLines === 'function' ? lpLines() : ['CUTTING', '
 const pmCap = d => d.charAt(0) + d.slice(1).toLowerCase();
 const pmCanEdit = () => can('production', 'edit');
 const pmDeptOk = d => pmDepts().some(x => norm(x) === norm(d));
+const pmJc = v => { v = String(v || '').trim().toUpperCase(); return /^\d+$/.test(v) ? 'ZF-' + v.padStart(4, '0') : v; };
 
 function pmOrderOf(jc) {
   const j = jcBy(jc); if (!j) return {};
@@ -111,12 +112,12 @@ function masterTab(m, dept) {
   PM_GRID = sheetGrid($('#pmHost', m), {
     cols: masterCols(dept), rows, minRows: 60,
     blank: () => ({ id: uid(), dept, date: '', jc_no: '', notes: '', qty: '' }),
-    onEdit: row => { row.jc_no = String(row.jc_no || '').toUpperCase(); },
+    onEdit: row => { row.jc_no = pmJc(row.jc_no); },
     onDirty: pmCanEdit() ? pmDirty : null
   });
   PM_SAVE = () => pmStore('plan_master', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !String(r.notes || '').trim() && !num(r.qty)) return false; return (jc && r.date && jcBy(jc)) ? true : 'bad'; },
-    r => ({ dept, date: r.date, jc_no: String(r.jc_no).trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty) }));
+    r => ({ dept, date: r.date, jc_no: pmJc(r.jc_no), notes: String(r.notes || '').trim(), qty: num(r.qty) }));
 }
 
 /* ---- 2. Weekly Plan: the frozen week, exactly the sheet's columns ---- */
@@ -146,12 +147,12 @@ function weeklyTab(m) {
   PM_GRID = sheetGrid($('#pmHost', m), {
     cols: weeklyCols(), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', jc_no: '', dept: '', notes: '', qty: '' }),
-    onEdit: row => { row.jc_no = String(row.jc_no || '').toUpperCase(); row.dept = String(row.dept || '').toUpperCase(); },
+    onEdit: row => { row.jc_no = pmJc(row.jc_no); row.dept = String(row.dept || '').toUpperCase(); },
     onDirty: pmCanEdit() ? pmDirty : null
   });
   PM_SAVE = () => pmStore('plan_weekly', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !r.dept && !num(r.qty)) return false; return (jc && r.date && jcBy(jc) && pmDeptOk(r.dept)) ? true : 'bad'; },
-    r => ({ date: r.date, jc_no: String(r.jc_no).trim().toUpperCase(), dept: String(r.dept).trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty) }));
+    r => ({ date: r.date, jc_no: pmJc(r.jc_no), dept: String(r.dept).trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty) }));
 }
 
 /* ---- 3. Daily Actual: the sheet's exact logic — planned from the weekly row, spill on the key's first row ---- */
@@ -180,19 +181,30 @@ function dailyCols(allRows) {
     auto('Substitute Article', r => { if (!r.sub_jc) return ''; const i = pmInfo(r.sub_jc); return i ? i.article : 'Not found'; }, 180),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true },
     auto('Spill Qty', r => { const v = spill(r); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => num(spill(r)) > 0 ? 'bad' : '' }),
-    { key: 'reason', label: 'Reason / Remarks', w: 220 }
+    { key: 'reason', label: 'Reason / Remarks', w: 220 },
+    { key: '_sub', label: '', ro: true, btn: true, w: 54, fmt: r => daKey(r) ? '+Sub' : '', onClick: row => {
+        if (!daKey(row) || !pmCanEdit()) return;
+        const L = PM_GRID.rows(); const i = L.findIndex(x => x.id === row.id); if (i < 0) return;
+        L.splice(i + 1, 0, { id: uid(), date: row.date, dept: row.dept, jc_no: row.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' });
+        PM_GRID.redraw(); flash('Nayi substitute row jud gayi — sirf Substitute Job Card aur Qty bharo.');
+      } }
   ];
 }
 function dailyTab(m) {
-  const rows = pmSortRows(daAll().filter(r => pmRange(r) && pmFind(r, [r.dept, r.sub_jc, r.reason]))).map(r => Object.assign({}, r));
+  const have = new Set(daAll().map(daKey).filter(Boolean));
+  const echo = wpAll().filter(w => w.date && w.dept && w.jc_no && !have.has(w.date + '|' + norm(w.dept) + '|' + norm(w.jc_no)))
+    .map(w => ({ id: 'da' + w.id, date: w.date, dept: String(w.dept).toUpperCase(), jc_no: w.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' }));
+  const rows = pmSortRows(daAll().map(r => Object.assign({}, r)).concat(echo).filter(r => pmRange(r) && pmFind(r, [r.dept, r.sub_jc, r.reason])));
   PM_GRID = sheetGrid($('#pmHost', m), {
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),
-    onEdit: row => { row.jc_no = String(row.jc_no || '').toUpperCase(); row.sub_jc = String(row.sub_jc || '').toUpperCase(); row.dept = String(row.dept || '').toUpperCase(); },
+    onEdit: row => { row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc); row.dept = String(row.dept || '').toUpperCase(); },
     onDirty: pmCanEdit() ? pmDirty : null
   });
   PM_SAVE = () => pmStore('plan_actual', PM_GRID.rows(),
-    r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !r.dept && !String(r.sub_jc || '').trim()) return false;
+    r => { const jc = String(r.jc_no || '').trim();
+      const filled = [r.qty, r.sub_qty].some(v => String(v === 0 ? '0' : v == null ? '' : v).trim() !== '') || String(r.sub_jc || '').trim() !== '' || String(r.reason || '').trim() !== '';
+      if (!filled) return false;
       return (jc && r.date && pmDeptOk(r.dept) && jcBy(jc) && (!String(r.sub_jc || '').trim() || jcBy(r.sub_jc))) ? true : 'bad'; },
     r => ({ date: r.date, dept: String(r.dept).trim().toUpperCase(), jc_no: String(r.jc_no).trim().toUpperCase(), qty: r.qty === '' ? '' : num(r.qty),
       sub_jc: String(r.sub_jc || '').trim().toUpperCase(), sub_qty: r.sub_qty === '' ? '' : num(r.sub_qty), reason: String(r.reason || '').trim() }));

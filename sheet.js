@@ -67,7 +67,7 @@ function sheetGrid(host, o) {
       h += '<tr><th class="sh-num' + (r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) ? ' on' : '') + '">' + (ri + 2) + '</th>' +
         cols.map((c, i) => {
           const sel = inSel(r, i), act = r === cur.r && i === cur.c;
-          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.ro ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num || c.type === 'number' ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
+          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.btn ? 'sh-btnc ' : '') + (c.ro ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num || c.type === 'number' ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
             shEsc(disp(row, i)) + (act ? '<span class="sh-fill"></span>' : '') + '</td>';
         }).join('') + '</tr>';
     });
@@ -195,6 +195,8 @@ function sheetGrid(host, o) {
 
   const wrap = draw();
   host.addEventListener('mousedown', ev => {
+    const btd = ev.target.closest('td[data-r]');
+    if (btd && cols[+btd.dataset.c] && cols[+btd.dataset.c].btn) { ev.preventDefault(); commit(); const col = cols[+btd.dataset.c]; if (col.onClick) col.onClick(rows[view[+btd.dataset.r]], +btd.dataset.r); return; }
     const fb = ev.target.closest('.sh-fbtn');
     if (fb) { ev.preventDefault(); ev.stopPropagation(); openFilter(+fb.dataset.fc, fb.closest('th')); return; }
     const grip = ev.target.closest('[data-grip]');
