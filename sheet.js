@@ -1,38 +1,74 @@
 /* Nexus 2.0 — a real spreadsheet, not a form.
-   Column letters across the top, row numbers down the side, one selected cell with a box round it,
-   type to overwrite, F2 or double click to edit in place, arrows and Tab and Enter to move,
-   Shift with arrows or a drag to take a range, Ctrl+C and Ctrl+V to move blocks in and out of Excel,
-   the little square at the corner of the selection to drag a value down, Delete to clear,
-   Ctrl+D to copy the cell above, and no Save button because it saves as you leave a cell. */
+   Letters across the top, numbers down the side, one boxed cell. Type to overwrite, F2 or double
+   click to edit in place, arrows / Tab / Enter to move, Shift or a drag for a range, Ctrl+C and
+   Ctrl+V straight to and from Excel, the corner square to drag values down, Delete to clear,
+   Ctrl+D copies the cell above, Ctrl+Z undoes, and every column header has Excel's filter and sort.
+   A date column takes only a date and shows DD/MM/YYYY; a number column takes only a number.
+   There is no Save button: a cell saves the moment it is left. */
 'use strict';
 
 const SH_COLS = n => { let s = ''; n += 1; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 const shEsc = v => esc(v == null ? '' : String(v));
+// stored as 2026-12-20, shown and typed as 20/12/2026
+const shDisp = iso => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : String(iso || '');
+function shDate(s) {
+  s = String(s || '').trim(); if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (m) {
+    const y = m[3].length === 2 ? '20' + m[3] : m[3], mo = +m[2], d = +m[1];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  const d = new Date(s); return isNaN(d) ? null : ymdOf(d);
+}
 
 function sheetGrid(host, o) {
-  // o: { cols:[{key,label,w,ro,type,fmt(row),list}], rows:[], blank(), onEdit(row,key,val), onBlank(row), minRows, onDirty() }
+  // o: { cols:[{key,label,w,ro,type,num,fmt(row),cls(row),list}], rows:[], blank(), onEdit(row,key,val), onDirty(), minRows }
   const cols = o.cols, minRows = o.minRows || 40;
   let rows = o.rows;
-  let cur = { r: 0, c: cols.findIndex(x => !x.ro) }; if (cur.c < 0) cur.c = 0;
-  let anchor = { r: cur.r, c: cur.c };
-  let editing = null, fillFrom = null, drawing = false;
+  let filters = {}, sortC = null, sortDir = 0;
+  let view = [];
+  let cur = { r: 0, c: cols.findIndex(x => !x.ro) }, anchor; if (cur.c < 0) cur.c = 0; anchor = { r: 0, c: cur.c };
+  let editing = null, drawing = false;
+  const undoStack = [];
 
-  const pad = () => { while (rows.length < minRows) rows.push(o.blank()); };
-  const cellVal = (r, c) => { const col = cols[c], row = rows[r]; if (!row) return ''; return col.fmt ? (col.fmt(row) == null ? '' : col.fmt(row)) : (row[col.key] == null ? '' : row[col.key]); };
+  const isBlankRow = row => cols.every(c => c.ro || row[c.key] == null || String(row[c.key]).trim() === '');
+  const disp = (row, c) => { const col = cols[c]; let v = col.fmt ? col.fmt(row) : row[col.key]; if (v == null) v = ''; return col.type === 'date' ? shDisp(v) : String(v); };
+  const raw = (row, c) => { const col = cols[c]; const v = col.fmt ? col.fmt(row) : row[col.key]; return v == null ? '' : v; };
+
+  function buildView() {
+    let idx = rows.map((_, i) => i);
+    const fcs = Object.keys(filters).map(Number);
+    if (fcs.length) idx = idx.filter(i => isBlankRow(rows[i]) || fcs.every(c => filters[c].has(disp(rows[i], c))));
+    if (sortC != null && sortDir) {
+      const col = cols[sortC];
+      const data = idx.filter(i => !isBlankRow(rows[i])), blanks = idx.filter(i => isBlankRow(rows[i]));
+      const key = i => { const v = raw(rows[i], sortC); return col.num || col.type === 'number' ? num(v) : String(v); };
+      data.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : a - b) * sortDir; });
+      idx = data.concat(blanks);
+    }
+    view = idx;
+  }
+  const R = vi => { while (view.length <= vi) { rows.push(o.blank()); view.push(rows.length - 1); } return rows[view[vi]]; };
+  const pad = () => { while (view.length < minRows || view.length <= cur.r + 1) R(view.length); };
+  const cellVal = (vi, c) => vi < view.length ? disp(rows[view[vi]], c) : '';
   const inSel = (r, c) => r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) && c >= Math.min(cur.c, anchor.c) && c <= Math.max(cur.c, anchor.c);
 
   function draw() {
-    pad(); drawing = true;
+    drawing = true; buildView(); pad();
     const had = host.contains(document.activeElement);
     let h = '<div class="sh-wrap" tabindex="0"><table class="sh"><thead><tr><th class="sh-corner"></th>' +
       cols.map((c, i) => '<th class="sh-let" data-c="' + i + '" style="width:' + (c.w || 110) + 'px">' + SH_COLS(i) + '<span class="sh-grip" data-grip="' + i + '"></span></th>').join('') + '</tr>' +
-      '<tr><th class="sh-num">1</th>' + cols.map(c => '<th class="sh-head' + (c.ro ? ' ro' : '') + '">' + shEsc(c.label) + '</th>').join('') + '</tr></thead><tbody>';
-    rows.forEach((row, r) => {
-      h += '<tr><th class="sh-num' + (r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) ? ' on' : '') + '">' + (r + 2) + '</th>' +
+      '<tr><th class="sh-num">1</th>' + cols.map((c, i) => '<th class="sh-head' + (c.ro ? ' ro' : '') + '">' + shEsc(c.label) +
+        '<span class="sh-fbtn' + (filters[i] || sortC === i ? ' on' : '') + '" data-fc="' + i + '" title="Filter / sort">▾</span></th>').join('') + '</tr></thead><tbody>';
+    view.forEach((ri, r) => {
+      const row = rows[ri];
+      h += '<tr><th class="sh-num' + (r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) ? ' on' : '') + '">' + (ri + 2) + '</th>' +
         cols.map((c, i) => {
           const sel = inSel(r, i), act = r === cur.r && i === cur.c;
-          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.ro ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
-            shEsc(cellVal(r, i)) + (act ? '<span class="sh-fill"></span>' : '') + '</td>';
+          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.ro ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num || c.type === 'number' ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
+            shEsc(disp(row, i)) + (act ? '<span class="sh-fill"></span>' : '') + '</td>';
         }).join('') + '</tr>';
     });
     h += '</tbody></table></div>';
@@ -46,25 +82,26 @@ function sheetGrid(host, o) {
 
   function move(dr, dc, keep) {
     commit();
-    cur = { r: Math.max(0, Math.min(rows.length - 1, cur.r + dr)), c: Math.max(0, Math.min(cols.length - 1, cur.c + dc)) };
-    if (cur.r >= rows.length - 2) pad();
+    cur = { r: Math.max(0, cur.r + dr), c: Math.max(0, Math.min(cols.length - 1, cur.c + dc)) };
     if (!keep) anchor = { r: cur.r, c: cur.c };
     draw();
   }
-  function setVal(r, c, v) {
+  function setVal(vi, c, v) {
     const col = cols[c]; if (col.ro) return false;
-    while (rows.length <= r) rows.push(o.blank());
-    const row = rows[r]; const was = row[col.key];
-    const val = col.type === 'number' ? (String(v).trim() === '' ? '' : num(String(v).replace(/,/g, ''))) : col.type === 'date' ? shDate(v) : String(v).trim();
+    const row = R(vi); const was = row[col.key];
+    let val;
+    if (col.type === 'date') { val = shDate(v); if (val == null) { flash(col.label + ' mein sirf date aayegi, jaise 20/12/2026.', 'err'); return false; } }
+    else if (col.type === 'number') { const t = String(v).trim().replace(/,/g, ''); if (t !== '' && !isFinite(+t)) { flash(col.label + ' mein sirf number aayega.', 'err'); return false; } val = t === '' ? '' : +t; }
+    else val = String(v).trim();
     if (String(was == null ? '' : was) === String(val)) return false;
-    row[col.key] = val; if (o.onEdit) o.onEdit(row, col.key, val, r);
+    undoStack.push({ row, key: col.key, old: was == null ? '' : was }); if (undoStack.length > 300) undoStack.shift();
+    row[col.key] = val; if (o.onEdit) o.onEdit(row, col.key, val, vi);
     return true;
   }
   function startEdit(seed) {
     const col = cols[cur.c]; if (col.ro) return;
     const td = host.querySelector('td.act'); if (!td) return;
     const v = seed == null ? String(cellVal(cur.r, cur.c)) : seed;
-    // a date cell is plain text, like the sheet: type 20/12/2026 or 2026-12-20, it is read either way
     td.innerHTML = '<input class="sh-ed"' + (col.list ? ' list="' + col.list + '"' : '') + ' value="' + shEsc(v) + '">';
     const inp = td.firstElementChild; inp.focus();
     if (seed == null) inp.select(); else if (inp.setSelectionRange) try { inp.setSelectionRange(v.length, v.length); } catch (e) {}
@@ -93,10 +130,10 @@ function sheetGrid(host, o) {
   function pasteText(txt) {
     const block = String(txt).replace(/\r/g, '').split('\n'); if (block.length && block[block.length - 1] === '') block.pop();
     let n = 0;
-    block.forEach((ln, dr) => ln.split('\t').forEach((v, dc) => { if (setVal(cur.r + dr, cur.c + dc, v)) n++; }));
+    block.forEach((ln, dr) => ln.split('\t').forEach((v, dc) => { if (cur.c + dc < cols.length && setVal(cur.r + dr, cur.c + dc, v)) n++; }));
     anchor = { r: cur.r, c: cur.c };
     cur = { r: cur.r + block.length - 1, c: Math.min(cols.length - 1, cur.c + (block[0] || '').split('\t').length - 1) };
-    pad(); if (n && o.onDirty) o.onDirty();
+    if (n && o.onDirty) o.onDirty();
     draw(); flash(block.length + ' row(s) pasted.');
   }
   function fillDown(toR) {
@@ -108,15 +145,50 @@ function sheetGrid(host, o) {
     cur = { r: toR, c: c1 }; anchor = { r: top, c: c0 }; draw();
   }
 
+  /* ---- Excel's header filter ---- */
+  function openFilter(c, thEl) {
+    closeFilter();
+    const vals = Array.from(new Set(rows.filter(r => !isBlankRow(r)).map(r => disp(r, c)))).sort();
+    const sel = filters[c];
+    const pop = document.createElement('div'); pop.className = 'sh-pop'; pop.id = 'shPop';
+    pop.innerHTML = '<a data-s="az">Sort chhota → bada</a><a data-s="za">Sort bada → chhota</a><div class="sh-pop-sep"></div>' +
+      '<input class="sh-pop-q" placeholder="Search…">' +
+      '<label class="sh-pop-all"><input type="checkbox" data-all' + (!sel ? ' checked' : '') + '> (Select all)</label>' +
+      '<div class="sh-pop-l">' + vals.slice(0, 400).map(v => '<label><input type="checkbox" data-v="' + shEsc(v) + '"' + (!sel || sel.has(v) ? ' checked' : '') + '> ' + (v === '' ? '<i>(Blanks)</i>' : shEsc(v)) + '</label>').join('') + '</div>' +
+      '<div class="sh-pop-f"><button class="btn sm" data-s="clear">Clear</button><span class="grow"></span><button class="btn sm primary" data-s="ok">OK</button></div>';
+    document.body.appendChild(pop);
+    const rc = thEl.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(rc.left, window.innerWidth - 270)) + 'px';
+    pop.style.top = Math.min(rc.bottom + 2, window.innerHeight - 340) + 'px';
+    pop.addEventListener('click', ev => {
+      const t = ev.target; const s = t.dataset ? t.dataset.s : '';
+      if (t.hasAttribute && t.hasAttribute('data-all')) { pop.querySelectorAll('.sh-pop-l input').forEach(i => { i.checked = t.checked; }); return; }
+      if (s === 'az' || s === 'za') { sortC = c; sortDir = s === 'az' ? 1 : -1; closeFilter(); draw(); }
+      else if (s === 'clear') { delete filters[c]; if (sortC === c) { sortC = null; sortDir = 0; } closeFilter(); cur = { r: 0, c: cur.c }; anchor = { r: 0, c: cur.c }; draw(); }
+      else if (s === 'ok') {
+        const on = new Set(Array.from(pop.querySelectorAll('.sh-pop-l input')).filter(i => i.checked).map(i => i.dataset.v));
+        if (on.size >= vals.length) delete filters[c]; else filters[c] = on;
+        closeFilter(); cur = { r: 0, c: cur.c }; anchor = { r: 0, c: cur.c }; draw();
+      }
+    });
+    const q = pop.querySelector('.sh-pop-q');
+    q.addEventListener('input', () => { const t = norm(q.value); pop.querySelectorAll('.sh-pop-l label').forEach(l => { l.style.display = !t || norm(l.textContent).includes(t) ? '' : 'none'; }); });
+    q.focus();
+    setTimeout(() => document.addEventListener('mousedown', shOutside), 0);
+  }
+
   const wrap = draw();
   host.addEventListener('mousedown', ev => {
+    const fb = ev.target.closest('.sh-fbtn');
+    if (fb) { ev.preventDefault(); ev.stopPropagation(); openFilter(+fb.dataset.fc, fb.closest('th')); return; }
     const grip = ev.target.closest('[data-grip]');
     if (grip) { shResize(ev, host, cols, +grip.dataset.grip, draw); return; }
     if (ev.target.classList.contains('sh-fill')) {
-      ev.preventDefault(); fillFrom = Math.max(cur.r, anchor.r);
-      const over = e2 => { const t = e2.target.closest('td[data-r]'); if (t) { cur = { r: +t.dataset.r, c: cur.c }; draw(); } };
+      ev.preventDefault();
+      const srcR = Math.max(cur.r, anchor.r);
+      const over = e2 => { const t = e2.target.closest('td[data-r]'); if (t) { const hi = +t.dataset.r; host.querySelectorAll('td.fillto').forEach(x => x.classList.remove('fillto')); if (hi > srcR) for (let r = srcR + 1; r <= hi; r++) for (let c = Math.min(cur.c, anchor.c); c <= Math.max(cur.c, anchor.c); c++) { const el = host.querySelector('td[data-r="' + r + '"][data-c="' + c + '"]'); if (el) el.classList.add('fillto'); } } };
       const up = e2 => { document.removeEventListener('mousemove', over); document.removeEventListener('mouseup', up);
-        const t = e2.target.closest('td[data-r]'); if (t && +t.dataset.r > fillFrom) fillDown(+t.dataset.r); fillFrom = null; };
+        const t = e2.target.closest('td[data-r]'); if (t && +t.dataset.r > srcR) fillDown(+t.dataset.r); };
       document.addEventListener('mousemove', over); document.addEventListener('mouseup', up); return;
     }
     const td = ev.target.closest('td[data-r]'); if (!td) return;
@@ -124,7 +196,7 @@ function sheetGrid(host, o) {
     ev.preventDefault(); commit();
     const w = host.querySelector('.sh-wrap'); if (w) w.focus({ preventScroll: true });
     const r = +td.dataset.r, c = +td.dataset.c;
-    if (ev.shiftKey) { cur = { r, c }; } else { cur = { r, c }; anchor = { r, c }; }
+    cur = { r, c }; if (!ev.shiftKey) anchor = { r, c };
     draw();
     if (!ev.shiftKey) {
       const over = e2 => { const t = e2.target.closest('td[data-r]'); if (t) { cur = { r: +t.dataset.r, c: +t.dataset.c }; draw(); } };
@@ -135,43 +207,40 @@ function sheetGrid(host, o) {
   host.addEventListener('dblclick', ev => { if (ev.target.closest('td[data-r]')) startEdit(); });
   host.addEventListener('keydown', ev => {
     if (editing) {
-      if (ev.key === 'Escape') { editing.inp.value = String(cellVal(editing.r, editing.c)); editing = null; draw(); ev.preventDefault(); return; }
+      if (ev.key === 'Escape') { editing = null; draw(); ev.preventDefault(); return; }
       if (ev.key === 'Enter') { ev.preventDefault(); move(1, 0); return; }
       if (ev.key === 'Tab') { ev.preventDefault(); move(0, ev.shiftKey ? -1 : 1); return; }
       return;
     }
-    const k = ev.key;
-    if ((ev.ctrlKey || ev.metaKey) && k.toLowerCase() === 'd') { ev.preventDefault(); if (cur.r > 0 && setVal(cur.r, cur.c, cellVal(cur.r - 1, cur.c))) { if (o.onDirty) o.onDirty(); } draw(); return; }
-    if ((ev.ctrlKey || ev.metaKey) && k.toLowerCase() === 'a') { ev.preventDefault(); anchor = { r: 0, c: 0 }; cur = { r: rows.length - 1, c: cols.length - 1 }; draw(); return; }
+    const k = ev.key, mod = ev.ctrlKey || ev.metaKey;
+    if (mod && k.toLowerCase() === 'z') { ev.preventDefault(); const u = undoStack.pop(); if (u) { u.row[u.key] = u.old; if (o.onEdit) o.onEdit(u.row, u.key, u.old, -1); if (o.onDirty) o.onDirty(); draw(); } return; }
+    if (mod && k.toLowerCase() === 'd') { ev.preventDefault(); if (cur.r > 0 && setVal(cur.r, cur.c, cellVal(cur.r - 1, cur.c))) { if (o.onDirty) o.onDirty(); } draw(); return; }
+    if (mod && k.toLowerCase() === 'a') { ev.preventDefault(); anchor = { r: 0, c: 0 }; cur = { r: view.length - 1, c: cols.length - 1 }; draw(); return; }
+    if (mod && k === 'Home') { ev.preventDefault(); cur = { r: 0, c: 0 }; anchor = { r: 0, c: 0 }; draw(); return; }
     if (k === 'ArrowDown') { ev.preventDefault(); move(1, 0, ev.shiftKey); return; }
     if (k === 'ArrowUp') { ev.preventDefault(); move(-1, 0, ev.shiftKey); return; }
     if (k === 'ArrowLeft') { ev.preventDefault(); move(0, -1, ev.shiftKey); return; }
     if (k === 'ArrowRight') { ev.preventDefault(); move(0, 1, ev.shiftKey); return; }
+    if (k === 'PageDown') { ev.preventDefault(); move(20, 0, ev.shiftKey); return; }
+    if (k === 'PageUp') { ev.preventDefault(); move(-20, 0, ev.shiftKey); return; }
     if (k === 'Tab') { ev.preventDefault(); move(0, ev.shiftKey ? -1 : 1); return; }
-    if (k === 'Enter') { ev.preventDefault(); if (ev.shiftKey) move(-1, 0); else move(1, 0); return; }
+    if (k === 'Enter') { ev.preventDefault(); move(ev.shiftKey ? -1 : 1, 0); return; }
     if (k === 'F2') { ev.preventDefault(); startEdit(String(cellVal(cur.r, cur.c))); return; }
     if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); clearSel(); return; }
     if (k === 'Home') { ev.preventDefault(); cur = { r: cur.r, c: 0 }; anchor = { r: cur.r, c: 0 }; draw(); return; }
-    if (k.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); startEdit(k); return; }
+    if (k.length === 1 && !mod && !ev.altKey) { ev.preventDefault(); startEdit(k); return; }
   });
   host.addEventListener('copy', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); });
   host.addEventListener('cut', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); clearSel(); });
   host.addEventListener('paste', ev => { if (editing) return; const t = ev.clipboardData ? ev.clipboardData.getData('text') : ''; if (t === '') return; ev.preventDefault(); pasteText(t); });
   host.addEventListener('focusout', ev => { if (drawing || !editing) return; if (ev.target.classList && ev.target.classList.contains('sh-ed')) { commit(); draw(); } });
-  return { redraw: draw, rows: () => rows, setRows: r => { rows = r; cur = { r: 0, c: cur.c }; anchor = { r: 0, c: cur.c }; draw(); } };
+  return { redraw: draw, rows: () => rows };
 }
-
+function closeFilter() { const p = document.getElementById('shPop'); if (p) p.remove(); document.removeEventListener('mousedown', shOutside); }
+function shOutside(ev) { if (!ev.target.closest('#shPop')) closeFilter(); }
 function shResize(ev, host, cols, i, draw) {
   ev.preventDefault(); const x0 = ev.clientX, w0 = cols[i].w || 110;
   const mv = e => { cols[i].w = Math.max(44, w0 + (e.clientX - x0)); const th = host.querySelector('th.sh-let[data-c="' + i + '"]'); if (th) th.style.width = cols[i].w + 'px'; };
   const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); draw(); };
   document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
-}
-// the sheet writes dates every which way: 2026-12-08, 08/12/2026, 8 Dec 2026
-function shDate(s) {
-  s = String(s || '').trim(); if (!s) return '';
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
-  if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0'); }
-  const d = new Date(s); return isNaN(d) ? String(s) : ymdOf(d);
 }

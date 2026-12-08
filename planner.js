@@ -75,7 +75,7 @@ function pmCols() {
   const auto = (key, fn, w) => ({ key, label: key, ro: true, w: w || 100, fmt: fn });
   return [
     { key: 'date', label: 'Plan Date', type: 'date', w: 104 },
-    Object.assign(auto('Order date', r => r.jc_no && pmI(r).order_date ? fmtD(pmI(r).order_date) : '', 96)),
+    Object.assign(auto('Order date', r => r.jc_no && pmI(r).order_date ? shDisp(pmI(r).order_date) : '', 96)),
     { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' },
     auto('Brand', r => r.jc_no ? pmI(r).brand : '', 108),
     auto('Merchant', r => r.jc_no ? pmI(r).merchant : '', 90),
@@ -83,7 +83,7 @@ function pmCols() {
     auto('Colour', r => r.jc_no ? pmI(r).colour : '', 118),
     auto('Catagory', r => r.jc_no ? pmI(r).category : '', 96),
     Object.assign(auto('To Be Plan', r => { const v = pmToBePlan(r, pmAbove(r)); return v === '' ? '' : qtyFmt(v); }, 84), { num: true }),
-    auto('Dispatch date', r => r.jc_no && pmI(r).dispatch ? fmtD(pmI(r).dispatch) : '', 102),
+    auto('Dispatch date', r => r.jc_no && pmI(r).dispatch ? shDisp(pmI(r).dispatch) : '', 102),
     { key: 'line', label: 'Line', w: 70 },
     Object.assign(auto('Full Kit', r => r.jc_no ? pmFullKit(r.jc_no, r.dept || pmDept()) : '', 92),
       { cls: r => { const k = r.jc_no ? pmFullKit(r.jc_no, r.dept || pmDept()) : ''; return k && k !== 'Ready' ? 'bad' : ''; } }),
@@ -127,7 +127,7 @@ VIEWS.planner = {
       '<span id="pmTag" class="small muted"></span> <button class="btn" onclick="window.print()">Print</button></div>' +
       '<datalist id="dlPmJc">' + open.map(j => '<option value="' + esc(j.no) + '">' + esc((j.brand || '') + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '')) + '</option>').join('') + '</datalist>' +
       '<div id="pmHost"></div>' +
-      '<div class="small muted" style="margin-top:6px">Neele khaane khud bharte hain · type karte hi chalu · F2 ya double click se andar · Tab daayein, Enter niche · Shift+arrow se range · Ctrl+C aur Ctrl+V Excel ke saath · kone ka chhota chaukor niche kheencho · Delete se khaali · apne aap save hota hai</div>';
+      '<div class="small muted" style="margin-top:6px">Har column ke \u25be se filter aur sort \u00b7 date sirf DD/MM/YYYY, qty sirf number \u00b7 Ctrl+Z se undo \u00b7 grey khaane khud bharte hain · type karte hi chalu · F2 ya double click se andar · Tab daayein, Enter niche · Shift+arrow se range · Ctrl+C aur Ctrl+V Excel ke saath · kone ka chhota chaukor niche kheencho · Delete se khaali · apne aap save hota hai</div>';
 
     const m = setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'pmd') { pmSave(); PM_UI.dept = e.detail; VIEWS.planner.render(); } });

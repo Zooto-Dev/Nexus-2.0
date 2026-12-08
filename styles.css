@@ -373,22 +373,35 @@ table.sh th,table.sh td{border-right:1px solid var(--line2);border-bottom:1px so
 table.sh thead th{position:sticky;background:var(--th-bg);font-weight:600;color:var(--muted);z-index:2;text-align:left}
 table.sh thead tr:first-child th{top:0;height:19px;font-size:10px;text-align:center;letter-spacing:.04em}
 table.sh thead tr:nth-child(2) th{top:19px;color:var(--text);font-weight:650}
-table.sh thead tr:nth-child(2) th.ro{color:var(--cyan)}
+table.sh thead tr:nth-child(2) th.ro{color:var(--muted)}
 th.sh-num{position:sticky;left:0;z-index:3;background:var(--th-bg);color:var(--faint);font-size:10px;font-weight:500;text-align:center;width:38px;min-width:38px}
 th.sh-num.on{background:var(--accent-bg);color:var(--accent)}
 th.sh-corner{position:sticky;left:0;top:0;z-index:4;background:var(--th-bg);width:38px;min-width:38px}
 th.sh-let{position:relative;cursor:default;user-select:none}
 .sh-grip{position:absolute;right:-3px;top:0;width:6px;height:100%;cursor:col-resize}
 table.sh td{background:var(--panel);cursor:cell;user-select:none}
-table.sh td.ro{background:var(--accent-bg);color:var(--muted)}
+table.sh td.ro{background:var(--th-bg);color:var(--muted)}
 table.sh td.num{text-align:right;font-variant-numeric:tabular-nums}
 table.sh td.sel{background:var(--accent-bg)}
-table.sh td.ro.sel{background:#dce9f7}
+table.sh td.ro.sel{background:var(--accent-bg)}
 table.sh td.act{position:relative;outline:2px solid var(--accent);outline-offset:-2px;background:var(--panel);z-index:1}
 table.sh td.bad{background:var(--late-bg);color:var(--late)}
 .sh-fill{position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;background:var(--accent);cursor:crosshair;z-index:2}
 input.sh-ed{position:absolute;inset:0;width:100%;height:100%;border:0;padding:0 4px;font:12px/1.25 var(--font);background:var(--panel);color:var(--text);outline:none}
-@media (prefers-color-scheme:dark){table.sh td.ro.sel{background:#223349}}
+.sh-fbtn{float:right;margin-left:4px;color:var(--faint);cursor:pointer;padding:0 3px;border-radius:3px}
+.sh-fbtn:hover{background:var(--accent-bg);color:var(--accent)}
+.sh-fbtn.on{background:var(--accent);color:#fff}
+td.fillto{outline:1px dashed var(--accent);outline-offset:-1px}
+.sh-pop{position:fixed;z-index:60;width:250px;background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:var(--sh-2);padding:8px;font-size:12px}
+.sh-pop a{display:block;padding:4px 6px;border-radius:4px;color:var(--text)}
+.sh-pop a:hover{background:var(--accent-bg);text-decoration:none}
+.sh-pop-sep{border-top:1px solid var(--line2);margin:6px 0}
+.sh-pop-q{width:100%;margin:2px 0 6px;padding:4px 6px;border:1px solid var(--line);border-radius:4px}
+.sh-pop-all{display:block;padding:2px 6px;font-weight:600}
+.sh-pop-l{max-height:190px;overflow:auto;border:1px solid var(--line2);border-radius:4px;padding:2px 0;margin-bottom:8px}
+.sh-pop-l label{display:block;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-pop-l label:hover{background:var(--accent-bg)}
+.sh-pop-f{display:flex;align-items:center}
 .bomflat td,.bomflat th{white-space:nowrap}.bomflat tr.bomfirst td{border-top:2px solid var(--line,#cfdede)}
 .tbl-wrap table td,.tbl-wrap table th{white-space:nowrap}.tbl-wrap table tr.bomfirst td{border-top:2px solid var(--line,#cfdede)}
 .phico{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;color:#0e6a73;background:#eef6f7;cursor:pointer}
