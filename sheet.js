@@ -68,7 +68,7 @@ function sheetGrid(host, o) {
       h += '<tr><th data-vr="' + r + '" class="sh-num' + (r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) ? ' on' : '') + '">' + (ri + 2) + '</th>' +
         cols.map((c, i) => {
           const sel = inSel(r, i), act = r === cur.r && i === cur.c;
-          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.btn ? 'sh-btnc ' : '') + (c.ro ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num || c.type === 'number' ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
+          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.btn ? 'sh-btnc ' : '') + (c.ro || (c.roIf && c.roIf(row)) ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num || c.type === 'number' ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
             shEsc(disp(row, i)) + (act ? '<span class="sh-fill"></span>' : '') + '</td>';
         }).join('') + '</tr>';
     });
@@ -106,6 +106,7 @@ function sheetGrid(host, o) {
   function setVal(vi, c, v) {
     if (o.locked) return false;
     const col = cols[c]; if (col.ro) return false;
+    if (col.roIf && vi < view.length && col.roIf(rows[view[vi]])) return false;
     const row = R(vi); const was = row[col.key];
     let val;
     if (col.type === 'date') { val = shDate(v); if (val == null) { flash(col.label + ' mein sirf date aayegi, jaise 20/12/2026.', 'err'); return false; } }
@@ -119,6 +120,7 @@ function sheetGrid(host, o) {
   function startEdit(seed) {
     if (o.locked) { flash(o.locked, 'err'); return; }
     const col = cols[cur.c]; if (col.ro) return;
+    if (col.roIf && cur.r < view.length && col.roIf(rows[view[cur.r]])) { if (col.roMsg) flash(col.roMsg, 'err'); return; }
     const td = host.querySelector('td.act'); if (!td) return;
     const v = seed == null ? String(cellVal(cur.r, cur.c)) : seed;
     td.innerHTML = '<input class="sh-ed"' + (col.list ? ' list="' + col.list + '"' : '') + ' value="' + shEsc(v) + '">';

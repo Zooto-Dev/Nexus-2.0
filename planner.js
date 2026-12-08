@@ -187,6 +187,8 @@ function pmArtOf(jc) {
 const daPlanOf = r => daKey(r) ? wpAll().find(w => w.date === r.date && norm(w.dept || '') === norm(r.dept) && norm(w.jc_no) === norm(r.jc_no)) || null : null;
 function dailyCols(allRows) {
   const auto = (label, fn, w, x) => Object.assign({ key: label, label, ro: true, w: w || 100, fmt: fn }, x || {});
+  // a +Sub row repeats the key of the plan row above it: the plan, and its actual, live on the first row only
+  const isSubRow = row => { const k = daKey(row); if (!k) return false; const same = allRows().filter(x => daKey(x) === k); return same.length > 1 && same[0].id !== row.id; };
   const spill = row => {
     const k = daKey(row); if (!k) return '';
     const same = allRows().filter(x => daKey(x) === k);
@@ -200,10 +202,10 @@ function dailyCols(allRows) {
     { key: 'date', label: 'Production Date', type: 'date', w: 110 },
     { key: 'dept', label: 'Department', w: 104, list: 'dlPmDept', cls: r => r.dept && !pmDeptOk(r.dept) ? 'bad' : '' },
     { key: 'jc_no', label: 'Planned Job Card', w: 110, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' },
-    auto('Planned Article', r => { if (!r.jc_no) return ''; const w = daPlanOf(r); if (!w) return daKey(r) ? 'Plan mein nahi' : ''; return String(w.article || '').trim() || pmArtOf(r.jc_no); }, 180,
+    auto('Planned Article', r => { if (!r.jc_no) return ''; if (isSubRow(r)) return '↳ upar wale plan ka substitute'; const w = daPlanOf(r); if (!w) return daKey(r) ? 'Plan mein nahi' : ''; return String(w.article || '').trim() || pmArtOf(r.jc_no); }, 180,
       { cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
-    auto('Planned Qty', r => { const w = daPlanOf(r); return w ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
-    { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true },
+    auto('Planned Qty', r => { if (isSubRow(r)) return ''; const w = daPlanOf(r); return w ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
+    { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, roIf: isSubRow, roMsg: 'Ye substitute row hai — planned article ka actual upar wali (pehli) row mein bharo.' },
     { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => r.sub_jc && (!daPlanOf(r) || !pmHasPlan(r.sub_jc, r.dept)) ? 'bad' : '' },
     auto('Substitute Article', r => r.sub_jc ? (pmArtOf(r.sub_jc) || 'Not found') : '', 180),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true },
