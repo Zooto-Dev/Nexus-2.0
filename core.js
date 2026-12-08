@@ -60,7 +60,7 @@ function saveLocal() {
     localStorage.setItem(DB_KEY, JSON.stringify(DB));
   } catch (e) { flash('Browser storage full — export a backup from Settings.', 'err'); }
 }
-const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'audit'];
+const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'plan_weekly', 'plan_actual', 'audit'];
 let DB = null;
 const CFG = window.NEXUS_CONFIG || {};
 // demo shares one demo table (nx_demo) between all demo users; it can never reach the real table
@@ -857,7 +857,6 @@ const NAV = [
     { v: 'boms', l: 'Created BOM', mod: 'development' }] },
   { menu: 'Production', items: [
     { v: 'planner', l: 'Production Plan', mod: 'production' },
-    { v: 'lineplan', l: 'Line Plan', mod: 'production' },
     { v: 'planning', l: 'Planning & DPR', mod: 'production' },
     { v: 'requisition', l: 'Requisition Slip', mod: 'production' },
     { v: 'kits', l: 'Kits', mod: 'production' },
