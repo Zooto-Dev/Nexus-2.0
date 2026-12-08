@@ -104,6 +104,7 @@ function sheetGrid(host, o) {
     draw();
   }
   function setVal(vi, c, v) {
+    if (o.locked) return false;
     const col = cols[c]; if (col.ro) return false;
     const row = R(vi); const was = row[col.key];
     let val;
@@ -116,6 +117,7 @@ function sheetGrid(host, o) {
     return true;
   }
   function startEdit(seed) {
+    if (o.locked) { flash(o.locked, 'err'); return; }
     const col = cols[cur.c]; if (col.ro) return;
     const td = host.querySelector('td.act'); if (!td) return;
     const v = seed == null ? String(cellVal(cur.r, cur.c)) : seed;
@@ -129,6 +131,7 @@ function sheetGrid(host, o) {
     if (setVal(e.r, e.c, e.inp.value) && o.onDirty) o.onDirty();
   }
   function clearSel() {
+    if (o.locked) { flash(o.locked, 'err'); return; }
     let n = 0;
     for (let r = Math.min(cur.r, anchor.r); r <= Math.max(cur.r, anchor.r); r++)
       for (let c = Math.min(cur.c, anchor.c); c <= Math.max(cur.c, anchor.c); c++) if (setVal(r, c, '')) n++;
@@ -145,6 +148,7 @@ function sheetGrid(host, o) {
     return out.join('\n');
   }
   function pasteText(txt) {
+    if (o.locked) { flash(o.locked, 'err'); return; }
     const block = String(txt).replace(/\r/g, '').split('\n'); if (block.length && block[block.length - 1] === '') block.pop();
     let n = 0;
     block.forEach((ln, dr) => ln.split('\t').forEach((v, dc) => { if (cur.c + dc < cols.length && setVal(cur.r + dr, cur.c + dc, v)) n++; }));

@@ -67,7 +67,20 @@ function pmNotes(jc) {
 /* ---- shared grid plumbing: one grid on screen, saved as cells are left ---- */
 let PM_GRID = null, PM_T = null, PM_SAVE = null;
 const pmDirty = () => { clearTimeout(PM_T); const tag = $('#pmTag'); if (tag) tag.textContent = 'saving…'; PM_T = setTimeout(() => { if (PM_SAVE) PM_SAVE(); }, 700); };
-function pmTag(saved, bad) { const tag = $('#pmTag'); if (tag) tag.textContent = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' adhoori' : '') + ' · ' + fmtDT(nowIso()); }
+function pmTag(saved, bad) {
+  const base = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' adhoori' : '') + ' · ' + fmtDT(nowIso());
+  const tag = $('#pmTag'); if (tag) tag.textContent = base;
+  let tries = 0;
+  const check = () => {
+    const t2 = $('#pmTag'); if (!t2) return;
+    const stuck = (typeof RETRY_Q !== 'undefined' && RETRY_Q.size) || 0;
+    const pend = typeof pendingWrites !== 'undefined' ? pendingWrites : 0;
+    if (stuck) t2.innerHTML = '<span class="late-txt"><b>Dhyan do:</b> ' + stuck + ' row cloud tak nahi pahunchi — internet ya login check karo, page band mat karo</span>';
+    else if (pend > 0 && tries < 10) { t2.textContent = base + ' · cloud mein ja raha hai…'; tries++; setTimeout(check, 1500); }
+    else if (!pend) t2.textContent = base + ' · cloud mein saved';
+  };
+  setTimeout(check, 1500);
+}
 function pmStore(col, rowsOnGrid, want, make) {
   // want(r) → false: not worth saving yet · 'bad': wrong · true: save; make(r) → the stored document
   const keep = new Set(); let saved = 0, bad = 0;
@@ -120,7 +133,8 @@ function masterTab(m, dept) {
     cols: masterCols(dept), rows, minRows: 60,
     blank: () => ({ id: uid(), dept, date: '', jc_no: '', notes: '', qty: '' }),
     onEdit: row => { row.jc_no = pmJc(row.jc_no); },
-    onDirty: pmCanEdit() ? pmDirty : null
+    onDirty: pmCanEdit() ? pmDirty : null,
+    locked: pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.'
   });
   PM_SAVE = () => pmStore('plan_master', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !String(r.notes || '').trim() && !num(r.qty)) return false; return (jc && r.date && jcBy(jc)) ? true : 'bad'; },
@@ -151,7 +165,8 @@ function weeklyTab(m) {
     cols: weeklyCols(), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', jc_no: '', dept: '', notes: '', qty: '' }),
     onEdit: row => { row.jc_no = pmJc(row.jc_no); row.dept = String(row.dept || '').toUpperCase(); },
-    onDirty: pmCanEdit() ? pmDirty : null
+    onDirty: pmCanEdit() ? pmDirty : null,
+    locked: pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.'
   });
   PM_SAVE = () => pmStore('plan_weekly', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !r.dept && !num(r.qty)) return false; return (jc && r.date && jcBy(jc) && pmDeptOk(r.dept)) ? true : 'bad'; },
@@ -202,7 +217,8 @@ function dailyTab(m) {
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),
     onEdit: row => { row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc); row.dept = String(row.dept || '').toUpperCase(); },
-    onDirty: pmCanEdit() ? pmDirty : null
+    onDirty: pmCanEdit() ? pmDirty : null,
+    locked: pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.'
   });
   PM_SAVE = () => pmStore('plan_actual', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim();
@@ -282,6 +298,7 @@ VIEWS.planner = {
       '<datalist id="dlPmDept">' + depts.map(d => '<option value="' + esc(d) + '">').join('') + '</datalist>';
     h += t === 'SUMMARY' ? summaryHtml() : t === 'TRACKER' ? trackerHtml() : '<div id="pmHost"></div>';
     if (grid) h += '<div class="small muted" style="margin-top:6px">Har column ke ▾ se filter aur sort · date DD/MM/YYYY, qty sirf number · Ctrl+Z undo · Ctrl+Arrow se data ke kinare tak · Ctrl+Shift+L se filter saaf · grey khaane khud bharte hain · apne aap save hota hai</div>';
+    if (grid && !pmCanEdit()) h = h.replace('<div id="pmHost">', '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>Sirf dekhne ke liye.</b> Aapke paas Production edit ka adhikar nahi hai, isliye is sheet mein type nahi hoga. Adhikar Super Admin se khulwao.</div><div id="pmHost">');
     const m = setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'pmd') { if (PM_SAVE) { clearTimeout(PM_T); PM_SAVE(); } PM_UI.tab = e.detail; VIEWS.planner.render(); } });
     if (grid) {
