@@ -89,23 +89,30 @@ const pmFind = (r, extra) => { const q = norm(PM_UI.q); if (!q) return true; con
 const pmSortRows = L => L.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')) || String(a.at || a.id || '').localeCompare(String(b.at || b.id || '')));
 
 /* ---- 1. the department masters ---- */
+function pmOverCols() {
+  const ov = (key, label, fn, w) => ({ key, label, w, fmt: fn });
+  return [
+    ov('brand', 'Brand', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).brand : r.jc_no && !jcBy(r.jc_no) ? 'job card nahi mila' : '', 108),
+    ov('merchant', 'Merchant', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).merchant : '', 88),
+    ov('article', 'Article', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).article : '', 190),
+    ov('colour', 'Colour', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).colour : '', 110),
+    ov('category', 'Catagory', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).category : '', 90)
+  ];
+}
+const pmOverSave = r => ({ brand: String(r.brand || '').trim(), merchant: String(r.merchant || '').trim(), article: String(r.article || '').trim(), colour: String(r.colour || '').trim(), category: String(r.category || '').trim() });
 function masterCols(dept) {
   const auto = (label, fn, w, x) => Object.assign({ key: label, label, ro: true, w: w || 100, fmt: fn }, x || {});
   const above = row => { const L = pmSortRows(pmAll().filter(r => norm(r.dept) === norm(dept))); const i = L.findIndex(x => x.id === row.id); return L.slice(0, i < 0 ? L.length : i).filter(x => norm(x.jc_no) === norm(row.jc_no)); };
   return [
     { key: 'date', label: 'Plan Date', type: 'date', w: 100 },
-    { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' },
-    auto('Brand', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).brand : r.jc_no ? 'job card nahi mila' : '', 108),
-    auto('Merchant', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).merchant : '', 88),
-    auto('Article', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).article : '', 190),
-    auto('Colour', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).colour : '', 110),
-    auto('Catagory', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).category : '', 90),
+    { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' }
+  ].concat(pmOverCols(), [
     auto('To Be Plan', r => { const v = pmToBePlan(r, above(r)); return v === '' ? '' : qtyFmt(v); }, 84, { num: true }),
     auto('Full Kit', r => r.jc_no ? pmFullKit(r.jc_no, dept) : '', 92, { cls: r => { const k = r.jc_no ? pmFullKit(r.jc_no, dept) : ''; return k && k !== 'Ready' ? 'bad' : ''; } }),
     { key: 'notes', label: 'Material / Planning Notes', w: 210 },
     auto('Plan Status', r => pmStatus(r, pmToBePlan(r, above(r))), 84),
     { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 108, num: true }
-  ];
+  ]);
 }
 function masterTab(m, dept) {
   const rows = pmSortRows(pmAll().filter(r => norm(r.dept) === norm(dept) && pmRange(r) && pmFind(r))).map(r => Object.assign({}, r));
@@ -117,7 +124,7 @@ function masterTab(m, dept) {
   });
   PM_SAVE = () => pmStore('plan_master', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !String(r.notes || '').trim() && !num(r.qty)) return false; return (jc && r.date && jcBy(jc)) ? true : 'bad'; },
-    r => ({ dept, date: r.date, jc_no: pmJc(r.jc_no), notes: String(r.notes || '').trim(), qty: num(r.qty) }));
+    r => Object.assign({ dept, date: r.date, jc_no: pmJc(r.jc_no), notes: String(r.notes || '').trim(), qty: num(r.qty) }, pmOverSave(r)));
 }
 
 /* ---- 2. Weekly Plan: the frozen week, exactly the sheet's columns ---- */
@@ -128,19 +135,15 @@ function weeklyCols() {
   const wq = row => { const q = num(row.qty); if (!row.jc_no || !row.dept || q <= 0) return ''; const prior = above(row).reduce((s, r) => s + num(r.qty), 0); return r3(q - Math.min(q, Math.max(0, sub(row.jc_no, row.dept) - prior))); };
   return [
     { key: 'date', label: 'Date', type: 'date', w: 100 },
-    { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' },
-    auto('Brand', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).brand : r.jc_no ? 'job card nahi mila' : '', 108),
-    auto('Merchant', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).merchant : '', 88),
-    auto('Article', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).article : '', 190),
-    auto('Colour', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).colour : '', 110),
-    auto('Catagory', r => r.jc_no && pmInfo(r.jc_no) ? pmInfo(r.jc_no).category : '', 90),
+    { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' }
+  ].concat(pmOverCols(), [
     auto('Qty', r => { const v = wq(r); return v === '' ? '' : qtyFmt(v); }, 80, { num: true }),
     { key: 'dept', label: 'Department', w: 104, list: 'dlPmDept', cls: r => r.dept && !pmDeptOk(r.dept) ? 'bad' : '' },
     auto('Full Kit', r => r.jc_no && r.dept && pmDeptOk(r.dept) ? pmFullKit(r.jc_no, r.dept) : '', 92, { cls: r => { const k = r.jc_no && r.dept && pmDeptOk(r.dept) ? pmFullKit(r.jc_no, r.dept) : ''; return k && k !== 'Ready' ? 'bad' : ''; } }),
-    auto('Material Notes', r => r.jc_no ? pmNotes(r.jc_no) : '', 220),
+    { key: 'mat_notes', label: 'Material Notes', w: 220, fmt: r => r.jc_no ? pmNotes(r.jc_no) : '' },
     { key: 'notes', label: 'Plan Notes', w: 160 },
     { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 108, num: true }
-  ];
+  ]);
 }
 function weeklyTab(m) {
   const rows = pmSortRows(wpAll().filter(r => pmRange(r) && pmFind(r, [r.dept]))).map(r => Object.assign({}, r));
@@ -152,7 +155,7 @@ function weeklyTab(m) {
   });
   PM_SAVE = () => pmStore('plan_weekly', PM_GRID.rows(),
     r => { const jc = String(r.jc_no || '').trim(); if (!jc && !r.date && !r.dept && !num(r.qty)) return false; return (jc && r.date && jcBy(jc) && pmDeptOk(r.dept)) ? true : 'bad'; },
-    r => ({ date: r.date, jc_no: pmJc(r.jc_no), dept: String(r.dept).trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty) }));
+    r => Object.assign({ date: r.date, jc_no: pmJc(r.jc_no), dept: String(r.dept).trim().toUpperCase(), notes: String(r.notes || '').trim(), qty: num(r.qty), mat_notes: String(r.mat_notes || '').trim() }, pmOverSave(r)));
 }
 
 /* ---- 3. Daily Actual: the sheet's exact logic — planned from the weekly row, spill on the key's first row ---- */

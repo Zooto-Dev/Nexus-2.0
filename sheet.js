@@ -34,8 +34,9 @@ function sheetGrid(host, o) {
   const undoStack = [];
 
   const isBlankRow = row => cols.every(c => c.ro || row[c.key] == null || String(row[c.key]).trim() === '');
-  const disp = (row, c) => { const col = cols[c]; let v = col.fmt ? col.fmt(row) : row[col.key]; if (v == null) v = ''; return col.type === 'date' ? shDisp(v) : String(v); };
-  const raw = (row, c) => { const col = cols[c]; const v = col.fmt ? col.fmt(row) : row[col.key]; return v == null ? '' : v; };
+  const pick = (row, col) => { let v = col.key != null ? row[col.key] : null; if ((v == null || String(v) === '') && col.fmt) v = col.fmt(row); return v; };
+  const disp = (row, c) => { const col = cols[c]; let v = pick(row, col); if (v == null) v = ''; return col.type === 'date' ? shDisp(v) : String(v); };
+  const raw = (row, c) => { const v = pick(row, cols[c]); return v == null ? '' : v; };
 
   function buildView() {
     let idx = rows.map((_, i) => i);
@@ -64,7 +65,7 @@ function sheetGrid(host, o) {
         '<span class="sh-fbtn' + (filters[i] || sortC === i ? ' on' : '') + '" data-fc="' + i + '" title="Filter / sort">▾</span></th>').join('') + '</tr></thead><tbody>';
     view.forEach((ri, r) => {
       const row = rows[ri];
-      h += '<tr><th class="sh-num' + (r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) ? ' on' : '') + '">' + (ri + 2) + '</th>' +
+      h += '<tr><th data-vr="' + r + '" class="sh-num' + (r >= Math.min(cur.r, anchor.r) && r <= Math.max(cur.r, anchor.r) ? ' on' : '') + '">' + (ri + 2) + '</th>' +
         cols.map((c, i) => {
           const sel = inSel(r, i), act = r === cur.r && i === cur.c;
           return '<td data-r="' + r + '" data-c="' + i + '" class="' + (c.btn ? 'sh-btnc ' : '') + (c.ro ? 'ro' : '') + (sel ? ' sel' : '') + (act ? ' act' : '') + (c.num || c.type === 'number' ? ' num' : '') + (c.cls ? ' ' + c.cls(row) : '') + '">' +
@@ -201,6 +202,24 @@ function sheetGrid(host, o) {
     if (fb) { ev.preventDefault(); ev.stopPropagation(); openFilter(+fb.dataset.fc, fb.closest('th')); return; }
     const grip = ev.target.closest('[data-grip]');
     if (grip) { shResize(ev, host, cols, +grip.dataset.grip, draw); return; }
+    const focusWrap = () => { const w = host.querySelector('.sh-wrap'); if (w) w.focus({ preventScroll: true }); };
+    const rn = ev.target.closest('th[data-vr]');
+    if (rn) {   // the row number takes the whole row; dragging down takes more rows
+      ev.preventDefault(); commit();
+      const r0 = +rn.dataset.vr; anchor = { r: r0, c: 0 }; cur = { r: r0, c: cols.length - 1 }; draw(); focusWrap();
+      const over = e2 => { const t = e2.target.closest('th[data-vr]'); if (t) { cur = { r: +t.dataset.vr, c: cols.length - 1 }; anchor = { r: r0, c: 0 }; draw(); } };
+      const up = () => { document.removeEventListener('mousemove', over); document.removeEventListener('mouseup', up); };
+      document.addEventListener('mousemove', over); document.addEventListener('mouseup', up); return;
+    }
+    const cl = ev.target.closest('th.sh-let');
+    if (cl) {   // the letter takes the whole column; dragging sideways takes more columns
+      ev.preventDefault(); commit();
+      const c0 = +cl.dataset.c; anchor = { r: 0, c: c0 }; cur = { r: view.length - 1, c: c0 }; draw(); focusWrap();
+      const over = e2 => { const t = e2.target.closest('th.sh-let'); if (t) { cur = { r: view.length - 1, c: +t.dataset.c }; anchor = { r: 0, c: c0 }; draw(); } };
+      const up = () => { document.removeEventListener('mousemove', over); document.removeEventListener('mouseup', up); };
+      document.addEventListener('mousemove', over); document.addEventListener('mouseup', up); return;
+    }
+    if (ev.target.closest('th.sh-corner')) { ev.preventDefault(); commit(); anchor = { r: 0, c: 0 }; cur = { r: view.length - 1, c: cols.length - 1 }; draw(); focusWrap(); return; }
     if (ev.target.classList.contains('sh-fill')) {
       ev.preventDefault();
       const srcR = Math.max(cur.r, anchor.r);
