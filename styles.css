@@ -366,15 +366,29 @@ tr.moqrow td { background: #fff8e6; }
 .inwform .jckv td.k{white-space:nowrap;width:130px}.inwform .icphoto{display:inline-flex;flex-direction:row;align-items:center;gap:8px}.inwform .icphoto img{height:28px}
 #grnDate{width:160px}
 .tbl-wrap table tr.gr-sub td{background:var(--sub,#f6f9f9);border-top:0;padding-top:2px;padding-bottom:2px}
-/* the planner grid reads like the sheet it replaces: pale yellow where you type, pale blue where it fills itself */
-.pmgrid{border-collapse:collapse}
-.pmgrid th{white-space:nowrap;font-size:.72rem;letter-spacing:.02em}
-.pmgrid td{padding:2px 4px;white-space:nowrap}
-.pmgrid td input{width:100%;min-width:92px;background:var(--pm-in,#fffbe6);border:1px solid var(--line,#dcdcd6);border-radius:3px;padding:3px 5px}
-.pmgrid td input:focus{outline:2px solid var(--brand,#0d6b61);outline-offset:-1px}
-.pmgrid td.pm-auto{background:var(--pm-auto,#eef4fb);color:var(--muted,#55606c);font-size:.84rem}
-.pmgrid tr.pm-bad td input[data-p="jc_no"]{border-color:#c0392b;background:#fdecea}
-@media (prefers-color-scheme:dark){.pmgrid td input{background:#2a2a1f}.pmgrid td.pm-auto{background:#1d2630}}
+/* a real spreadsheet: letters on top, numbers down the side, one boxed cell, nothing that looks like a form */
+.sh-wrap{overflow:auto;max-height:calc(100vh - 210px);border:1px solid var(--line);background:var(--panel);outline:none}
+table.sh{border-collapse:separate;border-spacing:0;font:12px/1.25 var(--font);table-layout:fixed}
+table.sh th,table.sh td{border-right:1px solid var(--line2);border-bottom:1px solid var(--line2);padding:0 5px;height:23px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table.sh thead th{position:sticky;background:var(--th-bg);font-weight:600;color:var(--muted);z-index:2;text-align:left}
+table.sh thead tr:first-child th{top:0;height:19px;font-size:10px;text-align:center;letter-spacing:.04em}
+table.sh thead tr:nth-child(2) th{top:19px;color:var(--text);font-weight:650}
+table.sh thead tr:nth-child(2) th.ro{color:var(--cyan)}
+th.sh-num{position:sticky;left:0;z-index:3;background:var(--th-bg);color:var(--faint);font-size:10px;font-weight:500;text-align:center;width:38px;min-width:38px}
+th.sh-num.on{background:var(--accent-bg);color:var(--accent)}
+th.sh-corner{position:sticky;left:0;top:0;z-index:4;background:var(--th-bg);width:38px;min-width:38px}
+th.sh-let{position:relative;cursor:default;user-select:none}
+.sh-grip{position:absolute;right:-3px;top:0;width:6px;height:100%;cursor:col-resize}
+table.sh td{background:var(--panel);cursor:cell;user-select:none}
+table.sh td.ro{background:var(--accent-bg);color:var(--muted)}
+table.sh td.num{text-align:right;font-variant-numeric:tabular-nums}
+table.sh td.sel{background:var(--accent-bg)}
+table.sh td.ro.sel{background:#dce9f7}
+table.sh td.act{position:relative;outline:2px solid var(--accent);outline-offset:-2px;background:var(--panel);z-index:1}
+table.sh td.bad{background:var(--late-bg);color:var(--late)}
+.sh-fill{position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;background:var(--accent);cursor:crosshair;z-index:2}
+input.sh-ed{position:absolute;inset:0;width:100%;height:100%;border:0;padding:0 4px;font:12px/1.25 var(--font);background:var(--panel);color:var(--text);outline:none}
+@media (prefers-color-scheme:dark){table.sh td.ro.sel{background:#223349}}
 .bomflat td,.bomflat th{white-space:nowrap}.bomflat tr.bomfirst td{border-top:2px solid var(--line,#cfdede)}
 .tbl-wrap table td,.tbl-wrap table th{white-space:nowrap}.tbl-wrap table tr.bomfirst td{border-top:2px solid var(--line,#cfdede)}
 .phico{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;color:#0e6a73;background:#eef6f7;cursor:pointer}
