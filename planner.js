@@ -75,7 +75,6 @@ function pmCols() {
   const auto = (key, fn, w) => ({ key, label: key, ro: true, w: w || 100, fmt: fn });
   return [
     { key: 'date', label: 'Plan Date', type: 'date', w: 104 },
-    Object.assign(auto('Order date', r => r.jc_no && pmI(r).order_date ? shDisp(pmI(r).order_date) : '', 96)),
     { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' },
     auto('Brand', r => r.jc_no ? pmI(r).brand : '', 108),
     auto('Merchant', r => r.jc_no ? pmI(r).merchant : '', 90),
@@ -83,8 +82,6 @@ function pmCols() {
     auto('Colour', r => r.jc_no ? pmI(r).colour : '', 118),
     auto('Catagory', r => r.jc_no ? pmI(r).category : '', 96),
     Object.assign(auto('To Be Plan', r => { const v = pmToBePlan(r, pmAbove(r)); return v === '' ? '' : qtyFmt(v); }, 84), { num: true }),
-    auto('Dispatch date', r => r.jc_no && pmI(r).dispatch ? shDisp(pmI(r).dispatch) : '', 102),
-    { key: 'line', label: 'Line', w: 70 },
     Object.assign(auto('Full Kit', r => r.jc_no ? pmFullKit(r.jc_no, r.dept || pmDept()) : '', 92),
       { cls: r => { const k = r.jc_no ? pmFullKit(r.jc_no, r.dept || pmDept()) : ''; return k && k !== 'Ready' ? 'bad' : ''; } }),
     { key: 'notes', label: 'Material / Planning Notes', w: 210 },

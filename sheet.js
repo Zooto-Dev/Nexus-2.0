@@ -80,6 +80,22 @@ function sheetGrid(host, o) {
     return wrap;
   }
 
+  function edgeMove(dr, dc, keep) {
+    commit();
+    const maxR = view.length - 1, maxC = cols.length - 1;
+    const filled = (r, c) => String(cellVal(r, c)).trim() !== '';
+    let r = cur.r, c = cur.c;
+    const nr = r + dr, nc = c + dc;
+    if (nr >= 0 && nr <= maxR && nc >= 0 && nc <= maxC && filled(r, c) && filled(nr, nc)) {
+      while (true) { const r2 = r + dr, c2 = c + dc; if (r2 < 0 || r2 > maxR || c2 < 0 || c2 > maxC || !filled(r2, c2)) break; r = r2; c = c2; }
+    } else {
+      let r2 = nr, c2 = nc, found = false;
+      while (r2 >= 0 && r2 <= maxR && c2 >= 0 && c2 <= maxC) { if (filled(r2, c2)) { r = r2; c = c2; found = true; break; } r2 += dr; c2 += dc; }
+      if (!found) { if (dr) r = dr > 0 ? maxR : 0; if (dc) c = dc > 0 ? maxC : 0; }
+    }
+    cur = { r, c }; if (!keep) anchor = { r, c };
+    draw();
+  }
   function move(dr, dc, keep) {
     commit();
     cur = { r: Math.max(0, cur.r + dr), c: Math.max(0, Math.min(cols.length - 1, cur.c + dc)) };
@@ -217,10 +233,11 @@ function sheetGrid(host, o) {
     if (mod && k.toLowerCase() === 'd') { ev.preventDefault(); if (cur.r > 0 && setVal(cur.r, cur.c, cellVal(cur.r - 1, cur.c))) { if (o.onDirty) o.onDirty(); } draw(); return; }
     if (mod && k.toLowerCase() === 'a') { ev.preventDefault(); anchor = { r: 0, c: 0 }; cur = { r: view.length - 1, c: cols.length - 1 }; draw(); return; }
     if (mod && k === 'Home') { ev.preventDefault(); cur = { r: 0, c: 0 }; anchor = { r: 0, c: 0 }; draw(); return; }
-    if (k === 'ArrowDown') { ev.preventDefault(); move(1, 0, ev.shiftKey); return; }
-    if (k === 'ArrowUp') { ev.preventDefault(); move(-1, 0, ev.shiftKey); return; }
-    if (k === 'ArrowLeft') { ev.preventDefault(); move(0, -1, ev.shiftKey); return; }
-    if (k === 'ArrowRight') { ev.preventDefault(); move(0, 1, ev.shiftKey); return; }
+    if (mod && ev.shiftKey && k.toLowerCase() === 'l') { ev.preventDefault(); filters = {}; sortC = null; sortDir = 0; closeFilter(); cur = { r: 0, c: cur.c }; anchor = { r: 0, c: cur.c }; draw(); flash('Saare filter aur sort hat gaye.'); return; }
+    if (k === 'ArrowDown') { ev.preventDefault(); (mod ? edgeMove : move)(1, 0, ev.shiftKey); return; }
+    if (k === 'ArrowUp') { ev.preventDefault(); (mod ? edgeMove : move)(-1, 0, ev.shiftKey); return; }
+    if (k === 'ArrowLeft') { ev.preventDefault(); (mod ? edgeMove : move)(0, -1, ev.shiftKey); return; }
+    if (k === 'ArrowRight') { ev.preventDefault(); (mod ? edgeMove : move)(0, 1, ev.shiftKey); return; }
     if (k === 'PageDown') { ev.preventDefault(); move(20, 0, ev.shiftKey); return; }
     if (k === 'PageUp') { ev.preventDefault(); move(-20, 0, ev.shiftKey); return; }
     if (k === 'Tab') { ev.preventDefault(); move(0, ev.shiftKey ? -1 : 1); return; }
