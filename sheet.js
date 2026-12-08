@@ -112,6 +112,12 @@ function sheetGrid(host, o) {
     if (col.type === 'date') { val = shDate(v); if (val == null) { flash(col.label + ' mein sirf date aayegi, jaise 20/12/2026.', 'err'); return false; } }
     else if (col.type === 'number') { const t = String(v).trim().replace(/,/g, ''); if (t !== '' && !isFinite(+t)) { flash(col.label + ' mein sirf number aayega.', 'err'); return false; } val = t === '' ? '' : +t; }
     else val = String(v).trim();
+    if (col.choices && val !== '') {
+      const L = typeof col.choices === 'function' ? col.choices() : col.choices;
+      const hit = L.find(x => String(x).toLowerCase() === val.toLowerCase());
+      if (hit == null) { flash(esc(col.label) + ' mein sirf ye chalega: ' + L.map(esc).join(', '), 'err'); return false; }
+      val = hit;
+    }
     if (String(was == null ? '' : was) === String(val)) return false;
     undoStack.push({ row, key: col.key, old: was == null ? '' : was }); if (undoStack.length > 300) undoStack.shift();
     row[col.key] = val; if (o.onEdit) o.onEdit(row, col.key, val, vi);
@@ -123,7 +129,13 @@ function sheetGrid(host, o) {
     if (col.roIf && cur.r < view.length && col.roIf(rows[view[cur.r]])) { if (col.roMsg) flash(col.roMsg, 'err'); return; }
     const td = host.querySelector('td.act'); if (!td) return;
     const v = seed == null ? String(cellVal(cur.r, cur.c)) : seed;
-    td.innerHTML = '<input class="sh-ed"' + (col.list ? ' list="' + col.list + '"' : '') + ' value="' + shEsc(v) + '">';
+    let list = col.list;
+    if (!list && col.choices) {
+      list = 'shdl_' + cur.c; let dl = document.getElementById(list);
+      if (!dl) { dl = document.createElement('datalist'); dl.id = list; document.body.appendChild(dl); }
+      dl.innerHTML = (typeof col.choices === 'function' ? col.choices() : col.choices).map(x => '<option value="' + shEsc(x) + '">').join('');
+    }
+    td.innerHTML = '<input class="sh-ed"' + (list ? ' list="' + list + '"' : '') + ' value="' + shEsc(v) + '">';
     const inp = td.firstElementChild; inp.focus();
     if (seed == null) inp.select(); else if (inp.setSelectionRange) try { inp.setSelectionRange(v.length, v.length); } catch (e) {}
     editing = { r: cur.r, c: cur.c, inp };

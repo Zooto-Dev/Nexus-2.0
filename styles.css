@@ -1075,3 +1075,17 @@ th.lp-grp { border-bottom: 0; background: var(--accent-bg); color: var(--accent)
 .ord-doc-t { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 2px 0 8px; }
 .ord-doc-b .ord-doc-t + .jcdoc { margin-bottom: 4px; }
 .ord-doc-b .ord-doc-t ~ .ord-doc-t { margin-top: 20px; border-top: 1px dashed var(--line); padding-top: 14px; }
+
+/* Production Plan: a workbook — thin bar on top, the sheet filling the window, sheet tabs along the bottom */
+#main:has(> .pm-tabs){padding-top:10px;padding-bottom:4px}
+.pm-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 6px}
+.pm-bar input[type=date]{width:140px}
+.pm-body{overflow:hidden;display:flex;flex-direction:column}
+.pm-body>.sh-wrap{flex:1;max-height:none;height:100%;border-bottom:0}
+.pm-body>.pm-sheet{flex:1;overflow:auto;max-height:none;border:1px solid var(--line);border-bottom:0;background:var(--panel);margin:0}
+.pm-tabs{display:flex;align-items:stretch;border:1px solid var(--line);background:var(--th-bg);overflow-x:auto;white-space:nowrap}
+.pm-tab{font:inherit;font-size:12.5px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);padding:7px 16px;cursor:pointer}
+.pm-tab:hover{background:#fff}
+.pm-tab.on{background:#fff;color:var(--accent);font-weight:600;box-shadow:inset 0 -3px 0 var(--accent)}
+.pm-hint{margin-left:auto;align-self:center;padding:0 10px;font-size:11.5px;color:var(--muted)}
+@media print{.pm-tabs,.pm-bar{display:none}.pm-body{height:auto!important;overflow:visible}.pm-body>.sh-wrap{overflow:visible}}
