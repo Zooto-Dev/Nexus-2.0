@@ -37,9 +37,11 @@ function pmFullKit(jc, dept) {
   return short ? short + ' of ' + rows.length + ' short' : 'Ready';
 }
 // what production has already made for a job card in one department: correct article plus substitute
+const pmSubQ = a => (a.sub_jc && daPlanOf(a)) ? num(a.sub_qty) : 0;
+const pmHasPlan = (jc, dept) => wpAll().concat(pmAll()).some(r => norm(r.jc_no) === norm(jc) && norm(r.dept || '') === norm(dept));
 function pmDone(jc, dept) {
   return r3(daAll().filter(a => norm(a.dept || '') === norm(dept))
-    .reduce((s, a) => s + (norm(a.jc_no) === norm(jc) ? num(a.qty) : 0) + (norm(a.sub_jc || '') === norm(jc) ? num(a.sub_qty) : 0), 0));
+    .reduce((s, a) => s + (norm(a.jc_no) === norm(jc) ? num(a.qty) : 0) + (norm(a.sub_jc || '') === norm(jc) ? pmSubQ(a) : 0), 0));
 }
 function pmToBePlan(row, rowsAbove) {
   const q = num(row.qty); if (!row.jc_no || q <= 0) return '';
@@ -146,7 +148,7 @@ function masterTab(m, dept) {
 function weeklyCols() {
   const auto = (label, fn, w, x) => Object.assign({ key: label, label, ro: true, w: w || 100, fmt: fn }, x || {});
   const above = row => { const L = pmSortRows(wpAll().slice()); const i = L.findIndex(x => x.id === row.id); return L.slice(0, i < 0 ? L.length : i).filter(x => norm(x.jc_no) === norm(row.jc_no) && norm(x.dept || '') === norm(row.dept || '')); };
-  const sub = (jc, dept) => r3(daAll().filter(a => norm(a.dept || '') === norm(dept) && norm(a.sub_jc || '') === norm(jc)).reduce((s, a) => s + num(a.sub_qty), 0));
+  const sub = (jc, dept) => r3(daAll().filter(a => norm(a.dept || '') === norm(dept) && norm(a.sub_jc || '') === norm(jc)).reduce((s, a) => s + pmSubQ(a), 0));
   const wq = row => { const q = num(row.qty); if (!row.jc_no || !row.dept || q <= 0) return ''; const prior = above(row).reduce((s, r) => s + num(r.qty), 0); return r3(q - Math.min(q, Math.max(0, sub(row.jc_no, row.dept) - prior))); };
   return [
     { key: 'date', label: 'Date', type: 'date', w: 100 },
@@ -202,7 +204,7 @@ function dailyCols(allRows) {
       { cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
     auto('Planned Qty', r => { const w = daPlanOf(r); return w ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
     { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true },
-    { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => r.sub_jc && !jcBy(r.sub_jc) ? 'bad' : '' },
+    { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => r.sub_jc && (!daPlanOf(r) || !pmHasPlan(r.sub_jc, r.dept)) ? 'bad' : '' },
     auto('Substitute Article', r => r.sub_jc ? (pmArtOf(r.sub_jc) || 'Not found') : '', 180),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true },
     auto('Spill Qty', r => { const v = spill(r); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => num(spill(r)) > 0 ? 'bad' : '' }),
@@ -223,7 +225,12 @@ function dailyTab(m) {
   PM_GRID = sheetGrid($('#pmHost', m), {
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),
-    onEdit: row => { row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc); row.dept = String(row.dept || '').toUpperCase(); },
+    onEdit: (row, key) => {
+      row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc); row.dept = String(row.dept || '').toUpperCase();
+      if (!row.sub_jc || !['sub_jc', 'dept', 'jc_no', 'date'].includes(key)) return;
+      if (!daPlanOf(row)) flash('Substitute tabhi ginega jab ye row Weekly Plan se match kare (same date, department, job card) — department plan wala hi rahega.', 'err');
+      else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' ka ' + esc(pmCap(row.dept)) + ' mein koi plan nahi — substitute usi department mein chalega jisme plan hai.', 'err');
+    },
     onDirty: pmCanEdit() ? pmDirty : null,
     locked: pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.'
   });
@@ -232,7 +239,7 @@ function dailyTab(m) {
       const filled = [r.qty, r.sub_qty].some(v => String(v === 0 ? '0' : v == null ? '' : v).trim() !== '') || String(r.sub_jc || '').trim() !== '' || String(r.reason || '').trim() !== '';
       if (r._echo && !filled) return false;   // an untouched weekly echo stays virtual
       if (!filled && ![r.date, r.dept, r.jc_no].some(v => String(v == null ? '' : v).trim() !== '')) return false;
-      return (jc && r.date && pmDeptOk(r.dept) && jcBy(jc) && (!String(r.sub_jc || '').trim() || jcBy(r.sub_jc))) ? true : 'bad'; },
+      return (jc && r.date && pmDeptOk(r.dept) && (jcBy(jc) || daPlanOf(r)) && (!String(r.sub_jc || '').trim() || pmHasPlan(r.sub_jc, r.dept))) ? true : 'bad'; },
     r => ({ date: r.date || '', dept: String(r.dept || '').trim().toUpperCase(), jc_no: String(r.jc_no || '').trim().toUpperCase(), qty: r.qty === '' || r.qty == null ? '' : num(r.qty),
       sub_jc: String(r.sub_jc || '').trim().toUpperCase(), sub_qty: r.sub_qty === '' ? '' : num(r.sub_qty), reason: String(r.reason || '').trim() }));
 }
@@ -252,7 +259,7 @@ function summaryHtml() {
   const rows = pmDepts().map(d => {
     const planned = r3(wpAll().filter(w => norm(w.dept || '') === norm(d)).reduce((s, w) => s + num(w.qty), 0));
     const actual = r3(daAll().filter(a => norm(a.dept || '') === norm(d)).reduce((s, a) => s + num(a.qty), 0));
-    const sub = r3(daAll().filter(a => norm(a.dept || '') === norm(d)).reduce((s, a) => s + num(a.sub_qty), 0));
+    const sub = r3(daAll().filter(a => norm(a.dept || '') === norm(d)).reduce((s, a) => s + pmSubQ(a), 0));
     const sp = spillAll[norm(d)] || 0;
     tb += planned; tc += actual; td += sub; te += sp;
     return { d: pmCap(d), planned, actual, sub, sp };
@@ -266,7 +273,7 @@ function summaryHtml() {
 /* ---- 5. Tracker: per job card, planned and done at every stage ---- */
 function trackerHtml() {
   const made = (jc, depts) => r3(daAll().filter(a => depts.some(d => norm(a.dept || '') === norm(d)))
-    .reduce((s, a) => s + (norm(a.jc_no) === norm(jc) ? num(a.qty) : 0) + (norm(a.sub_jc || '') === norm(jc) ? num(a.sub_qty) : 0), 0));
+    .reduce((s, a) => s + (norm(a.jc_no) === norm(jc) ? num(a.qty) : 0) + (norm(a.sub_jc || '') === norm(jc) ? pmSubQ(a) : 0), 0));
   const planned = (jc, depts) => r3(pmAll().filter(r => depts.some(d => norm(r.dept) === norm(d)) && norm(r.jc_no) === norm(jc)).reduce((s, r) => s + num(r.qty), 0));
   const packDepts = pmDepts().filter(d => !['CUTTING', 'CLOSING'].includes(norm(d).toUpperCase()));
   const jcs = Array.from(new Set(pmAll().map(r => norm(r.jc_no)).filter(Boolean)));
