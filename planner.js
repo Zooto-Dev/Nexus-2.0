@@ -176,6 +176,12 @@ function weeklyTab(m) {
 
 /* ---- 3. Daily Actual: the sheet's exact logic — planned from the weekly row, spill on the key's first row ---- */
 const daKey = r => (r.date && r.dept && r.jc_no) ? r.date + '|' + norm(r.dept) + '|' + norm(r.jc_no) : '';
+function pmArtOf(jc) {
+  if (!jc) return '';
+  const i = pmInfo(jc); if (i && String(i.article || '').trim()) return i.article;
+  const hit = wpAll().concat(pmAll()).filter(r => norm(r.jc_no) === norm(jc) && String(r.article || '').trim() !== '');
+  return hit.length ? hit[hit.length - 1].article : '';
+}
 const daPlanOf = r => daKey(r) ? wpAll().find(w => w.date === r.date && norm(w.dept || '') === norm(r.dept) && norm(w.jc_no) === norm(r.jc_no)) || null : null;
 function dailyCols(allRows) {
   const auto = (label, fn, w, x) => Object.assign({ key: label, label, ro: true, w: w || 100, fmt: fn }, x || {});
@@ -192,12 +198,12 @@ function dailyCols(allRows) {
     { key: 'date', label: 'Production Date', type: 'date', w: 110 },
     { key: 'dept', label: 'Department', w: 104, list: 'dlPmDept', cls: r => r.dept && !pmDeptOk(r.dept) ? 'bad' : '' },
     { key: 'jc_no', label: 'Planned Job Card', w: 110, list: 'dlPmJc', cls: r => r.jc_no && !jcBy(r.jc_no) ? 'bad' : '' },
-    auto('Planned Article', r => { if (!r.jc_no) return ''; const w = daPlanOf(r); if (!w) return daKey(r) ? 'Plan mein nahi' : ''; const i = pmInfo(r.jc_no); return i ? i.article : ''; }, 180,
+    auto('Planned Article', r => { if (!r.jc_no) return ''; const w = daPlanOf(r); if (!w) return daKey(r) ? 'Plan mein nahi' : ''; return String(w.article || '').trim() || pmArtOf(r.jc_no); }, 180,
       { cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
     auto('Planned Qty', r => { const w = daPlanOf(r); return w ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
     { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true },
     { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => r.sub_jc && !jcBy(r.sub_jc) ? 'bad' : '' },
-    auto('Substitute Article', r => { if (!r.sub_jc) return ''; const i = pmInfo(r.sub_jc); return i ? i.article : 'Not found'; }, 180),
+    auto('Substitute Article', r => r.sub_jc ? (pmArtOf(r.sub_jc) || 'Not found') : '', 180),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true },
     auto('Spill Qty', r => { const v = spill(r); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => num(spill(r)) > 0 ? 'bad' : '' }),
     { key: 'reason', label: 'Reason / Remarks', w: 220 },
@@ -268,6 +274,8 @@ function trackerHtml() {
   const rows = jcs.map(k => {
     const r0 = pmAll().find(r => norm(r.jc_no) === k); const jc = r0.jc_no.toUpperCase();
     const i = pmInfo(jc) || {};
+    const typed = k2 => { const hit = pmAll().filter(r => norm(r.jc_no) === k && String(r[k2] || '').trim() !== ''); return hit.length ? hit[hit.length - 1][k2] : ''; };
+    i.brand = i.brand || typed('brand'); i.article = i.article || typed('article'); i.colour = i.colour || typed('colour');
     const qty = pmDepts().map(d => planned(jc, [d])).find(v => v > 0) || '';
     const cutP = planned(jc, ['CUTTING']), cutM = made(jc, ['CUTTING']);
     const cloP = planned(jc, ['CLOSING']), cloM = made(jc, ['CLOSING']);
