@@ -59,11 +59,12 @@ const daKey = r => (r.date && r.dept && r.jc_no) ? r.date + '|' + norm(r.dept) +
 const daPlanOf = r => daKey(r) ? wpAll().find(w => w.date === r.date && norm(w.dept || '') === norm(r.dept) && norm(w.jc_no) === norm(r.jc_no)) || null : null;
 // a substitute counts only on a daily row that matches a weekly plan, so it runs in the plan's department
 const pmSubQ = a => (pmHas(a.sub_jc) && daPlanOf(a)) ? num(a.sub_qty) : 0;
+const pmActQ = a => daPlanOf(a) ? num(a.qty) : 0;
 const pmHasPlan = (jc, dept) => wpAll().concat(pmAll()).some(r => norm(r.jc_no) === norm(jc) && norm(r.dept || '') === norm(dept));
 // made in one department for a job card: its own actual plus what it produced as someone's substitute
 function pmMade(jc, dept) {
   return r3(daAll().filter(a => norm(a.dept || '') === norm(dept))
-    .reduce((s, a) => s + (norm(a.jc_no) === norm(jc) ? num(a.qty) : 0) + (norm(a.sub_jc || '') === norm(jc) ? pmSubQ(a) : 0), 0));
+    .reduce((s, a) => s + (norm(a.jc_no) === norm(jc) ? pmActQ(a) : 0) + (norm(a.sub_jc || '') === norm(jc) ? pmSubQ(a) : 0), 0));
 }
 const pmSubMade = (jc, dept) => r3(daAll().filter(a => norm(a.dept || '') === norm(dept) && norm(a.sub_jc || '') === norm(jc)).reduce((s, a) => s + pmSubQ(a), 0));
 // Master I: O − MIN(O, MAX(0, made − entered qty of the same job card on the rows above))
@@ -217,7 +218,9 @@ function dailyCols(rowsOf) {
     pmAutoCol('Planned Article', r => { if (!daKey(r)) return ''; if (isSubRow(r)) return '↳ upar wale plan ka substitute'; const w = daPlanOf(r); return w ? pmField(w, 'article') : 'Plan mein nahi'; }, 190,
       { cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
     pmAutoCol('Planned Qty', r => { if (isSubRow(r)) return ''; const w = daPlanOf(r); return w && pmHas(w.qty) ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
-    { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, roIf: isSubRow, roMsg: 'Ye substitute row hai — planned article ka actual upar wali (pehli) row mein bharo.' },
+    { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, roIf: r => isSubRow(r) || (!!daKey(r) && !daPlanOf(r) && !pmHas(r.qty)),
+      roMsg: 'Actual sirf Weekly Plan wali row par — ye job card is date aur department ke plan mein nahi. Kisi aur date ka maal bana to plan wali row mein Substitute mein daalo.',
+      cls: r => pmHas(r.qty) && daKey(r) && !daPlanOf(r) ? 'bad' : '' },
     { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => subBad(r) ? 'bad' : '' },
     pmAutoCol('Substitute Article', r => pmHas(r.sub_jc) ? pmLookup(r.sub_jc, 'article', r.dept) : '', 190),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true, roIf: r => !pmHas(r.sub_jc) && !pmHas(r.sub_qty), roMsg: 'Pehle Substitute Job Card bharo, phir uski qty.',
@@ -245,6 +248,8 @@ function dailyTab(host) {
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),
     onEdit: (row, key) => {
       row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc);
+      if (['jc_no', 'dept', 'date'].includes(key) && daKey(row) && !daPlanOf(row))
+        { flash(esc(row.jc_no) + ' is date (' + esc(shDisp(row.date)) + ') aur ' + esc(pmCap(row.dept)) + ' ke Weekly Plan mein nahi. Daily Actual mein sirf plan wali job card aati hai — jo kisi aur date ka bana, use plan wali row ke Substitute mein daalo.', 'err'); return; }
       if (!pmHas(row.sub_jc) || !['sub_jc', 'dept', 'jc_no', 'date'].includes(key)) return;
       if (!daPlanOf(row)) flash('Substitute tabhi ginega jab ye row Weekly Plan se match kare (same date, department, job card) — department plan wala hi rahega.', 'err');
       else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' ka ' + esc(pmCap(row.dept)) + ' mein koi plan nahi — substitute usi department mein chalega jisme plan hai.', 'err');
@@ -273,7 +278,7 @@ function summaryHtml() {
   const rows = pmDepts().map(d => {
     const planned = r3(wpAll().filter(w => norm(w.dept || '') === norm(d)).reduce((s, w) => s + num(pmWeeklyQty(w)), 0));
     const day = daAll().filter(a => norm(a.dept || '') === norm(d));
-    const actual = r3(day.reduce((s, a) => s + num(a.qty), 0));
+    const actual = r3(day.reduce((s, a) => s + pmActQ(a), 0));
     const sub = r3(day.reduce((s, a) => s + pmSubQ(a), 0));
     const sp = spillOf[norm(d)] || 0;
     tb += planned; tc += actual; td += sub; te += sp;
@@ -288,9 +293,11 @@ function summaryHtml() {
 /* ---- 5. Tracker: every job card in the Weekly Plan or run as a substitute ---- */
 function trackerHtml() {
   const depts = pmDepts();
-  const packDepts = depts.filter(d => !['CUTTING', 'CLOSING'].includes(pmTxt(d).toUpperCase()));
+  const packDepts = depts.filter(d => norm(d) === 'packing').length ? depts.filter(d => norm(d) === 'packing') : depts.slice(-1);
   const made = (jc, ds) => r3(ds.reduce((s, d) => s + pmMade(jc, d), 0));
-  const planned = (jc, ds) => r3(pmAll().filter(r => ds.some(d => norm(r.dept) === norm(d)) && norm(r.jc_no) === norm(jc)).reduce((s, r) => s + num(r.qty), 0));
+  // planned in a department: the master's plan, or the Weekly Plan's when that department has no master row for the job card
+  const planned1 = (jc, d) => { const sum = L => r3(L.filter(r => norm(r.dept || '') === norm(d) && norm(r.jc_no) === norm(jc)).reduce((s, r) => s + num(r.qty), 0)); return sum(pmAll()) || sum(wpAll()); };
+  const planned = (jc, ds) => r3(ds.reduce((s, d) => s + planned1(jc, d), 0));
   const jcs = Array.from(new Set(wpAll().map(w => pmTxt(w.jc_no).toUpperCase()).concat(daAll().map(a => pmTxt(a.sub_jc).toUpperCase())).filter(Boolean))).sort();
   const q = norm(PM_UI.q);
   const bal = (p, m) => p > 0 ? r3(p - m) : '';
