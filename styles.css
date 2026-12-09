@@ -1121,3 +1121,14 @@ table.sh tr.cf-strike>td{text-decoration:line-through;color:#9aa3ab}
 table.sh td.sel:not(.act){box-shadow:inset 0 0 0 999px rgba(13,115,119,.15)}
 .pm-tab.pm-tab-hid{color:var(--faint);font-style:italic}
 .sh-pop.sh-menu a.muted{cursor:default}
+/* rows of one plan read as one block: merged cells, a bar down the row numbers */
+table.sh td.mg-nb{border-bottom-color:transparent}
+table.sh td.ro.mg-c{background:var(--th-bg)}
+table.sh th.sh-num.sh-grp{box-shadow:inset 3px 0 0 var(--accent)}
+table.sh tr.g.sh-grp-e>td,table.sh tr.g.sh-grp-e>th{border-bottom:1px solid #a9bcbc}
+table.sh tr.g.sh-grp-s>td,table.sh tr.g.sh-grp-s>th{border-top:1px solid #a9bcbc}
+table.sh td.sh-btnc.sh-btn-x{color:var(--late)}
+table.sh td.sh-btnc.sh-btn-x:hover{background:var(--late-bg)}
+.pm-bar{flex-wrap:nowrap}
+#pmTag{min-width:0;max-width:44vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:900px){.pm-bar{flex-wrap:wrap}#pmTag{max-width:100%}}

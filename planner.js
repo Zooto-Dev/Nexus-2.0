@@ -276,29 +276,36 @@ function dailyCols(rowsOf) {
   // a +Sub row repeats the key of the plan row above it: the plan and its actual live on the first row only
   const isSubRow = row => { const k = daKey(row); if (!k) return false; const same = rowsOf().filter(x => daKey(x) === k); return same.length > 1 && same[0].id !== row.id; };
   const subBad = r => pmHas(r.sub_jc) && !daPlanOf(r);
+  const KEY_MSG = 'This row belongs to the plan above — change the date, department or job card on the plan row (the first row of the group); its substitute rows follow.';
   return [
-    { key: 'date', label: 'Production Date', type: 'date', w: 110 },
-    { key: 'dept', label: 'Department', w: 104, choices: pmDepts },
-    { key: 'jc_no', label: 'Planned Job Card', w: 110, list: 'dlPmJc' },
-    pmAutoCol('Planned Article', r => { if (!daKey(r)) return ''; if (isSubRow(r)) return '↳ substitute of the plan above'; const w = daPlanOf(r); return w ? pmField(w, 'article') : 'Not in plan'; }, 190,
-      { cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
-    pmAutoCol('Planned Qty', r => { if (isSubRow(r)) return ''; const w = daPlanOf(r); return w && pmHas(w.qty) ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
-    { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, roIf: r => isSubRow(r) || (!!daKey(r) && !daPlanOf(r) && !pmHas(r.qty)),
+    { key: 'date', label: 'Production Date', type: 'date', w: 110, merge: true, roIf: isSubRow, roMsg: KEY_MSG },
+    { key: 'dept', label: 'Department', w: 104, choices: pmDepts, merge: true, roIf: isSubRow, roMsg: KEY_MSG },
+    { key: 'jc_no', label: 'Planned Job Card', w: 110, list: 'dlPmJc', merge: true, roIf: isSubRow, roMsg: KEY_MSG },
+    pmAutoCol('Planned Article', r => { if (!daKey(r)) return ''; const w = daPlanOf(r); return w ? pmField(w, 'article') : 'Not in plan'; }, 190,
+      { merge: true, cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
+    pmAutoCol('Planned Qty', r => { const w = daPlanOf(r); return w && pmHas(w.qty) ? qtyFmt(w.qty) : ''; }, 92, { num: true, merge: true }),
+    { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, merge: true, roIf: r => isSubRow(r) || (!!daKey(r) && !daPlanOf(r) && !pmHas(r.qty)),
       roMsg: 'An actual goes on a Weekly Plan row only — this job card is not planned for this date and department. If another date\'s job card was made, enter it as a substitute on the planned row.',
       cls: r => { if (!pmHas(r.qty) || !daKey(r)) return ''; const w = daPlanOf(r); if (!w) return 'bad'; return num(r.qty) >= num(w.qty) ? 'cf-green' : 'cf-yellow'; } },
     { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => subBad(r) ? 'bad' : '' },
     pmAutoCol('Substitute Article', r => pmHas(r.sub_jc) ? pmLookup(r.sub_jc, 'article', r.dept) : '', 190),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true, roIf: r => !pmHas(r.sub_jc) && !pmHas(r.sub_qty), roMsg: 'Enter the substitute job card first, then its qty.',
       cls: r => pmHas(r.sub_qty) && !pmHas(r.sub_jc) ? 'bad' : '' },
-    pmAutoCol('Spill Qty', r => { const v = pmSpill(r, rowsOf); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => num(pmSpill(r, rowsOf)) > 0 ? 'bad' : '' }),
+    pmAutoCol('Spill Qty', r => { const v = pmSpill(r, rowsOf); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, merge: true, cls: r => num(pmSpill(r, rowsOf)) > 0 ? 'bad' : '' }),
     { key: 'reason', label: 'Reason / Remarks', w: 220 },
-    { key: '_sub', label: '', ro: true, btn: true, w: 54, fmt: r => daKey(r) && !isSubRow(r) ? '+Sub' : '', onClick: row => {
-        if (!daKey(row) || isSubRow(row) || !pmCanEdit()) return;
+    { key: '_sub', label: 'Substitute', ro: true, btn: true, w: 104, fmt: r => !daKey(r) ? '' : isSubRow(r) ? '✕ Remove' : '+ Substitute',
+      cls: r => daKey(r) && isSubRow(r) ? 'sh-btn-x' : '', onClick: row => {
+        if (!daKey(row) || !pmCanEdit()) return;
+        if (isSubRow(row)) {   // a substitute row added by mistake goes, saved or not
+          if (Store.get('plan_actual', row.id)) { Store.del('plan_actual', row.id); audit('plan.substitute_remove', row.jc_no, 'Substitute row removed' + (pmHas(row.sub_jc) ? ': ' + row.sub_jc + ' ' + (row.sub_qty || '') : '')); RES_CACHE.clear(); }
+          PM_GRID.removeRow(row); flash('Substitute row removed.'); return;
+        }
         const L = PM_GRID.rows(); const k = daKey(row);
         let i = L.findIndex(x => x.id === row.id); if (i < 0) return;
         while (i + 1 < L.length && daKey(L[i + 1]) === k) i++;
-        L.splice(i + 1, 0, { id: uid(), date: row.date, dept: row.dept, jc_no: row.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' });
-        PM_GRID.redraw(); flash('Substitute row added — fill in only the substitute job card and qty.');
+        const nr = { id: uid(), date: row.date, dept: row.dept, jc_no: row.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '', _k: k };
+        L.splice(i + 1, 0, nr);
+        PM_GRID.redraw(); PM_GRID.select(nr, 'sub_jc'); flash('Substitute row added — type the job card that ran instead, then its qty.');
       } }
   ];
 }
@@ -307,12 +314,21 @@ function dailyTab(host) {
   // each weekly row shows up here on its own until something is entered against it
   const echo = wpAll().filter(w => w.date && w.dept && w.jc_no && !have.has(daKey(w)))
     .map(w => ({ id: 'da' + w.id, _echo: true, date: w.date, dept: pmTxt(w.dept).toUpperCase(), jc_no: w.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' }));
-  const rows = pmSortRows(daAll().map(r => Object.assign({}, r)).concat(echo).filter(r => pmRange(r) && pmFind(r, [r.dept, r.sub_jc, r.reason])));
+  const flat = pmSortRows(daAll().map(r => Object.assign({}, r)).concat(echo).filter(r => pmRange(r) && pmFind(r, [r.dept, r.sub_jc, r.reason])));
+  const groups = new Map(); const rows = [];
+  flat.forEach(r => { const k = daKey(r) || ('#' + r.id); r._k = daKey(r); if (!groups.has(k)) { groups.set(k, []); rows.push(groups.get(k)); } groups.get(k).push(r); });
+  rows.splice(0, rows.length, ...[].concat(...rows));
   PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_actual', 3), {
+    groupKey: daKey,
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),
     onEdit: (row, key) => {
       row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc);
+      if (['jc_no', 'dept', 'date'].includes(key) && PM_GRID) {
+        const old = row._k; const nk = daKey(row);
+        if (old && old !== nk) PM_GRID.rows().forEach(x => { if (x !== row && x._k === old) { ['date', 'dept', 'jc_no'].forEach(f => { if (x[f] !== row[f]) { x[f] = row[f]; PM_GRID.mark(x, f); } }); x._k = nk; } });
+        row._k = nk;
+      }
       if (['jc_no', 'dept', 'date'].includes(key) && daKey(row) && !daPlanOf(row))
         { flash(esc(row.jc_no) + ' is not in the ' + esc(shDisp(row.date)) + ' ' + esc(pmCap(row.dept)) + ' Weekly Plan. Daily Actual takes planned job cards only — a job card from another date goes as a substitute on the planned row.', 'err'); return; }
       if (!pmHas(row.sub_jc) || !['sub_jc', 'dept', 'jc_no', 'date'].includes(key)) return;

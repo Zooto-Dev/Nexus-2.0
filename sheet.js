@@ -151,13 +151,18 @@ function sheetGrid(host, o) {
       cols.map((c, i) => '<th class="sh-let' + (i === frz - 1 ? ' sh-frzl' : '') + '" data-c="' + i + '"' + fzh(i) + '>' + SH_COLS(i) + '<span class="sh-grip" data-grip="' + i + '"></span></th>').join('') + '</tr>' +
       '<tr><th class="sh-num">1</th>' + cols.map((c, i) => '<th class="sh-head' + (c.ro ? ' ro' : '') + (i === frz - 1 ? ' sh-frzl' : '') + '"' + fzh2(i) + ' title="' + shEsc(c.label) + '">' + shEsc(c.label) +
         (c.btn ? '' : '<span class="sh-fbtn' + (filters[i] || sortC === i ? ' on' : '') + '" data-fc="' + i + '" title="Filter / sort">▾</span>') + '</th>').join('') + '</tr></thead><tbody>';
+    // a group (o.groupKey) of neighbouring rows shows its merge columns once, on its first row, like merged cells
+    const gk = view.map(ri => (o.groupKey ? o.groupKey(rows[ri]) || '' : ''));
     view.forEach((ri, r) => {
       const row = rows[ri]; const cf = cfFor(row);
-      h += '<tr class="' + cf.row.trim() + '"><th data-vr="' + r + '" class="sh-num">' + (ri + 2) + '</th>' +
+      const prev = !!gk[r] && gk[r] === gk[r - 1], next = !!gk[r] && gk[r] === gk[r + 1];
+      const grp = prev || next ? ' sh-grp' + (!prev ? ' sh-grp-s' : '') + (!next ? ' sh-grp-e' : '') : '';
+      h += '<tr class="' + (cf.row + (grp ? ' g' + grp : '')).trim() + '"><th data-vr="' + r + '" class="sh-num' + grp + '">' + (ri + 2) + '</th>' +
         cols.map((c, i) => {
           const ro = c.ro || (c.roIf && c.roIf(row));
-          const cls = (c.btn ? 'sh-btnc ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || '');
-          return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + '>' + shEsc(disp(row, i)) + '</td>';
+          const mc = c.merge && prev;
+          const cls = (c.btn ? 'sh-btnc ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.merge && next ? 'mg-nb ' : '') + (mc ? 'mg-c ' : (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || ''));
+          return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + '>' + (mc ? '' : shEsc(disp(row, i))) + '</td>';
         }).join('') + '</tr>';
     });
     h += '</tbody></table></div><div class="sh-stat"><span class="sh-stat-l"></span><span class="grow"></span><span class="sh-stat-r"></span></div>';
@@ -538,7 +543,9 @@ function sheetGrid(host, o) {
   if (keep && keep.scroll) keep.quiet = true;
   draw();
   const takeTouched = () => { const out = Array.from(touched.entries()).map(([row, keys]) => ({ row, keys })); touched.clear(); return out; };
-  return { redraw: draw, rows: () => rows, focus: focusWrap, takeTouched, pending: () => touched.size > 0 };
+  const removeRow = row => { touched.delete(row); undo.forEach(g => { for (let i = g.length - 1; i >= 0; i--) if (g[i].row === row) g.splice(i, 1); }); rows = rows.filter(x => x !== row); draw(); };
+  const select = (row, key) => { const vi = view.indexOf(rows.indexOf(row)); const c = cols.findIndex(x => x.key === key); if (vi < 0 || c < 0) return; cur = { r: vi, c }; anchor = { r: vi, c }; paint(true); focusWrap(); };
+  return { redraw: draw, rows: () => rows, focus: focusWrap, takeTouched, pending: () => touched.size > 0, removeRow, select, mark: touch };
 }
 function shClosePops() { const p = document.getElementById('shPop'); if (p) p.remove(); document.removeEventListener('mousedown', shOutside); }
 const closeFilter = shClosePops;
