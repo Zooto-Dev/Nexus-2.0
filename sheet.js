@@ -93,7 +93,12 @@ function sheetGrid(host, o) {
   let view = [];
   let cur = { r: 0, c: cols.findIndex(x => !x.ro) }, anchor; if (cur.c < 0) cur.c = 0; anchor = { r: 0, c: cur.c };
   let editing = null, drawing = false, wrapEl = null, tdMap = [], numMap = [];
+  const keep = o.keep || null;
+  if (keep && keep.cur) { cur = Object.assign({}, keep.cur); anchor = Object.assign({}, keep.anchor || keep.cur); filters = keep.filters || {}; sortC = keep.sortC == null ? null : keep.sortC; sortDir = keep.sortDir || 0; }
+  if (cur.c >= cols.length) cur.c = cols.length - 1; if (anchor.c >= cols.length) anchor.c = cols.length - 1;
   const undo = [], redo = []; let batch = null;
+  const touched = new Map();   // row -> keys this person changed since the last save
+  const touch = (row, key) => { if (!touched.has(row)) touched.set(row, new Set()); touched.get(row).add(key); };
 
   const isBlankRow = row => cols.every(c => c.ro || row[c.key] == null || String(row[c.key]).trim() === '');
   const pick = (row, col) => { let v = col.key != null ? row[col.key] : null; if ((v == null || String(v) === '') && col.fmt) v = col.fmt(row); return v; };
@@ -138,7 +143,7 @@ function sheetGrid(host, o) {
   function draw() {
     drawing = true; buildView(); pad();
     const had = host.contains(document.activeElement);
-    const keep = wrapEl && host.contains(wrapEl) ? { t: wrapEl.scrollTop, l: wrapEl.scrollLeft } : null;
+    const at = wrapEl && host.contains(wrapEl) ? { t: wrapEl.scrollTop, l: wrapEl.scrollLeft } : (keep && keep.scroll) || null;
     const fz = c => c < frz ? ' style="position:sticky;left:' + frzLeft(c) + 'px;z-index:2"' : '';
     const fzh = c => ' style="width:' + (cols[c].w || 110) + 'px' + (c < frz ? ';position:sticky;left:' + frzLeft(c) + 'px;z-index:5' : '') + '"';
     const fzh2 = c => c < frz ? ' style="position:sticky;left:' + frzLeft(c) + 'px;z-index:5"' : '';
@@ -158,7 +163,8 @@ function sheetGrid(host, o) {
     h += '</tbody></table></div><div class="sh-stat"><span class="sh-stat-l"></span><span class="grow"></span><span class="sh-stat-r"></span></div>';
     host.innerHTML = h;
     wrapEl = host.firstElementChild;
-    if (keep) { wrapEl.scrollTop = keep.t; wrapEl.scrollLeft = keep.l; }
+    if (at) { wrapEl.scrollTop = at.t; wrapEl.scrollLeft = at.l; }
+    if (keep) wrapEl.addEventListener('scroll', () => { keep.scroll = { t: wrapEl.scrollTop, l: wrapEl.scrollLeft }; }, { passive: true });
     tdMap = []; numMap = [];
     wrapEl.querySelectorAll('tbody tr').forEach((tr, r) => { tdMap[r] = Array.from(tr.querySelectorAll('td')); numMap[r] = tr.firstElementChild; });
     painted = { r0: 0, r1: -1, c0: 0, c1: -1, ar: -1, ac: -1 };
@@ -184,8 +190,9 @@ function sheetGrid(host, o) {
         act.insertAdjacentHTML('beforeend', '<span class="sh-fill"></span>');
         if (cols[cur.c].choices && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb" title="Open the list (Alt+↓)">▾</span>');
       }
-      if (scroll) scrollTo(act);
+      if (scroll && !(keep && keep.quiet)) scrollTo(act);
     }
+    if (keep) { if (wrapEl) keep.scroll = { t: wrapEl.scrollTop, l: wrapEl.scrollLeft }; keep.quiet = false; keep.cur = Object.assign({}, cur); keep.anchor = Object.assign({}, anchor); keep.filters = filters; keep.sortC = sortC; keep.sortDir = sortDir; }
     painted = { r0: s.r0, r1: s.r1, c0: s.c0, c1: s.c1, ar: cur.r, ac: cur.c };
     status();
   }
@@ -234,12 +241,12 @@ function sheetGrid(host, o) {
     if (String(was == null ? '' : was) === String(val)) return false;
     const rec = { row, key: col.key, old: was == null ? '' : was, val };
     if (batch) batch.push(rec); else { undo.push([rec]); redo.length = 0; }
-    row[col.key] = val; if (o.onEdit) o.onEdit(row, col.key, val, vi);
+    row[col.key] = val; touch(row, col.key); if (o.onEdit) o.onEdit(row, col.key, val, vi);
     return true;
   }
   function undoRedo(from, to, back) {
     const g = from.pop(); if (!g) { flash(back ? 'Nothing to undo.' : 'Nothing to redo.'); return; }
-    (back ? g.slice().reverse() : g).forEach(u => { u.row[u.key] = back ? u.old : u.val; if (o.onEdit) o.onEdit(u.row, u.key, u.row[u.key], -1); });
+    (back ? g.slice().reverse() : g).forEach(u => { u.row[u.key] = back ? u.old : u.val; touch(u.row, u.key); if (o.onEdit) o.onEdit(u.row, u.key, u.row[u.key], -1); });
     to.push(g); if (o.onDirty) o.onDirty(); draw();
   }
   function startEdit(seed) {
@@ -528,8 +535,10 @@ function sheetGrid(host, o) {
   host.addEventListener('cut', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); clearSel(); });
   host.addEventListener('paste', ev => { if (editing) return; const t = ev.clipboardData ? ev.clipboardData.getData('text') : ''; if (t === '') return; ev.preventDefault(); pasteText(t); });
   host.addEventListener('focusout', ev => { if (drawing || !editing) return; if (ev.target.classList && ev.target.classList.contains('sh-ed')) { commit(); draw(); } });
+  if (keep && keep.scroll) keep.quiet = true;
   draw();
-  return { redraw: draw, rows: () => rows, focus: focusWrap };
+  const takeTouched = () => { const out = Array.from(touched.entries()).map(([row, keys]) => ({ row, keys })); touched.clear(); return out; };
+  return { redraw: draw, rows: () => rows, focus: focusWrap, takeTouched, pending: () => touched.size > 0 };
 }
 function shClosePops() { const p = document.getElementById('shPop'); if (p) p.remove(); document.removeEventListener('mousedown', shOutside); }
 const closeFilter = shClosePops;

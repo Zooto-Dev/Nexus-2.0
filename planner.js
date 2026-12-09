@@ -106,7 +106,11 @@ function pmSpill(row, rowsOf) {
 
 /* ---- grid plumbing: one grid on screen, saved as cells are left ---- */
 let PM_GRID = null, PM_T = null, PM_SAVE = null;
-const pmDirty = () => { clearTimeout(PM_T); const tag = $('#pmTag'); if (tag) tag.textContent = 'saving…'; PM_T = setTimeout(() => { if (PM_SAVE) PM_SAVE(); }, 700); };
+let PM_PENDING = false;
+const PM_KEEP = {};
+const pmKeep = () => (PM_KEEP[PM_UI.tab] = PM_KEEP[PM_UI.tab] || {});
+const pmFlush = () => { clearTimeout(PM_T); if (PM_SAVE && PM_PENDING) { try { PM_SAVE(); } catch (e) { console.error(e); } } };
+const pmDirty = () => { PM_PENDING = true; clearTimeout(PM_T); const tag = $('#pmTag'); if (tag) tag.textContent = 'saving…'; PM_T = setTimeout(() => { if (PM_SAVE) PM_SAVE(); }, 700); };
 function pmTag(saved, bad) {
   const base = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' incomplete (fix the red cells; the data is saved)' : '') + ' · ' + fmtDT(nowIso());
   const tag = $('#pmTag'); if (tag) tag.textContent = base;
@@ -121,21 +125,21 @@ function pmTag(saved, bad) {
   };
   setTimeout(check, 1500);
 }
-function pmStore(col, rowsOnGrid, want, make) {
-  // want(r) → false: nothing typed (skip) · 'bad': incomplete or wrong, still saved as typed · true: complete
-  const keep = new Set(); let saved = 0, bad = 0;
-  rowsOnGrid.forEach(r => {
-    const w = want(r);
-    if (w === false) return;
-    if (w === 'bad') bad++;
-    keep.add(r.id);
-    const cur = Store.get(col, r.id) || { id: r.id };
-    Store.put(col, Object.assign(cur, make(r)));
-    saved++;
+// only the cells this person changed are written, onto the latest copy of the row: someone else's work on the
+// same sheet is never written back over, and a save with nothing changed writes nothing
+function pmStore(col, grid, want, make) {
+  PM_PENDING = false;
+  let saved = 0;
+  grid.takeTouched().forEach(({ row: r, keys }) => {
+    const w = want(r); const ex = Store.get(col, r.id);
+    if (w === false) { if (ex) { Store.del(col, r.id); saved++; } return; }
+    const m = make(r);
+    const doc = ex ? Object.assign({}, ex) : Object.assign({ id: r.id }, m);
+    if (ex) Object.keys(m).forEach(k => { if (keys.has(k)) doc[k] = m[k]; });
+    if (ex && Object.keys(m).every(k => JSON.stringify(doc[k]) === JSON.stringify(ex[k]))) return;
+    Store.put(col, doc); saved++;
   });
-  // a row still on screen that is no longer wanted was cleared by the user: only that one is deleted
-  const onScreen = new Set(rowsOnGrid.map(x => x.id));
-  Store.all(col).filter(x => onScreen.has(x.id) && !keep.has(x.id)).forEach(x => Store.del(col, x.id));
+  const bad = grid.rows().filter(r => want(r) === 'bad').length;
   RES_CACHE.clear(); pmTag(saved, bad);
 }
 const pmRange = r => (!PM_UI.from || !r.date || r.date >= PM_UI.from) && (!PM_UI.to || !r.date || r.date <= PM_UI.to);
@@ -155,7 +159,7 @@ const pmSheetId = () => PM_UI.tab;
 const pmRules = () => Store.all('sheet_rules').filter(r => r.sheet === pmSheetId()).sort((a, b) => num(a.seq) - num(b.seq));
 function pmGridOpts(col, freeze) {
   return {
-    freeze, rules: pmRules, onRules: k => pmRulesDialog(k),
+    freeze, keep: pmKeep(), rules: pmRules, onRules: k => pmRulesDialog(k),
     onFind: () => { const q = $('#pmQ'); if (q) { q.focus(); q.select(); } },
     onDeleteRows: list => {
       if (!pmCanEdit()) return;
@@ -233,7 +237,7 @@ function masterTab(host, dept) {
     onEdit: row => { row.jc_no = pmJc(row.jc_no); },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
   }));
-  PM_SAVE = () => pmStore('plan_master', PM_GRID.rows(),
+  PM_SAVE = () => pmStore('plan_master', PM_GRID,
     r => { if (![r.jc_no, r.date, r.notes, r.qty, r.kit, r.status, r.brand, r.merchant, r.article, r.colour, r.category].some(pmHas)) return false;
       return (pmHas(r.jc_no) && r.date && pmHas(r.qty)) ? true : 'bad'; },
     r => Object.assign({ dept, date: r.date || '', jc_no: pmJc(r.jc_no), notes: pmTxt(r.notes), qty: pmHas(r.qty) ? num(r.qty) : '', kit: pmTxt(r.kit), status: pmTxt(r.status) }, pmNameSave(r)));
@@ -261,7 +265,7 @@ function weeklyTab(host) {
     onEdit: row => { row.jc_no = pmJc(row.jc_no); },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
   }));
-  PM_SAVE = () => pmStore('plan_weekly', PM_GRID.rows(),
+  PM_SAVE = () => pmStore('plan_weekly', PM_GRID,
     r => { if (![r.jc_no, r.date, r.dept, r.notes, r.mat_notes, r.qty, r.kit, r.brand, r.merchant, r.article, r.colour, r.category].some(pmHas)) return false;
       return (pmHas(r.jc_no) && r.date && pmDeptOk(r.dept) && pmHas(r.qty)) ? true : 'bad'; },
     r => Object.assign({ date: r.date || '', jc_no: pmJc(r.jc_no), dept: pmTxt(r.dept).toUpperCase(), notes: pmTxt(r.notes), qty: pmHas(r.qty) ? num(r.qty) : '', kit: pmTxt(r.kit), mat_notes: pmTxt(r.mat_notes) }, pmNameSave(r)));
@@ -317,7 +321,7 @@ function dailyTab(host) {
     },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
   }));
-  PM_SAVE = () => pmStore('plan_actual', PM_GRID.rows(),
+  PM_SAVE = () => pmStore('plan_actual', PM_GRID,
     r => {
       const filled = [r.qty, r.sub_jc, r.sub_qty, r.reason].some(pmHas);
       if (r._echo && !filled) return false;   // an untouched weekly echo stays virtual
@@ -417,7 +421,8 @@ function pmTabMenu(x, y, v, label, allTabs) {
 VIEWS.planner = {
   mod: 'production', render(param) {
     // anything typed but not yet saved is saved before the sheet is rebuilt, whatever rebuilds it
-    if (PM_SAVE) { clearTimeout(PM_T); try { PM_SAVE(); } catch (e) { console.error(e); } }
+    pmFlush();
+    const ae = document.activeElement; const hadFocus = !!(ae && ae.closest && ae.closest('#pmBody'));
     const depts = pmDepts();
     const allTabs = depts.map(d => ({ v: d, l: pmCap(d) })).concat([{ v: 'WEEKLY', l: 'Weekly Plan' }, { v: 'DAILY', l: 'Daily Actual' }, { v: 'SUMMARY', l: 'Summary' }, { v: 'TRACKER', l: 'Tracker' }]);
     const hidden = pmHidden();
@@ -440,9 +445,11 @@ VIEWS.planner = {
       (hidden.filter(v => allTabs.some(a => a.v === v)).length ? '<button class="pm-tab pm-tab-hid" data-pmhid title="Unhide sheets">' + hidden.filter(v => allTabs.some(a => a.v === v)).length + ' hidden ▴</button>' : '') +
       (grid ? '<span class="pm-hint">▾ filter · Ctrl+Z undo · Ctrl+Shift+L clear filters · grey cells fill themselves · saves automatically</span>' : '') + '</div>';
     const m = setMain(h);
+    pmFit();   // the sheet needs its height before it is drawn, so a kept scroll position can be restored
     if (grid) {
       const host = $('#pmBody', m);
       if (depts.includes(t)) masterTab(host, t); else if (t === 'WEEKLY') weeklyTab(host); else dailyTab(host);
+      if (hadFocus && PM_GRID) PM_GRID.focus();
     }
     pmFit();
     if (!PM_FIT_ON) { PM_FIT_ON = true; window.addEventListener('resize', pmFit); }
@@ -450,7 +457,7 @@ VIEWS.planner = {
       if (e.target.closest('#pmCfBtn')) { pmRulesDialog(''); return; }
       const hb = e.target.closest('[data-pmhid]'); if (hb) { const r = hb.getBoundingClientRect(); pmTabMenu(r.left, r.top, '', '', allTabs); return; }
       const b = e.target.closest('[data-pmt]'); if (!b) return;
-      if (PM_SAVE) { clearTimeout(PM_T); PM_SAVE(); }
+      pmFlush();
       PM_UI.tab = b.dataset.pmt; VIEWS.planner.render();
     });
     m.addEventListener('contextmenu', e => {
@@ -463,7 +470,7 @@ VIEWS.planner = {
     });
     let tm; m.addEventListener('input', e => {
       if (e.target.id !== 'pmQ') return;
-      clearTimeout(tm); tm = setTimeout(() => { if (PM_SAVE) { clearTimeout(PM_T); PM_SAVE(); } PM_UI.q = e.target.value; VIEWS.planner.render(); const i = $('#pmQ'); if (i) { i.focus(); i.selectionStart = i.value.length; } }, 350);
+      clearTimeout(tm); tm = setTimeout(() => { pmFlush(); PM_UI.q = e.target.value; VIEWS.planner.render(); const i = $('#pmQ'); if (i) { i.focus(); i.selectionStart = i.value.length; } }, 350);
     });
   }
 };

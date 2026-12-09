@@ -347,9 +347,19 @@ async function cloudLoad() {
   SB.channel(TBL).on('postgres_changes', { event: '*', schema: 'public', table: TBL }, p => {
     const r = p.new && p.new.collection ? p.new : p.old; if (!r || !r.collection) return;
     cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
-    RES_CACHE.clear();
-    if (cloudRefreshOk()) { renderNav(); route(); }
+    RES_CACHE.clear(); rtRefresh();
   }).subscribe();
+}
+
+let RT_T = null, RT_FIRST = 0;
+function rtRefresh() {
+  const now = Date.now(); if (!RT_FIRST) RT_FIRST = now;
+  clearTimeout(RT_T);
+  RT_T = setTimeout(function go() {
+    RES_CACHE.clear();
+    if (cloudRefreshOk()) { RT_FIRST = 0; renderNav(); route(); return; }
+    if (!MAIN_DIRTY) RT_T = setTimeout(go, 1500); else RT_FIRST = 0;
+  }, now - RT_FIRST > 1500 ? 0 : 350);
 }
 
 /* ---- numbering ---- */
@@ -1148,8 +1158,9 @@ let SEG_HANDLER = null;
 /* Unsaved typing on the screen. A cloud change (someone else saved something) refreshes the screen only while
    nothing has been typed on it; otherwise the data is still taken in, and the screen redraws on the next navigation. */
 let MAIN_DIRTY = false;
-document.addEventListener('input', e => { if (e.target && e.target.closest && e.target.closest('#main') && e.target.id !== 'gsearch') MAIN_DIRTY = true; });
-document.addEventListener('change', e => { if (e.target && e.target.closest && e.target.closest('#main') && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) MAIN_DIRTY = true; });
+const selfSaving = t => !!(t.closest('.sh-wrap') || t.id === 'pmQ' || t.id === 'pmFrom' || t.id === 'pmTo');
+document.addEventListener('input', e => { if (e.target && e.target.closest && e.target.closest('#main') && e.target.id !== 'gsearch' && !selfSaving(e.target)) MAIN_DIRTY = true; });
+document.addEventListener('change', e => { if (e.target && e.target.closest && e.target.closest('#main') && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !selfSaving(e.target)) MAIN_DIRTY = true; });
 function cloudRefreshOk() { const a = document.activeElement; return !MAIN_DIRTY && (!a || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)); }
 function setMain(html) {
   MAIN_DIRTY = false;
