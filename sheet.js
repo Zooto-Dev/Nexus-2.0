@@ -104,7 +104,9 @@ function sheetGrid(host, o) {
   const pick = (row, col) => { let v = col.key != null ? row[col.key] : null; if ((v == null || String(v) === '') && col.fmt) v = col.fmt(row); return v; };
   const disp = (row, c) => { const col = cols[c]; let v = pick(row, col); if (v == null) v = ''; return col.type === 'date' ? shDisp(v) : String(v); };
   const raw = (row, c) => { const v = pick(row, cols[c]); return v == null ? '' : v; };
-  const roAt = (vi, c) => { const col = cols[c]; return !!(col.ro || (col.roIf && vi < view.length && col.roIf(rows[view[vi]]))); };
+  const lockedAt = vi => !!(o.rowLocked && vi < view.length && o.rowLocked(rows[view[vi]]));
+  let lockHit = false;
+  const roAt = (vi, c) => { const col = cols[c]; return !!(col.ro || lockedAt(vi) || (col.roIf && vi < view.length && col.roIf(rows[view[vi]]))); };
   const choicesOf = col => col.choices ? (typeof col.choices === 'function' ? col.choices() : col.choices) : null;
   const sel = () => ({ r0: Math.min(cur.r, anchor.r), r1: Math.max(cur.r, anchor.r), c0: Math.min(cur.c, anchor.c), c1: Math.max(cur.c, anchor.c) });
 
@@ -156,10 +158,11 @@ function sheetGrid(host, o) {
     view.forEach((ri, r) => {
       const row = rows[ri]; const cf = cfFor(row);
       const prev = !!gk[r] && gk[r] === gk[r - 1], next = !!gk[r] && gk[r] === gk[r + 1];
+      const lk = !!(o.rowLocked && o.rowLocked(row));
       const grp = prev || next ? ' sh-grp' + (!prev ? ' sh-grp-s' : '') + (!next ? ' sh-grp-e' : '') : '';
-      h += '<tr class="' + (cf.row + (grp ? ' g' + grp : '')).trim() + '"><th data-vr="' + r + '" class="sh-num' + grp + '">' + (ri + 2) + '</th>' +
+      h += '<tr class="' + (cf.row + (grp ? ' g' + grp : '') + (lk ? ' sh-lk' : '')).trim() + '"><th data-vr="' + r + '" class="sh-num' + grp + '">' + (ri + 2) + '</th>' +
         cols.map((c, i) => {
-          const ro = c.ro || (c.roIf && c.roIf(row));
+          const ro = c.ro || (lk && !c.btn) || (c.roIf && c.roIf(row));
           const mc = c.merge && prev;
           const cls = (c.btn ? 'sh-btnc ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.merge && next ? 'mg-nb ' : '') + (mc ? 'mg-c ' : (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || ''));
           return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + '>' + (mc ? '' : shEsc(disp(row, i))) + '</td>';
@@ -227,11 +230,12 @@ function sheetGrid(host, o) {
   }
 
   /* ---- editing, with grouped undo / redo ---- */
-  function op(fn) { const b = []; batch = b; try { fn(); } finally { batch = null; } if (b.length) { undo.push(b); if (undo.length > 300) undo.shift(); redo.length = 0; if (o.onDirty) o.onDirty(); } return b.length; }
+  function op(fn) { const b = []; batch = b; lockHit = false; try { fn(); } finally { batch = null; } if (lockHit && o.rowLockMsg) flash(o.rowLockMsg, 'err'); if (b.length) { undo.push(b); if (undo.length > 300) undo.shift(); redo.length = 0; if (o.onDirty) o.onDirty(); } return b.length; }
   function setVal(vi, c, v) {
     if (o.locked) return false;
     const col = cols[c]; if (!col || col.ro || col.btn) return false;
     if (col.roIf && vi < view.length && col.roIf(rows[view[vi]])) return false;
+    if (lockedAt(vi)) { lockHit = true; return false; }
     const row = R(vi); const was = row[col.key];
     let val;
     if (col.type === 'date') { val = shDate(v); if (val == null) { flash(esc(col.label) + ' takes a date only, like 20/12/2026.', 'err'); return false; } }
@@ -257,6 +261,7 @@ function sheetGrid(host, o) {
   function startEdit(seed) {
     if (o.locked) { flash(o.locked, 'err'); return; }
     const col = cols[cur.c]; if (col.ro || col.btn) return;
+    if (lockedAt(cur.r)) { if (o.rowLockMsg) flash(o.rowLockMsg, 'err'); return; }
     if (roAt(cur.r, cur.c)) { if (col.roMsg) flash(col.roMsg, 'err'); return; }
     const td = tdMap[cur.r] && tdMap[cur.r][cur.c]; if (!td) return;
     const v = seed == null ? String(cellVal(cur.r, cur.c)) : seed;
@@ -323,7 +328,10 @@ function sheetGrid(host, o) {
   function deleteRows() {
     if (o.locked) { flash(o.locked, 'err'); return; }
     const s = sel(); const picked = []; for (let r = s.r0; r <= Math.min(s.r1, view.length - 1); r++) picked.push(rows[view[r]]);
-    const real = picked.filter(r => !isBlankRow(r)); if (!real.length) return;
+    const all = picked.filter(r => !isBlankRow(r));
+    const real = all.filter(r => !(o.rowLocked && o.rowLocked(r)));
+    if (all.length > real.length && o.rowLockMsg) flash((all.length - real.length) + ' locked row(s) left as they are. ' + o.rowLockMsg, 'err');
+    if (!real.length) return;
     if (!confirm(real.length + ' row(s) will be deleted. This cannot be undone with Ctrl+Z. Continue?')) return;
     if (o.onDeleteRows) o.onDeleteRows(real);
     const gone = new Set(real); rows = rows.filter(r => !gone.has(r));

@@ -243,6 +243,14 @@ function masterTab(host, dept) {
     r => Object.assign({ dept, date: r.date || '', jc_no: pmJc(r.jc_no), notes: pmTxt(r.notes), qty: pmHas(r.qty) ? num(r.qty) : '', kit: pmTxt(r.kit), status: pmTxt(r.status) }, pmNameSave(r)));
 }
 
+/* ---- the day lock: a Weekly Plan or Daily Actual row can be changed only on the day it was entered (India time);
+   after that only the Super Admin may change or delete it. The database enforces the same rule. ---- */
+const pmIstDay = iso => { const t = new Date(iso).getTime(); return isNaN(t) ? '' : new Date(t + 330 * 60000).toISOString().slice(0, 10); };
+const pmEnteredDay = (col, r) => { const d = Store.get(col, r.id); return d ? pmIstDay(d.created_at || d.updated_at || '') : ''; };
+const pmDayLocked = (col, r) => { if (isSuperAdmin()) return false; const d = pmEnteredDay(col, r); return !!d && d < pmIstDay(nowIso()); };
+const pmLockMsg = 'Locked — Weekly Plan and Daily Actual rows can be changed or deleted only on the day they are entered. Ask the Super Admin to change an older row.';
+const pmLockOpts = col => ({ rowLocked: r => pmDayLocked(col, r), rowLockMsg: pmLockMsg });
+
 /* ---- 2. Weekly Plan ---- */
 function weeklyCols() {
   return [
@@ -259,7 +267,7 @@ function weeklyCols() {
 }
 function weeklyTab(host) {
   const rows = pmSortRows(wpAll().filter(r => pmRange(r) && pmFind(r, [r.dept]))).map(r => Object.assign({}, r));
-  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_weekly', 2), {
+  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_weekly', 2), pmLockOpts('plan_weekly'), {
     cols: weeklyCols(), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', jc_no: '', dept: '', notes: '', qty: '' }),
     onEdit: row => { row.jc_no = pmJc(row.jc_no); },
@@ -296,6 +304,7 @@ function dailyCols(rowsOf) {
     { key: '_sub', label: 'Substitute', ro: true, btn: true, w: 104, fmt: r => !daKey(r) ? '' : isSubRow(r) ? '✕ Remove' : '+ Substitute',
       cls: r => daKey(r) && isSubRow(r) ? 'sh-btn-x' : '', onClick: row => {
         if (!daKey(row) || !pmCanEdit()) return;
+        if (isSubRow(row) && pmDayLocked('plan_actual', row)) { flash(pmLockMsg, 'err'); return; }
         if (isSubRow(row)) {   // a substitute row added by mistake goes, saved or not
           if (Store.get('plan_actual', row.id)) { Store.del('plan_actual', row.id); audit('plan.substitute_remove', row.jc_no, 'Substitute row removed' + (pmHas(row.sub_jc) ? ': ' + row.sub_jc + ' ' + (row.sub_qty || '') : '')); RES_CACHE.clear(); }
           PM_GRID.removeRow(row); flash('Substitute row removed.'); return;
@@ -318,7 +327,7 @@ function dailyTab(host) {
   const groups = new Map(); const rows = [];
   flat.forEach(r => { const k = daKey(r) || ('#' + r.id); r._k = daKey(r); if (!groups.has(k)) { groups.set(k, []); rows.push(groups.get(k)); } groups.get(k).push(r); });
   rows.splice(0, rows.length, ...[].concat(...rows));
-  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_actual', 3), {
+  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_actual', 3), pmLockOpts('plan_actual'), {
     groupKey: daKey,
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),

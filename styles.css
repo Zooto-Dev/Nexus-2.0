@@ -1132,3 +1132,4 @@ table.sh td.sh-btnc.sh-btn-x:hover{background:var(--late-bg)}
 .pm-bar{flex-wrap:nowrap}
 #pmTag{min-width:0;max-width:44vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:900px){.pm-bar{flex-wrap:wrap}#pmTag{max-width:100%}}
+table.sh tr.sh-lk>th.sh-num::after{content:" 🔒";font-size:9px}
