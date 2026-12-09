@@ -1119,3 +1119,5 @@ table.sh tr.cf-strike>td{text-decoration:line-through;color:#9aa3ab}
 @media print{.sh-stat{display:none}}
 /* a selection tints whatever colour the cell has */
 table.sh td.sel:not(.act){box-shadow:inset 0 0 0 999px rgba(13,115,119,.15)}
+.pm-tab.pm-tab-hid{color:var(--faint);font-style:italic}
+.sh-pop.sh-menu a.muted{cursor:default}

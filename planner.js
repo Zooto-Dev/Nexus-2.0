@@ -383,14 +383,47 @@ function pmFit() {
   h.style.height = Math.max(260, window.innerHeight - top - (tabs ? tabs.offsetHeight : 0) - 4) + 'px';
 }
 let PM_FIT_ON = false;
+const PM_HID_ID = 'pm_hidden_sheets';
+const pmHidden = () => ((Store.get('sheet_rules', PM_HID_ID) || {}).tabs || []).slice();
+function pmSetHidden(list, what, tab) {
+  const cur = Store.get('sheet_rules', PM_HID_ID) || { id: PM_HID_ID, sheet: '__hidden' };
+  Store.put('sheet_rules', Object.assign({}, cur, { tabs: list }));
+  audit(what === 'hide' ? 'sheet.hide' : 'sheet.unhide', 'Production Plan', tab);
+}
+function pmTabMenu(x, y, v, label, allTabs) {
+  shClosePops();
+  const hid = pmHidden(), can = pmCanEdit();
+  const visible = allTabs.filter(t => !hid.includes(t.v));
+  const items = [];
+  if (v && can) items.push(visible.length > 1 ? '<a data-h="' + esc(v) + '">Hide sheet “' + esc(label) + '”</a>' : '<a class="muted">The last visible sheet cannot be hidden</a>');
+  if (hid.length) items.push('<div class="sh-pop-sep"></div><div class="small muted" style="padding:4px 8px">Unhide</div>' +
+    hid.map(h => { const t = allTabs.find(a => a.v === h); return t ? (can ? '<a data-u="' + esc(h) + '">' + esc(t.l) + '</a>' : '<a class="muted">' + esc(t.l) + '</a>') : ''; }).join('') +
+    (can && hid.length > 1 ? '<a data-u="*"><b>Unhide all</b></a>' : ''));
+  if (!can) items.push('<div class="small muted" style="padding:4px 8px">Hiding and unhiding sheets needs edit access to Production.</div>');
+  if (!items.length) return;
+  const pop = document.createElement('div'); pop.className = 'sh-pop sh-menu'; pop.id = 'shPop';
+  pop.innerHTML = items.join('');
+  document.body.appendChild(pop);
+  pop.style.left = Math.max(8, Math.min(x, window.innerWidth - 280)) + 'px';
+  pop.style.top = Math.max(8, Math.min(y - pop.offsetHeight - 4, window.innerHeight - pop.offsetHeight - 8)) + 'px';
+  pop.addEventListener('mousedown', ev => {
+    const a = ev.target.closest('a[data-h],a[data-u]'); if (!a) return; ev.preventDefault(); shClosePops();
+    if (a.dataset.h) { const h = a.dataset.h; pmSetHidden(hid.concat([h]), 'hide', h); if (PM_UI.tab === h) PM_UI.tab = ''; flash('Sheet hidden — right-click any sheet tab to unhide it.'); }
+    else { const u = a.dataset.u; pmSetHidden(u === '*' ? [] : hid.filter(x => x !== u), 'unhide', u === '*' ? 'all' : u); if (u !== '*') PM_UI.tab = u; }
+    VIEWS.planner.render();
+  });
+  setTimeout(() => document.addEventListener('mousedown', shOutside), 0);
+}
 VIEWS.planner = {
   mod: 'production', render(param) {
     // anything typed but not yet saved is saved before the sheet is rebuilt, whatever rebuilds it
     if (PM_SAVE) { clearTimeout(PM_T); try { PM_SAVE(); } catch (e) { console.error(e); } }
     const depts = pmDepts();
-    const tabs = depts.map(d => ({ v: d, l: pmCap(d) })).concat([{ v: 'WEEKLY', l: 'Weekly Plan' }, { v: 'DAILY', l: 'Daily Actual' }, { v: 'SUMMARY', l: 'Summary' }, { v: 'TRACKER', l: 'Tracker' }]);
+    const allTabs = depts.map(d => ({ v: d, l: pmCap(d) })).concat([{ v: 'WEEKLY', l: 'Weekly Plan' }, { v: 'DAILY', l: 'Daily Actual' }, { v: 'SUMMARY', l: 'Summary' }, { v: 'TRACKER', l: 'Tracker' }]);
+    const hidden = pmHidden();
+    let tabs = allTabs.filter(x => !hidden.includes(x.v)); if (!tabs.length) tabs = allTabs;
     if (param && tabs.some(t => norm(t.v) === norm(param))) PM_UI.tab = param.toUpperCase();
-    if (!PM_UI.tab || !tabs.some(t => t.v === PM_UI.tab)) PM_UI.tab = depts[0] || 'CUTTING';
+    if (!PM_UI.tab || !tabs.some(t => t.v === PM_UI.tab)) PM_UI.tab = tabs[0].v;
     const t = PM_UI.tab; const grid = !['SUMMARY', 'TRACKER'].includes(t);
     PM_GRID = null; PM_SAVE = null;
     const open = typeof mtOpenJcs === 'function' ? mtOpenJcs() : [];
@@ -403,7 +436,8 @@ VIEWS.planner = {
     if (grid && !pmCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>View only.</b> You do not have edit access to Production, so this sheet will not take typing. Ask the Super Admin for access.</div>';
     h += '<datalist id="dlPmJc">' + open.map(j => '<option value="' + esc(j.no) + '">' + esc((j.brand || '') + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '')) + '</option>').join('') + '</datalist>';
     h += '<div id="pmBody" class="pm-body">' + (t === 'SUMMARY' ? summaryHtml() : t === 'TRACKER' ? trackerHtml() : '') + '</div>';
-    h += '<div id="pmTabs" class="pm-tabs">' + tabs.map(x => '<button data-pmt="' + esc(x.v) + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
+    h += '<div id="pmTabs" class="pm-tabs">' + tabs.map(x => '<button data-pmt="' + esc(x.v) + '" class="pm-tab' + (x.v === t ? ' on' : '') + '" title="Right-click to hide or unhide sheets">' + esc(x.l) + '</button>').join('') +
+      (hidden.filter(v => allTabs.some(a => a.v === v)).length ? '<button class="pm-tab pm-tab-hid" data-pmhid title="Unhide sheets">' + hidden.filter(v => allTabs.some(a => a.v === v)).length + ' hidden ▴</button>' : '') +
       (grid ? '<span class="pm-hint">▾ filter · Ctrl+Z undo · Ctrl+Shift+L clear filters · grey cells fill themselves · saves automatically</span>' : '') + '</div>';
     const m = setMain(h);
     if (grid) {
@@ -414,9 +448,14 @@ VIEWS.planner = {
     if (!PM_FIT_ON) { PM_FIT_ON = true; window.addEventListener('resize', pmFit); }
     m.addEventListener('click', e => {
       if (e.target.closest('#pmCfBtn')) { pmRulesDialog(''); return; }
+      const hb = e.target.closest('[data-pmhid]'); if (hb) { const r = hb.getBoundingClientRect(); pmTabMenu(r.left, r.top, '', '', allTabs); return; }
       const b = e.target.closest('[data-pmt]'); if (!b) return;
       if (PM_SAVE) { clearTimeout(PM_T); PM_SAVE(); }
       PM_UI.tab = b.dataset.pmt; VIEWS.planner.render();
+    });
+    m.addEventListener('contextmenu', e => {
+      const b = e.target.closest('[data-pmt]'); if (!b) return; e.preventDefault();
+      const r = b.getBoundingClientRect(); pmTabMenu(e.clientX, r.top, b.dataset.pmt, b.textContent, allTabs);
     });
     m.addEventListener('change', e => {
       if (e.target.id === 'pmFrom') { PM_UI.from = e.target.value; VIEWS.planner.render(); }
