@@ -979,6 +979,8 @@ document.addEventListener('click', ev => {
   const fn = ACTIONS[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); }
 });
 ACTIONS['toggle-nav'] = () => $('#nav').classList.toggle('open');
+document.addEventListener('click', ev => { const n = $('#nav'); if (n && n.classList.contains('open') && !ev.target.closest('#nav') && !ev.target.closest('[data-act="toggle-nav"]')) n.classList.remove('open'); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { const n = $('#nav'); if (n) n.classList.remove('open'); } });
 ACTIONS['menu'] = el => { const m = el.parentElement; const was = m.classList.contains('open'); $$('#nav .menu.open').forEach(x => x.classList.remove('open')); if (!was) m.classList.add('open'); };
 document.addEventListener('click', ev => { if (!ev.target.closest('.menu')) $$('#nav .menu.open').forEach(x => x.classList.remove('open')); }, true);
 ACTIONS['go'] = el => go(el.dataset.v, el.dataset.p);

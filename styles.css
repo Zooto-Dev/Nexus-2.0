@@ -1133,3 +1133,50 @@ table.sh td.sh-btnc.sh-btn-x:hover{background:var(--late-bg)}
 #pmTag{min-width:0;max-width:44vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:900px){.pm-bar{flex-wrap:wrap}#pmTag{max-width:100%}}
 table.sh tr.sh-lk>th.sh-num::after{content:" 🔒";font-size:9px}
+
+/* ================= phones and small tablets: the whole app fits the screen by itself =================
+   (app.html, the installed phone app, has its own layout in mobile.css and is left alone: body.mb) */
+.navbtn { display: none; }
+@media (max-width: 900px) {
+  body:not(.mb) .navbtn { display: inline-flex; flex: none; }
+  body:not(.mb) #top { position: sticky; top: 0; z-index: 40; padding: 8px 10px; gap: 8px; }
+  body:not(.mb) #buildTag, body:not(.mb) #syncState { display: none; }
+  body:not(.mb) #gsearch { height: 38px; }
+  /* the menu becomes a drawer from the left */
+  body:not(.mb) #nav { position: fixed; top: 0; left: 0; bottom: 0; width: min(84vw, 320px); display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap !important; white-space: normal; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 0 24px; z-index: 60; transform: translateX(-105%); transition: transform .22s ease; box-shadow: none; min-height: 0; border: 0; }
+  body:not(.mb) #nav.open { transform: none; box-shadow: 0 0 40px rgba(0,0,0,.25); }
+  body:not(.mb) #app:has(#nav.open)::after { content: ""; position: fixed; inset: 0; background: rgba(15,23,42,.38); z-index: 55; }
+  body:not(.mb) #nav .brand { padding: 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  body:not(.mb) #nav a { display: flex; align-items: center; padding: 13px 16px; border-bottom: 0; margin: 0; font-size: 15px; }
+  body:not(.mb) #nav > a.on { background: var(--accent-bg); }
+  body:not(.mb) #nav .menu { position: static; border-bottom: 1px solid var(--line2); }
+  body:not(.mb) #nav .mbtn .caret { margin-left: auto; font-size: 12px; transition: transform .15s; }
+  body:not(.mb) #nav .menu.open .mbtn .caret { transform: rotate(180deg); }
+  body:not(.mb) #nav .mdrop { position: static; box-shadow: none; border: 0; border-radius: 0; padding: 0 8px 8px 14px; min-width: 0; background: transparent; }
+  body:not(.mb) #nav .mdrop a { padding: 10px 12px; font-size: 14.5px; border-radius: 8px; }
+  /* content */
+  body:not(.mb) #main { padding: 10px; }
+  body:not(.mb) .seg { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; max-width: 100%; flex-wrap: nowrap; }
+  body:not(.mb) .seg::-webkit-scrollbar { display: none; }
+  body:not(.mb) .seg button { white-space: nowrap; flex: none; }
+  body:not(.mb) .toolbar { flex-wrap: wrap; row-gap: 8px; }
+  body:not(.mb) .toolbar input:not([type=checkbox]):not([type=radio]), body:not(.mb) .toolbar select { max-width: 100%; }
+  body:not(.mb) .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  body:not(.mb) .btn { min-height: 36px; }
+  body:not(.mb) .dlg { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100vh - 24px); overflow: auto; box-sizing: border-box; }
+  body:not(.mb) .dlg table.jckv td.k { white-space: normal; width: 38%; }
+  body:not(.mb) .dlg table.jckv input, body:not(.mb) .dlg table.jckv select, body:not(.mb) .dlg table.jckv textarea { width: 100%; box-sizing: border-box; }
+  body:not(.mb) .sh-pop { max-width: calc(100vw - 16px); }
+  /* Production Plan on a phone */
+  body:not(.mb) .pm-bar { flex-wrap: wrap; row-gap: 6px; }
+  body:not(.mb) .pm-bar input[type=date] { width: calc(50% - 34px); min-width: 120px; }
+  body:not(.mb) .pm-bar #pmQ { width: 100% !important; order: 5; }
+  body:not(.mb) #pmTag { order: 6; flex: 1 1 100%; max-width: 100%; }
+  body:not(.mb) .pm-hint { display: none; }
+  body:not(.mb) .pm-tab { padding: 10px 14px; }
+}
+/* no keyboard on a touch screen: the shortcut list and key hints only get in the way */
+@media (hover: none) and (pointer: coarse) {
+  .pm-bar button[onclick="shHelp()"], .pm-hint { display: none; }
+  table.sh th, table.sh td { height: 30px; }
+}

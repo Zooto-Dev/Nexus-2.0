@@ -87,7 +87,8 @@ function shHelp() {
 function sheetGrid(host, o) {
   // o: { cols:[{key,label,w,ro,roIf,roMsg,type,num,fmt,cls,list,choices,btn,onClick}], rows, blank(), onEdit(row,key,val), onDirty(),
   //      minRows, locked, freeze (columns kept in view), rowCls(row), rules() user colour rules, onFind(), onRules(colKey), onDeleteRows(rows) }
-  const cols = o.cols, minRows = o.minRows || 40, frz = Math.min(o.freeze || 0, cols.length);
+  // a phone keeps one column in view, not the two or three a desktop holds
+  const cols = o.cols, minRows = o.minRows || 40, frz = Math.min(window.innerWidth < 700 ? Math.min(o.freeze || 0, 1) : (o.freeze || 0), cols.length);
   let rows = o.rows;
   let filters = {}, sortC = null, sortDir = 0;
   let view = [];
@@ -226,7 +227,7 @@ function sheetGrid(host, o) {
     }
     st.textContent = n ? 'Count: ' + n + (k ? '    Sum: ' + qtyFmt(r3(sum)) + '    Average: ' + qtyFmt(r3(sum / k)) : '') : '';
     const fl = Object.keys(filters).length;
-    sl.textContent = SH_COLS(cur.c) + (view[cur.r] != null ? (view[cur.r] + 2) : '') + (fl || sortC != null ? '   ·   filter / sort on (Ctrl+Shift+L clears it)' : '') + '   ·   F1 = shortcut keys, right-click = menu';
+    sl.textContent = SH_COLS(cur.c) + (view[cur.r] != null ? (view[cur.r] + 2) : '') + (fl || sortC != null ? '   ·   filter / sort on (Ctrl+Shift+L clears it)' : '') + (window.matchMedia && matchMedia('(pointer: coarse)').matches ? '   ·   tap a cell, tap again to type · long-press for the menu' : '   ·   F1 = shortcut keys, right-click = menu');
   }
 
   /* ---- editing, with grouped undo / redo ---- */
@@ -259,6 +260,7 @@ function sheetGrid(host, o) {
     to.push(g); if (o.onDirty) o.onDirty(); draw();
   }
   function startEdit(seed) {
+    if (editing) return;   // already open (a touch double tap also fires dblclick)
     if (o.locked) { flash(o.locked, 'err'); return; }
     const col = cols[cur.c]; if (col.ro || col.btn) return;
     if (lockedAt(cur.r)) { if (o.rowLockMsg) flash(o.rowLockMsg, 'err'); return; }
@@ -272,14 +274,12 @@ function sheetGrid(host, o) {
       if (!dl) { dl = document.createElement('datalist'); dl.id = list; document.body.appendChild(dl); }
       dl.innerHTML = L.map(x => '<option value="' + shEsc(x) + '">').join('');
     }
-    editing = { r: cur.r, c: cur.c, inp: null };
-    td.querySelectorAll('.sh-fill,.sh-ddb').forEach(x => x.remove());
     td.innerHTML = '<input class="sh-ed"' + (list ? ' list="' + list + '"' : '') + ' value="' + shEsc(v) + '">';
-    const inp = td.firstElementChild; editing.inp = inp; inp.focus();
+    const inp = td.firstElementChild; editing = { r: cur.r, c: cur.c, inp }; inp.focus();
     if (seed == null) inp.select(); else if (inp.setSelectionRange) try { inp.setSelectionRange(v.length, v.length); } catch (e) {}
   }
   function commit() {
-    if (!editing) return false; const e = editing; editing = null;
+    if (!editing || !editing.inp) { editing = null; return false; } const e = editing; editing = null;
     return op(() => setVal(e.r, e.c, e.inp.value)) > 0;
   }
   function fillSel(v) { const s = sel(); op(() => { for (let r = s.r0; r <= s.r1; r++) for (let c = s.c0; c <= s.c1; c++) setVal(r, c, v); }); draw(); }
@@ -495,6 +495,8 @@ function sheetGrid(host, o) {
     if (ev.target.classList.contains('sh-ed')) return;
     ev.preventDefault();
     const r = +td.dataset.r, c = +td.dataset.c;
+    // on a touch screen a tap selects and a second tap on the same cell opens it for typing (the keyboard comes up)
+    if (!editing && !ev.shiftKey && cur.r === r && cur.c === c && anchor.r === r && anchor.c === c && window.matchMedia && matchMedia('(pointer: coarse)').matches) { startEdit(); return; }
     if (editing) { commit(); cur = { r, c }; if (!ev.shiftKey) anchor = { r, c }; draw(); }
     else { cur = { r, c }; if (!ev.shiftKey) anchor = { r, c }; paint(false); }
     focusWrap();
