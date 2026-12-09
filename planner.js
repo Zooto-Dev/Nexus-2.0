@@ -210,7 +210,7 @@ function weeklyTab(host) {
 function dailyCols(rowsOf) {
   // a +Sub row repeats the key of the plan row above it: the plan and its actual live on the first row only
   const isSubRow = row => { const k = daKey(row); if (!k) return false; const same = rowsOf().filter(x => daKey(x) === k); return same.length > 1 && same[0].id !== row.id; };
-  const subBad = r => pmHas(r.sub_jc) && (!daPlanOf(r) || !pmHasPlan(r.sub_jc, r.dept));
+  const subBad = r => pmHas(r.sub_jc) && !daPlanOf(r);
   return [
     { key: 'date', label: 'Production Date', type: 'date', w: 110 },
     { key: 'dept', label: 'Department', w: 104, choices: pmDepts },
@@ -252,7 +252,7 @@ function dailyTab(host) {
         { flash(esc(row.jc_no) + ' is date (' + esc(shDisp(row.date)) + ') aur ' + esc(pmCap(row.dept)) + ' ke Weekly Plan mein nahi. Daily Actual mein sirf plan wali job card aati hai — jo kisi aur date ka bana, use plan wali row ke Substitute mein daalo.', 'err'); return; }
       if (!pmHas(row.sub_jc) || !['sub_jc', 'dept', 'jc_no', 'date'].includes(key)) return;
       if (!daPlanOf(row)) flash('Substitute tabhi ginega jab ye row Weekly Plan se match kare (same date, department, job card) — department plan wala hi rahega.', 'err');
-      else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' ka ' + esc(pmCap(row.dept)) + ' mein koi plan nahi — substitute usi department mein chalega jisme plan hai.', 'err');
+      else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' abhi ' + esc(pmCap(row.dept)) + ' ke plan mein nahi — chalega. Jab ise plan karoge, jitna abhi bana utna uske plan se apne aap minus ho jayega.');
     },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
   });
@@ -261,7 +261,7 @@ function dailyTab(host) {
       const filled = [r.qty, r.sub_jc, r.sub_qty, r.reason].some(pmHas);
       if (r._echo && !filled) return false;   // an untouched weekly echo stays virtual
       if (!filled && ![r.date, r.dept, r.jc_no].some(pmHas)) return false;
-      const ok = pmHas(r.jc_no) && r.date && pmDeptOk(r.dept) && daPlanOf(r) && (pmHas(r.sub_jc) === pmHas(r.sub_qty)) && (!pmHas(r.sub_jc) || pmHasPlan(r.sub_jc, r.dept));
+      const ok = pmHas(r.jc_no) && r.date && pmDeptOk(r.dept) && daPlanOf(r) && (pmHas(r.sub_jc) === pmHas(r.sub_qty));
       return ok ? true : 'bad';
     },
     r => ({ date: r.date || '', dept: pmTxt(r.dept).toUpperCase(), jc_no: pmTxt(r.jc_no).toUpperCase(), qty: pmHas(r.qty) ? num(r.qty) : '',
