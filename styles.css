@@ -382,8 +382,6 @@ th.sh-let{position:relative;cursor:default;user-select:none}
 table.sh td{background:var(--panel);cursor:cell;user-select:none}
 table.sh td.ro{background:var(--th-bg);color:var(--muted)}
 table.sh td.num{text-align:right;font-variant-numeric:tabular-nums}
-table.sh td.sel{background:var(--accent-bg)}
-table.sh td.ro.sel{background:var(--accent-bg)}
 table.sh td.act{position:relative;outline:2px solid var(--accent);outline-offset:-2px;background:var(--panel);z-index:1}
 table.sh td.bad{background:var(--late-bg);color:var(--late)}
 .sh-fill{position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;background:var(--accent);cursor:crosshair;z-index:2}
@@ -1089,3 +1087,35 @@ th.lp-grp { border-bottom: 0; background: var(--accent-bg); color: var(--accent)
 .pm-tab.on{background:#fff;color:var(--accent);font-weight:600;box-shadow:inset 0 -3px 0 var(--accent)}
 .pm-hint{margin-left:auto;align-self:center;padding:0 10px;font-size:11.5px;color:var(--muted)}
 @media print{.pm-tabs,.pm-bar{display:none}.pm-body{height:auto!important;overflow:visible}.pm-body>.sh-wrap{overflow:visible}}
+
+/* sheet engine: status bar, frozen columns, dropdown arrow, menus, conditional colours */
+.pm-body{display:flex;flex-direction:column}
+.pm-body>.sh-wrap{flex:1 1 auto;min-height:0}
+.sh-stat{display:flex;align-items:center;gap:10px;height:24px;padding:0 10px;font-size:11.5px;color:var(--muted);background:var(--th-bg);border:1px solid var(--line);border-top:0;white-space:nowrap;overflow:hidden}
+.sh-stat-r{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+table.sh .sh-frzl{box-shadow:inset -2px 0 0 #b9c7c7}
+table.sh td.act[style*="sticky"]{z-index:3!important}
+.sh-ddb{position:absolute;right:0;top:0;bottom:0;width:16px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--accent);background:var(--accent-bg);border-left:1px solid var(--line2);cursor:pointer;z-index:2}
+.sh-ddb:hover{background:var(--accent);color:#fff}
+.sh-pop.sh-dd{padding:4px;width:auto}
+.sh-pop.sh-dd a{padding:5px 8px}
+.sh-pop.sh-dd a.on{background:var(--accent-bg);color:var(--accent);font-weight:600}
+.sh-pop.sh-menu{width:270px;padding:4px}
+.sh-pop.sh-menu a{display:flex;justify-content:space-between;gap:12px;padding:5px 8px;cursor:pointer}
+.sh-pop a{cursor:pointer}
+table.sh td.cf-red,td.cf-red,table.sh tr.cf-red>td{background:#fde8e8;color:#b42318}
+table.sh td.cf-orange,td.cf-orange,table.sh tr.cf-orange>td{background:#fff1e0;color:#b54708}
+table.sh td.cf-yellow,td.cf-yellow,table.sh tr.cf-yellow>td{background:#fff9db;color:#8a6d00}
+table.sh td.cf-green,td.cf-green,table.sh tr.cf-green>td{background:#e6f6ec;color:#1e7b3c}
+table.sh td.cf-blue,td.cf-blue,table.sh tr.cf-blue>td{background:#e7f0fd;color:#1d4fa3}
+table.sh td.cf-grey,td.cf-grey,table.sh tr.cf-grey>td{background:#eef0f2;color:#6b7280}
+table.sh tr.cf-strike>td{text-decoration:line-through;color:#9aa3ab}
+.cf-chip{display:inline-block;padding:1px 8px;border-radius:9px;font-size:11.5px}
+.cf-chip.cf-red{background:#fde8e8;color:#b42318}.cf-chip.cf-orange{background:#fff1e0;color:#b54708}.cf-chip.cf-yellow{background:#fff9db;color:#8a6d00}
+.cf-chip.cf-green{background:#e6f6ec;color:#1e7b3c}.cf-chip.cf-blue{background:#e7f0fd;color:#1d4fa3}.cf-chip.cf-grey{background:#eef0f2;color:#6b7280}
+.pm-cf-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}
+.pm-cf-form label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+@media (max-width:640px){.pm-cf-form{grid-template-columns:1fr}}
+@media print{.sh-stat{display:none}}
+/* a selection tints whatever colour the cell has */
+table.sh td.sel:not(.act){box-shadow:inset 0 0 0 999px rgba(13,115,119,.15)}

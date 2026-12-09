@@ -148,30 +148,91 @@ function pmNameCols() {
 }
 const pmNameSave = r => ({ brand: pmTxt(r.brand), merchant: pmTxt(r.merchant), article: pmTxt(r.article), colour: pmTxt(r.colour), category: pmTxt(r.category) });
 const pmAutoCol = (label, fn, w, x) => Object.assign({ key: '_' + label, label, ro: true, w: w || 100, fmt: fn }, x || {});
-const pmKitCls = (r, dept) => { const k = pmTxt(r.kit) || (r.jc_no && dept ? pmAutoKit(r.jc_no, dept) : ''); return k && k !== 'Ready' && k !== 'Not Required' ? 'bad' : ''; };
+const pmKitCls = (r, dept) => { const k = pmTxt(r.kit) || (r.jc_no && dept ? pmAutoKit(r.jc_no, dept) : ''); return k && k !== 'Ready' && k !== 'Not Required' ? 'cf-orange' : k === 'Ready' ? 'cf-green' : ''; };
+
+// what every sheet's grid shares: the user's colour rules for that sheet, Ctrl+F to the search box, row delete
+const pmSheetId = () => PM_UI.tab;
+const pmRules = () => Store.all('sheet_rules').filter(r => r.sheet === pmSheetId()).sort((a, b) => num(a.seq) - num(b.seq));
+function pmGridOpts(col, freeze) {
+  return {
+    freeze, rules: pmRules, onRules: k => pmRulesDialog(k),
+    onFind: () => { const q = $('#pmQ'); if (q) { q.focus(); q.select(); } },
+    onDeleteRows: list => {
+      if (!pmCanEdit()) return;
+      list.forEach(r => { if (Store.get(col, r.id)) Store.del(col, r.id); });
+      RES_CACHE.clear(); audit('plan.rows_delete', pmSheetId(), list.length + ' row(s) deleted from ' + col); pmTag(0, 0);
+    }
+  };
+}
+function pmRulesDialog(colKey) {
+  const cols = (PM_UI.tab === 'WEEKLY' ? weeklyCols() : PM_UI.tab === 'DAILY' ? dailyCols(() => []) : masterCols(PM_UI.tab)).filter(c => !c.btn);
+  const show = () => {
+    const old = $('#pmCf'); if (old) old.remove();
+    const d = document.createElement('div'); d.id = 'pmCf'; d.className = 'dlg-back';
+    const L = pmRules(); const can = pmCanEdit();
+    const lab = k => (cols.find(c => c.key === k) || { label: k }).label;
+    const opl = k => (SH_CF_OPS.find(x => x[0] === k) || [k, k])[1];
+    d.innerHTML = '<div class="dlg" style="max-width:720px"><div class="dlg-h">Rang ke niyam — ' + esc(pmTabLabel(PM_UI.tab)) + '</div>' +
+      '<div class="small muted" style="margin-bottom:8px">Jo niyam upar hai wo pehle lagta hai. Ye niyam sab ke liye hai — jo bhi ye sheet kholega usko same rang dikhega.</div>' +
+      '<table class="nofilter nopage"><tr><th>Column</th><th>Kab</th><th>Value</th><th>Rang</th><th>Kahan</th><th></th></tr>' +
+      (L.length ? L.map(r => '<tr><td>' + esc(lab(r.col)) + '</td><td>' + esc(opl(r.op)) + '</td><td>' + esc(r.v || '') + (r.op === 'between' ? ' – ' + esc(r.v2 || '') : '') + '</td><td><span class="cf-chip cf-' + esc(r.color) + '">' + esc((SH_CF_COLORS.find(x => x[0] === r.color) || ['', r.color])[1]) + '</span></td><td>' + (r.whole ? 'Poori row' : 'Sirf cell') + '</td><td>' + (can ? '<button class="btn sm" data-up="' + esc(r.id) + '" title="Upar">↑</button> <button class="btn sm danger" data-del="' + esc(r.id) + '">Hatao</button>' : '') + '</td></tr>').join('')
+        : '<tr><td colspan="6" class="empty">Abhi koi niyam nahi</td></tr>') + '</table>' +
+      (can ? '<div class="dlg-h" style="margin-top:14px;font-size:14px">Naya niyam</div><div class="pm-cf-form">' +
+        '<label>Column<select data-k="col">' + cols.map(c => '<option value="' + esc(c.key) + '"' + (c.key === colKey ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select></label>' +
+        '<label>Kab<select data-k="op">' + SH_CF_OPS.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('') + '</select></label>' +
+        '<label>Value<input data-k="v" placeholder="jaise 0 ya 20/12/2026"></label>' +
+        '<label>Value 2 <span class="muted">(sirf "ke beech")</span><input data-k="v2"></label>' +
+        '<label>Rang<select data-k="color">' + SH_CF_COLORS.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('') + '</select></label>' +
+        '<label>Kahan<select data-k="whole"><option value="">Sirf us cell ko</option><option value="1">Poori row ko</option></select></label></div>' : '') +
+      '<div class="dlg-f"><span id="pmCfMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-x>Band karo</button>' + (can ? '<button class="btn primary" data-add>Niyam jodo</button>' : '') + '</div></div>';
+    document.body.appendChild(d);
+    d.addEventListener('keydown', e => { if (e.key === 'Escape') d.remove(); });
+    d.addEventListener('click', e => {
+      if (e.target === d || e.target.closest('[data-x]')) { d.remove(); return; }
+      const del = e.target.closest('[data-del]');
+      if (del) { const r = Store.get('sheet_rules', del.dataset.del); if (r) { Store.del('sheet_rules', r.id); audit('sheet_rule.delete', pmSheetId(), lab(r.col) + ' ' + opl(r.op) + ' ' + (r.v || '')); } show(); VIEWS.planner.render(); return; }
+      const up = e.target.closest('[data-up]');
+      if (up) { const L2 = pmRules(); const i = L2.findIndex(x => x.id === up.dataset.up); if (i > 0) { L2.splice(i - 1, 0, L2.splice(i, 1)[0]); L2.forEach((x, j) => { if (num(x.seq) !== j) Store.put('sheet_rules', Object.assign({}, x, { seq: j })); }); } show(); VIEWS.planner.render(); return; }
+      if (!e.target.closest('[data-add]')) return;
+      const v = {}; d.querySelectorAll('[data-k]').forEach(i => { v[i.dataset.k] = i.value.trim(); });
+      const needV = !['blank', 'notblank', 'past', 'today', 'future'].includes(v.op);
+      if (needV && v.v === '') { $('#pmCfMsg', d).textContent = 'Value bharo.'; return; }
+      if (v.op === 'between' && v.v2 === '') { $('#pmCfMsg', d).textContent = '"Ke beech" ke liye dono value bharo.'; return; }
+      const col = cols.find(c => c.key === v.col);
+      if (col && col.type === 'date' && needV && v.op !== 'next' && !shDate(v.v)) { $('#pmCfMsg', d).textContent = 'Date column ke liye date likho, jaise 20/12/2026.'; return; }
+      const rule = { id: uid(), sheet: pmSheetId(), col: v.col, op: v.op, v: needV ? v.v : '', v2: v.op === 'between' ? v.v2 : '', color: v.color, whole: !!v.whole, seq: pmRules().length };
+      Store.put('sheet_rules', rule); audit('sheet_rule.add', pmSheetId(), lab(rule.col) + ' ' + opl(rule.op) + ' ' + rule.v + ' → ' + rule.color);
+      show(); VIEWS.planner.render();
+    });
+  };
+  show();
+}
+const pmTabLabel = t => t === 'WEEKLY' ? 'Weekly Plan' : t === 'DAILY' ? 'Daily Actual' : pmCap(t);
 
 /* ---- 1. the department masters ---- */
 function masterCols(dept) {
   const tbp = r => pmToBePlan(r, dept);
   return [
-    { key: 'date', label: 'Plan Date', type: 'date', w: 100 },
+    { key: 'date', label: 'Plan Date', type: 'date', w: 100, cls: r => { const v = tbp(r); return r.date && r.date < todayYmd() && v !== '' && v > 1e-9 && pmTxt(r.status) !== 'Cancelled' ? 'cf-red' : ''; } },
     { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: pmJcBad }
   ].concat(pmNameCols(), [
-    pmAutoCol('To Be Plan', r => { const v = tbp(r); return v === '' ? '' : qtyFmt(v); }, 84, { num: true }),
+    pmAutoCol('To Be Plan', r => { const v = tbp(r); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => { const v = tbp(r); return v === '' ? '' : v <= 1e-9 ? 'cf-green' : v < num(r.qty) ? 'cf-yellow' : ''; } }),
     { key: 'kit', label: 'Full Kit', w: 96, choices: PM_KIT, fmt: r => r.jc_no ? pmAutoKit(r.jc_no, dept) : '', cls: r => pmKitCls(r, dept) },
     { key: 'notes', label: 'Material / Planning Notes', w: 210 },
-    { key: 'status', label: 'Plan Status', w: 96, choices: PM_STATUS, fmt: r => { const v = tbp(r); return v === '' ? '' : v <= 1e-9 ? 'Completed' : 'Planned'; } },
+    { key: 'status', label: 'Plan Status', w: 96, choices: PM_STATUS, fmt: r => { const v = tbp(r); return v === '' ? '' : v <= 1e-9 ? 'Completed' : 'Planned'; },
+      cls: r => ({ Completed: 'cf-green', 'On Hold': 'cf-orange', Rescheduled: 'cf-blue', Cancelled: 'cf-grey' })[pmTxt(r.status) || (tbp(r) !== '' && tbp(r) <= 1e-9 ? 'Completed' : '')] || '' },
     { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 108, num: true }
   ]);
 }
 function masterTab(host, dept) {
   const rows = pmMasterRows(dept).filter(r => pmRange(r) && pmFind(r)).map(r => Object.assign({}, r));
-  PM_GRID = sheetGrid(host, {
+  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_master', 2), {
+    rowCls: r => pmTxt(r.status) === 'Cancelled' ? 'cf-strike' : '',
     cols: masterCols(dept), rows, minRows: 60,
     blank: () => ({ id: uid(), dept, date: '', jc_no: '', notes: '', qty: '' }),
     onEdit: row => { row.jc_no = pmJc(row.jc_no); },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
-  });
+  }));
   PM_SAVE = () => pmStore('plan_master', PM_GRID.rows(),
     r => { if (![r.jc_no, r.date, r.notes, r.qty, r.kit, r.status, r.brand, r.merchant, r.article, r.colour, r.category].some(pmHas)) return false;
       return (pmHas(r.jc_no) && r.date && pmHas(r.qty)) ? true : 'bad'; },
@@ -181,7 +242,7 @@ function masterTab(host, dept) {
 /* ---- 2. Weekly Plan ---- */
 function weeklyCols() {
   return [
-    { key: 'date', label: 'Date', type: 'date', w: 100 },
+    { key: 'date', label: 'Date', type: 'date', w: 100, cls: r => r.date === todayYmd() ? 'cf-blue' : '' },
     { key: 'jc_no', label: 'Job Card', w: 92, list: 'dlPmJc', cls: pmJcBad }
   ].concat(pmNameCols(), [
     pmAutoCol('Qty', r => { const v = pmWeeklyQty(r); return v === '' ? '' : qtyFmt(v); }, 80, { num: true }),
@@ -194,12 +255,12 @@ function weeklyCols() {
 }
 function weeklyTab(host) {
   const rows = pmSortRows(wpAll().filter(r => pmRange(r) && pmFind(r, [r.dept]))).map(r => Object.assign({}, r));
-  PM_GRID = sheetGrid(host, {
+  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_weekly', 2), {
     cols: weeklyCols(), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', jc_no: '', dept: '', notes: '', qty: '' }),
     onEdit: row => { row.jc_no = pmJc(row.jc_no); },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
-  });
+  }));
   PM_SAVE = () => pmStore('plan_weekly', PM_GRID.rows(),
     r => { if (![r.jc_no, r.date, r.dept, r.notes, r.mat_notes, r.qty, r.kit, r.brand, r.merchant, r.article, r.colour, r.category].some(pmHas)) return false;
       return (pmHas(r.jc_no) && r.date && pmDeptOk(r.dept) && pmHas(r.qty)) ? true : 'bad'; },
@@ -220,7 +281,7 @@ function dailyCols(rowsOf) {
     pmAutoCol('Planned Qty', r => { if (isSubRow(r)) return ''; const w = daPlanOf(r); return w && pmHas(w.qty) ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
     { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, roIf: r => isSubRow(r) || (!!daKey(r) && !daPlanOf(r) && !pmHas(r.qty)),
       roMsg: 'Actual sirf Weekly Plan wali row par — ye job card is date aur department ke plan mein nahi. Kisi aur date ka maal bana to plan wali row mein Substitute mein daalo.',
-      cls: r => pmHas(r.qty) && daKey(r) && !daPlanOf(r) ? 'bad' : '' },
+      cls: r => { if (!pmHas(r.qty) || !daKey(r)) return ''; const w = daPlanOf(r); if (!w) return 'bad'; return num(r.qty) >= num(w.qty) ? 'cf-green' : 'cf-yellow'; } },
     { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => subBad(r) ? 'bad' : '' },
     pmAutoCol('Substitute Article', r => pmHas(r.sub_jc) ? pmLookup(r.sub_jc, 'article', r.dept) : '', 190),
     { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true, roIf: r => !pmHas(r.sub_jc) && !pmHas(r.sub_qty), roMsg: 'Pehle Substitute Job Card bharo, phir uski qty.',
@@ -243,7 +304,7 @@ function dailyTab(host) {
   const echo = wpAll().filter(w => w.date && w.dept && w.jc_no && !have.has(daKey(w)))
     .map(w => ({ id: 'da' + w.id, _echo: true, date: w.date, dept: pmTxt(w.dept).toUpperCase(), jc_no: w.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' }));
   const rows = pmSortRows(daAll().map(r => Object.assign({}, r)).concat(echo).filter(r => pmRange(r) && pmFind(r, [r.dept, r.sub_jc, r.reason])));
-  PM_GRID = sheetGrid(host, {
+  PM_GRID = sheetGrid(host, Object.assign(pmGridOpts('plan_actual', 3), {
     cols: dailyCols(() => PM_GRID ? PM_GRID.rows() : rows), rows, minRows: 60,
     blank: () => ({ id: uid(), date: '', dept: '', jc_no: '', qty: '', sub_jc: '', sub_qty: '', reason: '' }),
     onEdit: (row, key) => {
@@ -255,7 +316,7 @@ function dailyTab(host) {
       else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' abhi ' + esc(pmCap(row.dept)) + ' ke plan mein nahi — chalega. Jab ise plan karoge, jitna abhi bana utna uske plan se apne aap minus ho jayega.');
     },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
-  });
+  }));
   PM_SAVE = () => pmStore('plan_actual', PM_GRID.rows(),
     r => {
       const filled = [r.qty, r.sub_jc, r.sub_qty, r.reason].some(pmHas);
@@ -285,8 +346,9 @@ function summaryHtml() {
     return { d: pmCap(d), planned, actual, sub, sp };
   });
   const pct = (a, b) => b > 0 ? Math.round(a * 100 / b) + '%' : '0%';
+  const pcls = (a, b) => { if (!(b > 0)) return ''; const p = a * 100 / b; return p >= 95 ? ' cf-green' : p >= 80 ? ' cf-yellow' : ' cf-red'; };
   return '<div class="tbl-wrap pm-sheet"><table class="nofilter nopage" style="max-width:900px"><tr><th>Department</th><th class="num">Weekly Planned</th><th class="num">Correct Article Actual</th><th class="num">Substitute Output</th><th class="num">Spill Qty</th><th class="num">Plan Adherence</th><th class="num">Total Output</th></tr>' +
-    rows.map(r => '<tr><td><b>' + esc(r.d) + '</b></td><td class="num">' + qtyFmt(r.planned) + '</td><td class="num">' + qtyFmt(r.actual) + '</td><td class="num">' + qtyFmt(r.sub) + '</td><td class="num ' + (r.sp > 0 ? 'late-txt' : '') + '">' + qtyFmt(r.sp) + '</td><td class="num">' + pct(r.actual, r.planned) + '</td><td class="num"><b>' + qtyFmt(r.actual + r.sub) + '</b></td></tr>').join('') +
+    rows.map(r => '<tr><td><b>' + esc(r.d) + '</b></td><td class="num">' + qtyFmt(r.planned) + '</td><td class="num">' + qtyFmt(r.actual) + '</td><td class="num">' + qtyFmt(r.sub) + '</td><td class="num ' + (r.sp > 0 ? 'late-txt' : '') + '">' + qtyFmt(r.sp) + '</td><td class="num' + pcls(r.actual, r.planned) + '">' + pct(r.actual, r.planned) + '</td><td class="num"><b>' + qtyFmt(r.actual + r.sub) + '</b></td></tr>').join('') +
     '<tr class="tt"><td><b>TOTAL</b></td><td class="num"><b>' + qtyFmt(tb) + '</b></td><td class="num"><b>' + qtyFmt(tc) + '</b></td><td class="num"><b>' + qtyFmt(td) + '</b></td><td class="num"><b>' + qtyFmt(te) + '</b></td><td class="num"><b>' + pct(tc, tb) + '</b></td><td class="num"><b>' + qtyFmt(tc + td) + '</b></td></tr></table></div>';
 }
 
@@ -307,7 +369,7 @@ function trackerHtml() {
     return { jc, brand: pmLookup(jc, 'brand'), article: pmLookup(jc, 'article'), colour: pmLookup(jc, 'colour'), qty,
       cutM, cutB: bal(planned(jc, ['CUTTING']), cutM), cloM, cloB: bal(planned(jc, ['CLOSING']), cloM), pacM, pacB: bal(planned(jc, packDepts), pacM) };
   }).filter(r => !q || [r.jc, r.brand, r.article, r.colour].some(x => norm(x).includes(q)));
-  const cell = (v, isBal) => '<td class="num' + (isBal && num(v) > 0 ? ' late-txt' : '') + '">' + (v === '' ? '' : qtyFmt(v)) + '</td>';
+  const cell = (v, isBal) => '<td class="num' + (isBal && v !== '' ? (num(v) > 0 ? ' cf-red' : ' cf-green') : '') + '">' + (v === '' ? '' : qtyFmt(v)) + '</td>';
   return '<div class="tbl-wrap pm-sheet"><table><tr><th>Brand</th><th>Job Card No</th><th>Article</th><th>Colour</th><th class="num">Qty</th><th class="num">Total Cutting</th><th class="num">Balance</th><th class="num">Total Closing</th><th class="num">Balance</th><th class="num">Total Packing</th><th class="num">Balance</th></tr>' +
     (rows.length ? rows.map(r => '<tr><td>' + esc(r.brand) + '</td><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + esc(r.colour) + '</td>' +
       cell(r.qty) + cell(r.cutM) + cell(r.cutB, 1) + cell(r.cloM) + cell(r.cloB, 1) + cell(r.pacM) + cell(r.pacB, 1) + '</tr>').join('')
@@ -323,6 +385,8 @@ function pmFit() {
 let PM_FIT_ON = false;
 VIEWS.planner = {
   mod: 'production', render(param) {
+    // anything typed but not yet saved is saved before the sheet is rebuilt, whatever rebuilds it
+    if (PM_SAVE) { clearTimeout(PM_T); try { PM_SAVE(); } catch (e) { console.error(e); } }
     const depts = pmDepts();
     const tabs = depts.map(d => ({ v: d, l: pmCap(d) })).concat([{ v: 'WEEKLY', l: 'Weekly Plan' }, { v: 'DAILY', l: 'Daily Actual' }, { v: 'SUMMARY', l: 'Summary' }, { v: 'TRACKER', l: 'Tracker' }]);
     if (param && tabs.some(t => norm(t.v) === norm(param))) PM_UI.tab = param.toUpperCase();
@@ -333,7 +397,9 @@ VIEWS.planner = {
     let h = '<div class="pm-bar">' +
       (grid ? '<span class="small">From</span> <input type="date" id="pmFrom" value="' + esc(PM_UI.from) + '"> <span class="small">To</span> <input type="date" id="pmTo" value="' + esc(PM_UI.to) + '"> ' : '') +
       (t !== 'SUMMARY' ? '<input id="pmQ" placeholder="Find job card, article, brand…" value="' + esc(PM_UI.q) + '" style="width:220px">' : '') +
-      '<span class="grow"></span><span id="pmTag" class="small muted"></span> <button class="btn" onclick="window.print()">Print</button></div>';
+      '<span class="grow"></span><span id="pmTag" class="small muted"></span> ' +
+      (grid ? '<button class="btn" id="pmCfBtn" title="Conditional formatting">Rang ke niyam</button> <button class="btn" onclick="shHelp()" title="F1">Shortcut keys</button> ' : '') +
+      '<button class="btn" onclick="window.print()">Print</button></div>';
     if (grid && !pmCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>Sirf dekhne ke liye.</b> Aapke paas Production edit ka adhikar nahi hai, isliye is sheet mein type nahi hoga. Adhikar Super Admin se khulwao.</div>';
     h += '<datalist id="dlPmJc">' + open.map(j => '<option value="' + esc(j.no) + '">' + esc((j.brand || '') + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '')) + '</option>').join('') + '</datalist>';
     h += '<div id="pmBody" class="pm-body">' + (t === 'SUMMARY' ? summaryHtml() : t === 'TRACKER' ? trackerHtml() : '') + '</div>';
@@ -347,6 +413,7 @@ VIEWS.planner = {
     pmFit();
     if (!PM_FIT_ON) { PM_FIT_ON = true; window.addEventListener('resize', pmFit); }
     m.addEventListener('click', e => {
+      if (e.target.closest('#pmCfBtn')) { pmRulesDialog(''); return; }
       const b = e.target.closest('[data-pmt]'); if (!b) return;
       if (PM_SAVE) { clearTimeout(PM_T); PM_SAVE(); }
       PM_UI.tab = b.dataset.pmt; VIEWS.planner.render();
