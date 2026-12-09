@@ -108,16 +108,16 @@ function pmSpill(row, rowsOf) {
 let PM_GRID = null, PM_T = null, PM_SAVE = null;
 const pmDirty = () => { clearTimeout(PM_T); const tag = $('#pmTag'); if (tag) tag.textContent = 'saving…'; PM_T = setTimeout(() => { if (PM_SAVE) PM_SAVE(); }, 700); };
 function pmTag(saved, bad) {
-  const base = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' adhoori (laal cell theek kar lena, data saved hai)' : '') + ' · ' + fmtDT(nowIso());
+  const base = saved + ' row(s) saved' + (bad ? ' · ' + bad + ' incomplete (fix the red cells; the data is saved)' : '') + ' · ' + fmtDT(nowIso());
   const tag = $('#pmTag'); if (tag) tag.textContent = base;
   let tries = 0;
   const check = () => {
     const t2 = $('#pmTag'); if (!t2) return;
     const stuck = (typeof RETRY_Q !== 'undefined' && RETRY_Q.size) || 0;
     const pend = typeof pendingWrites !== 'undefined' ? pendingWrites : 0;
-    if (stuck) t2.innerHTML = '<span class="late-txt"><b>Dhyan do:</b> ' + stuck + ' row cloud tak nahi pahunchi — internet ya login check karo, page band mat karo</span>';
-    else if (pend > 0 && tries < 10) { t2.textContent = base + ' · cloud mein ja raha hai…'; tries++; setTimeout(check, 1500); }
-    else if (!pend) t2.textContent = base + ' · cloud mein saved';
+    if (stuck) t2.innerHTML = '<span class="late-txt"><b>Attention:</b> ' + stuck + ' row(s) not saved to the cloud — check the internet or your login, and keep this page open</span>';
+    else if (pend > 0 && tries < 10) { t2.textContent = base + ' · saving to the cloud…'; tries++; setTimeout(check, 1500); }
+    else if (!pend) t2.textContent = base + ' · saved to the cloud';
   };
   setTimeout(check, 1500);
 }
@@ -140,10 +140,10 @@ function pmStore(col, rowsOnGrid, want, make) {
 }
 const pmRange = r => (!PM_UI.from || !r.date || r.date >= PM_UI.from) && (!PM_UI.to || !r.date || r.date <= PM_UI.to);
 const pmFind = (r, extra) => { const q = norm(PM_UI.q); if (!q) return true; return [r.jc_no, pmField(r, 'brand'), pmField(r, 'article'), pmField(r, 'colour'), r.notes].concat(extra || []).some(x => norm(x || '').includes(q)); };
-const pmLock = () => pmCanEdit() ? '' : 'Ye sheet aapke liye sirf dekhne ki hai — type kiya hua save nahi hota.';
+const pmLock = () => pmCanEdit() ? '' : 'This sheet is view-only for you — typing is not saved.';
 const pmJcBad = r => pmHas(r.jc_no) && !jcBy(r.jc_no) && !pmHas(r.brand) && !pmHas(r.article) ? 'bad' : '';
 function pmNameCols() {
-  const ov = (key, label, w) => ({ key, label, w, fmt: r => r.jc_no ? pmTxt((pmInfo(r.jc_no) || {})[key]) || (key === 'brand' && !jcBy(r.jc_no) ? 'job card nahi mila' : '') : '' });
+  const ov = (key, label, w) => ({ key, label, w, fmt: r => r.jc_no ? pmTxt((pmInfo(r.jc_no) || {})[key]) || (key === 'brand' && !jcBy(r.jc_no) ? 'job card not found' : '') : '' });
   return [ov('brand', 'Brand', 108), ov('merchant', 'Merchant', 88), ov('article', 'Article', 190), ov('colour', 'Colour', 110), ov('category', 'Catagory', 90)];
 }
 const pmNameSave = r => ({ brand: pmTxt(r.brand), merchant: pmTxt(r.merchant), article: pmTxt(r.article), colour: pmTxt(r.colour), category: pmTxt(r.category) });
@@ -172,19 +172,19 @@ function pmRulesDialog(colKey) {
     const L = pmRules(); const can = pmCanEdit();
     const lab = k => (cols.find(c => c.key === k) || { label: k }).label;
     const opl = k => (SH_CF_OPS.find(x => x[0] === k) || [k, k])[1];
-    d.innerHTML = '<div class="dlg" style="max-width:720px"><div class="dlg-h">Rang ke niyam — ' + esc(pmTabLabel(PM_UI.tab)) + '</div>' +
-      '<div class="small muted" style="margin-bottom:8px">Jo niyam upar hai wo pehle lagta hai. Ye niyam sab ke liye hai — jo bhi ye sheet kholega usko same rang dikhega.</div>' +
-      '<table class="nofilter nopage"><tr><th>Column</th><th>Kab</th><th>Value</th><th>Rang</th><th>Kahan</th><th></th></tr>' +
-      (L.length ? L.map(r => '<tr><td>' + esc(lab(r.col)) + '</td><td>' + esc(opl(r.op)) + '</td><td>' + esc(r.v || '') + (r.op === 'between' ? ' – ' + esc(r.v2 || '') : '') + '</td><td><span class="cf-chip cf-' + esc(r.color) + '">' + esc((SH_CF_COLORS.find(x => x[0] === r.color) || ['', r.color])[1]) + '</span></td><td>' + (r.whole ? 'Poori row' : 'Sirf cell') + '</td><td>' + (can ? '<button class="btn sm" data-up="' + esc(r.id) + '" title="Upar">↑</button> <button class="btn sm danger" data-del="' + esc(r.id) + '">Hatao</button>' : '') + '</td></tr>').join('')
-        : '<tr><td colspan="6" class="empty">Abhi koi niyam nahi</td></tr>') + '</table>' +
-      (can ? '<div class="dlg-h" style="margin-top:14px;font-size:14px">Naya niyam</div><div class="pm-cf-form">' +
+    d.innerHTML = '<div class="dlg" style="max-width:720px"><div class="dlg-h">Conditional formatting — ' + esc(pmTabLabel(PM_UI.tab)) + '</div>' +
+      '<div class="small muted" style="margin-bottom:8px">The rule at the top applies first. Rules are shared — everyone who opens this sheet sees the same colours.</div>' +
+      '<table class="nofilter nopage"><tr><th>Column</th><th>Condition</th><th>Value</th><th>Colour</th><th>Apply to</th><th></th></tr>' +
+      (L.length ? L.map(r => '<tr><td>' + esc(lab(r.col)) + '</td><td>' + esc(opl(r.op)) + '</td><td>' + esc(r.v || '') + (r.op === 'between' ? ' – ' + esc(r.v2 || '') : '') + '</td><td><span class="cf-chip cf-' + esc(r.color) + '">' + esc((SH_CF_COLORS.find(x => x[0] === r.color) || ['', r.color])[1]) + '</span></td><td>' + (r.whole ? 'Whole row' : 'Cell only') + '</td><td>' + (can ? '<button class="btn sm" data-up="' + esc(r.id) + '" title="Move up">↑</button> <button class="btn sm danger" data-del="' + esc(r.id) + '">Remove</button>' : '') + '</td></tr>').join('')
+        : '<tr><td colspan="6" class="empty">No rules yet</td></tr>') + '</table>' +
+      (can ? '<div class="dlg-h" style="margin-top:14px;font-size:14px">New rule</div><div class="pm-cf-form">' +
         '<label>Column<select data-k="col">' + cols.map(c => '<option value="' + esc(c.key) + '"' + (c.key === colKey ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select></label>' +
-        '<label>Kab<select data-k="op">' + SH_CF_OPS.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('') + '</select></label>' +
-        '<label>Value<input data-k="v" placeholder="jaise 0 ya 20/12/2026"></label>' +
-        '<label>Value 2 <span class="muted">(sirf "ke beech")</span><input data-k="v2"></label>' +
-        '<label>Rang<select data-k="color">' + SH_CF_COLORS.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('') + '</select></label>' +
-        '<label>Kahan<select data-k="whole"><option value="">Sirf us cell ko</option><option value="1">Poori row ko</option></select></label></div>' : '') +
-      '<div class="dlg-f"><span id="pmCfMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-x>Band karo</button>' + (can ? '<button class="btn primary" data-add>Niyam jodo</button>' : '') + '</div></div>';
+        '<label>Condition<select data-k="op">' + SH_CF_OPS.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('') + '</select></label>' +
+        '<label>Value<input data-k="v" placeholder="e.g. 0 or 20/12/2026"></label>' +
+        '<label>Value 2 <span class="muted">(Between only)</span><input data-k="v2"></label>' +
+        '<label>Colour<select data-k="color">' + SH_CF_COLORS.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('') + '</select></label>' +
+        '<label>Apply to<select data-k="whole"><option value="">The cell only</option><option value="1">The whole row</option></select></label></div>' : '') +
+      '<div class="dlg-f"><span id="pmCfMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-x>Close</button>' + (can ? '<button class="btn primary" data-add>Add rule</button>' : '') + '</div></div>';
     document.body.appendChild(d);
     d.addEventListener('keydown', e => { if (e.key === 'Escape') d.remove(); });
     d.addEventListener('click', e => {
@@ -196,10 +196,10 @@ function pmRulesDialog(colKey) {
       if (!e.target.closest('[data-add]')) return;
       const v = {}; d.querySelectorAll('[data-k]').forEach(i => { v[i.dataset.k] = i.value.trim(); });
       const needV = !['blank', 'notblank', 'past', 'today', 'future'].includes(v.op);
-      if (needV && v.v === '') { $('#pmCfMsg', d).textContent = 'Value bharo.'; return; }
-      if (v.op === 'between' && v.v2 === '') { $('#pmCfMsg', d).textContent = '"Ke beech" ke liye dono value bharo.'; return; }
+      if (needV && v.v === '') { $('#pmCfMsg', d).textContent = 'Enter a value.'; return; }
+      if (v.op === 'between' && v.v2 === '') { $('#pmCfMsg', d).textContent = 'Between needs both values.'; return; }
       const col = cols.find(c => c.key === v.col);
-      if (col && col.type === 'date' && needV && v.op !== 'next' && !shDate(v.v)) { $('#pmCfMsg', d).textContent = 'Date column ke liye date likho, jaise 20/12/2026.'; return; }
+      if (col && col.type === 'date' && needV && v.op !== 'next' && !shDate(v.v)) { $('#pmCfMsg', d).textContent = 'Enter a date for a date column, like 20/12/2026.'; return; }
       const rule = { id: uid(), sheet: pmSheetId(), col: v.col, op: v.op, v: needV ? v.v : '', v2: v.op === 'between' ? v.v2 : '', color: v.color, whole: !!v.whole, seq: pmRules().length };
       Store.put('sheet_rules', rule); audit('sheet_rule.add', pmSheetId(), lab(rule.col) + ' ' + opl(rule.op) + ' ' + rule.v + ' → ' + rule.color);
       show(); VIEWS.planner.render();
@@ -276,15 +276,15 @@ function dailyCols(rowsOf) {
     { key: 'date', label: 'Production Date', type: 'date', w: 110 },
     { key: 'dept', label: 'Department', w: 104, choices: pmDepts },
     { key: 'jc_no', label: 'Planned Job Card', w: 110, list: 'dlPmJc' },
-    pmAutoCol('Planned Article', r => { if (!daKey(r)) return ''; if (isSubRow(r)) return '↳ upar wale plan ka substitute'; const w = daPlanOf(r); return w ? pmField(w, 'article') : 'Plan mein nahi'; }, 190,
+    pmAutoCol('Planned Article', r => { if (!daKey(r)) return ''; if (isSubRow(r)) return '↳ substitute of the plan above'; const w = daPlanOf(r); return w ? pmField(w, 'article') : 'Not in plan'; }, 190,
       { cls: r => daKey(r) && !daPlanOf(r) ? 'bad' : '' }),
     pmAutoCol('Planned Qty', r => { if (isSubRow(r)) return ''; const w = daPlanOf(r); return w && pmHas(w.qty) ? qtyFmt(w.qty) : ''; }, 92, { num: true }),
     { key: 'qty', label: 'Actual Planned Article Qty', type: 'number', w: 120, num: true, roIf: r => isSubRow(r) || (!!daKey(r) && !daPlanOf(r) && !pmHas(r.qty)),
-      roMsg: 'Actual sirf Weekly Plan wali row par — ye job card is date aur department ke plan mein nahi. Kisi aur date ka maal bana to plan wali row mein Substitute mein daalo.',
+      roMsg: 'An actual goes on a Weekly Plan row only — this job card is not planned for this date and department. If another date\'s job card was made, enter it as a substitute on the planned row.',
       cls: r => { if (!pmHas(r.qty) || !daKey(r)) return ''; const w = daPlanOf(r); if (!w) return 'bad'; return num(r.qty) >= num(w.qty) ? 'cf-green' : 'cf-yellow'; } },
     { key: 'sub_jc', label: 'Substitute Job Card', w: 110, list: 'dlPmJc', cls: r => subBad(r) ? 'bad' : '' },
     pmAutoCol('Substitute Article', r => pmHas(r.sub_jc) ? pmLookup(r.sub_jc, 'article', r.dept) : '', 190),
-    { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true, roIf: r => !pmHas(r.sub_jc) && !pmHas(r.sub_qty), roMsg: 'Pehle Substitute Job Card bharo, phir uski qty.',
+    { key: 'sub_qty', label: 'Substitute Qty', type: 'number', w: 100, num: true, roIf: r => !pmHas(r.sub_jc) && !pmHas(r.sub_qty), roMsg: 'Enter the substitute job card first, then its qty.',
       cls: r => pmHas(r.sub_qty) && !pmHas(r.sub_jc) ? 'bad' : '' },
     pmAutoCol('Spill Qty', r => { const v = pmSpill(r, rowsOf); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => num(pmSpill(r, rowsOf)) > 0 ? 'bad' : '' }),
     { key: 'reason', label: 'Reason / Remarks', w: 220 },
@@ -294,7 +294,7 @@ function dailyCols(rowsOf) {
         let i = L.findIndex(x => x.id === row.id); if (i < 0) return;
         while (i + 1 < L.length && daKey(L[i + 1]) === k) i++;
         L.splice(i + 1, 0, { id: uid(), date: row.date, dept: row.dept, jc_no: row.jc_no, qty: '', sub_jc: '', sub_qty: '', reason: '' });
-        PM_GRID.redraw(); flash('Nayi substitute row jud gayi — sirf Substitute Job Card aur Qty bharo.');
+        PM_GRID.redraw(); flash('Substitute row added — fill in only the substitute job card and qty.');
       } }
   ];
 }
@@ -310,10 +310,10 @@ function dailyTab(host) {
     onEdit: (row, key) => {
       row.jc_no = pmJc(row.jc_no); row.sub_jc = pmJc(row.sub_jc);
       if (['jc_no', 'dept', 'date'].includes(key) && daKey(row) && !daPlanOf(row))
-        { flash(esc(row.jc_no) + ' is date (' + esc(shDisp(row.date)) + ') aur ' + esc(pmCap(row.dept)) + ' ke Weekly Plan mein nahi. Daily Actual mein sirf plan wali job card aati hai — jo kisi aur date ka bana, use plan wali row ke Substitute mein daalo.', 'err'); return; }
+        { flash(esc(row.jc_no) + ' is not in the ' + esc(shDisp(row.date)) + ' ' + esc(pmCap(row.dept)) + ' Weekly Plan. Daily Actual takes planned job cards only — a job card from another date goes as a substitute on the planned row.', 'err'); return; }
       if (!pmHas(row.sub_jc) || !['sub_jc', 'dept', 'jc_no', 'date'].includes(key)) return;
-      if (!daPlanOf(row)) flash('Substitute tabhi ginega jab ye row Weekly Plan se match kare (same date, department, job card) — department plan wala hi rahega.', 'err');
-      else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' abhi ' + esc(pmCap(row.dept)) + ' ke plan mein nahi — chalega. Jab ise plan karoge, jitna abhi bana utna uske plan se apne aap minus ho jayega.');
+      if (!daPlanOf(row)) flash('A substitute counts only on a row that matches the Weekly Plan (same date, department and job card), so it stays in the planned department.', 'err');
+      else if (!pmHasPlan(row.sub_jc, row.dept)) flash(esc(row.sub_jc) + ' is not in the ' + esc(pmCap(row.dept)) + ' plan yet — that is fine. When it is planned, what it made now comes off its plan automatically.');
     },
     onDirty: pmCanEdit() ? pmDirty : null, locked: pmLock()
   }));
@@ -373,7 +373,7 @@ function trackerHtml() {
   return '<div class="tbl-wrap pm-sheet"><table><tr><th>Brand</th><th>Job Card No</th><th>Article</th><th>Colour</th><th class="num">Qty</th><th class="num">Total Cutting</th><th class="num">Balance</th><th class="num">Total Closing</th><th class="num">Balance</th><th class="num">Total Packing</th><th class="num">Balance</th></tr>' +
     (rows.length ? rows.map(r => '<tr><td>' + esc(r.brand) + '</td><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + esc(r.colour) + '</td>' +
       cell(r.qty) + cell(r.cutM) + cell(r.cutB, 1) + cell(r.cloM) + cell(r.cloB, 1) + cell(r.pacM) + cell(r.pacB, 1) + '</tr>').join('')
-      : '<tr><td colspan="11" class="empty">Weekly Plan mein abhi koi job card nahi</td></tr>') + '</table></div>';
+      : '<tr><td colspan="11" class="empty">No job cards in the Weekly Plan yet</td></tr>') + '</table></div>';
 }
 
 /* ---- the screen: one thin bar on top, the sheet filling the window, sheet tabs along the bottom ---- */
@@ -398,13 +398,13 @@ VIEWS.planner = {
       (grid ? '<span class="small">From</span> <input type="date" id="pmFrom" value="' + esc(PM_UI.from) + '"> <span class="small">To</span> <input type="date" id="pmTo" value="' + esc(PM_UI.to) + '"> ' : '') +
       (t !== 'SUMMARY' ? '<input id="pmQ" placeholder="Find job card, article, brand…" value="' + esc(PM_UI.q) + '" style="width:220px">' : '') +
       '<span class="grow"></span><span id="pmTag" class="small muted"></span> ' +
-      (grid ? '<button class="btn" id="pmCfBtn" title="Conditional formatting">Rang ke niyam</button> <button class="btn" onclick="shHelp()" title="F1">Shortcut keys</button> ' : '') +
+      (grid ? '<button class="btn" id="pmCfBtn" title="Colour rules">Conditional formatting</button> <button class="btn" onclick="shHelp()" title="F1">Shortcut keys</button> ' : '') +
       '<button class="btn" onclick="window.print()">Print</button></div>';
-    if (grid && !pmCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>Sirf dekhne ke liye.</b> Aapke paas Production edit ka adhikar nahi hai, isliye is sheet mein type nahi hoga. Adhikar Super Admin se khulwao.</div>';
+    if (grid && !pmCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>View only.</b> You do not have edit access to Production, so this sheet will not take typing. Ask the Super Admin for access.</div>';
     h += '<datalist id="dlPmJc">' + open.map(j => '<option value="' + esc(j.no) + '">' + esc((j.brand || '') + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '')) + '</option>').join('') + '</datalist>';
     h += '<div id="pmBody" class="pm-body">' + (t === 'SUMMARY' ? summaryHtml() : t === 'TRACKER' ? trackerHtml() : '') + '</div>';
     h += '<div id="pmTabs" class="pm-tabs">' + tabs.map(x => '<button data-pmt="' + esc(x.v) + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
-      (grid ? '<span class="pm-hint">▾ filter · Ctrl+Z undo · Ctrl+Shift+L filter saaf · grey khaane khud bharte hain · apne aap save</span>' : '') + '</div>';
+      (grid ? '<span class="pm-hint">▾ filter · Ctrl+Z undo · Ctrl+Shift+L clear filters · grey cells fill themselves · saves automatically</span>' : '') + '</div>';
     const m = setMain(h);
     if (grid) {
       const host = $('#pmBody', m);

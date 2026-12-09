@@ -25,11 +25,11 @@ function shDate(s) {
 
 /* ---- conditional formatting: a rule is {col, op, v, v2, color, whole} ---- */
 const SH_CF_OPS = [
-  ['gt', 'Bada hai (>)'], ['lt', 'Chhota hai (<)'], ['ge', 'Bada ya barabar (≥)'], ['le', 'Chhota ya barabar (≤)'], ['eq', 'Barabar hai (=)'], ['ne', 'Barabar nahi (≠)'],
-  ['between', 'Ke beech (dono shamil)'], ['contains', 'Text mein ho'], ['notcontains', 'Text mein na ho'], ['blank', 'Khali hai'], ['notblank', 'Khali nahi hai'],
-  ['past', 'Date beet gayi (aaj se pehle)'], ['today', 'Date aaj ki hai'], ['next', 'Date agle N din mein'], ['future', 'Date aaj ke baad']
+  ['gt', 'Greater than (>)'], ['lt', 'Less than (<)'], ['ge', 'Greater than or equal (≥)'], ['le', 'Less than or equal (≤)'], ['eq', 'Equal to (=)'], ['ne', 'Not equal to (≠)'],
+  ['between', 'Between (inclusive)'], ['contains', 'Text contains'], ['notcontains', 'Text does not contain'], ['blank', 'Is blank'], ['notblank', 'Is not blank'],
+  ['past', 'Date is past (before today)'], ['today', 'Date is today'], ['next', 'Date within the next N days'], ['future', 'Date is after today']
 ];
-const SH_CF_COLORS = [['red', 'Laal'], ['orange', 'Narangi'], ['yellow', 'Peela'], ['green', 'Hara'], ['blue', 'Neela'], ['grey', 'Grey']];
+const SH_CF_COLORS = [['red', 'Red'], ['orange', 'Orange'], ['yellow', 'Yellow'], ['green', 'Green'], ['blue', 'Blue'], ['grey', 'Grey']];
 function shRuleHit(rule, v, isDate) {
   const t = String(v == null ? '' : v).trim(), op = rule.op;
   if (op === 'blank') return t === '';
@@ -61,15 +61,15 @@ function shRuleHit(rule, v, isDate) {
 }
 
 const SH_KEYS = [
-  ['Click + drag', 'Cells select (kinare par le jao to sheet khud scroll hogi)'], ['Shift + Click', 'Selection badhao'], ['Row number / column letter', 'Poori row / column select (drag se zyada)'],
-  ['Arrow keys', 'Ek cell chalo'], ['Shift + Arrow', 'Selection badhao'], ['Ctrl + Arrow', 'Data ke kinare tak'], ['Ctrl + Shift + Arrow', 'Kinare tak select'],
-  ['Home / Ctrl + Home / Ctrl + End', 'Row ki shuru / sheet ki shuru / aakhri bhari cell'], ['PageUp / PageDown', '20 row upar / neeche'],
-  ['Shift + Space / Ctrl + Space', 'Poori row / poora column'], ['Ctrl + A', 'Sab select'],
-  ['Type karo', 'Cell ki value badlo'], ['F2 / Double click', 'Cell edit'], ['Enter / Tab', 'Save karke neeche / aage'], ['Esc', 'Edit radd'],
-  ['Ctrl + Enter', 'Type ki hui value poori selection mein'], ['Ctrl + ;', 'Aaj ki date'], ['Alt + ↓ / ▾ click', 'Dropdown list kholo'],
-  ['Ctrl + C / X / V', 'Copy / Cut / Paste (Excel se bhi)'], ['Delete / Backspace', 'Selection saaf'], ['Ctrl + D / Ctrl + R', 'Upar wali / baayein wali value bharo'],
-  ['Ctrl + Z / Ctrl + Y', 'Undo / Redo (paste jaisa poora kaam ek baar mein)'], ['Ctrl + + / Ctrl + -', 'Nayi row daalo / row(s) delete'], ['Ctrl + Shift + L', 'Saare filter hatao'],
-  ['Ctrl + F', 'Dhoondho'], ['Right click', 'Menu (copy, paste, row, filter, sort, rang)'], ['F1', 'Ye list']
+  ['Click + drag', 'Select cells (the sheet scrolls when you reach its edge)'], ['Shift + Click', 'Extend the selection'], ['Row number / column letter', 'Select a whole row / column (drag for more)'],
+  ['Arrow keys', 'Move one cell'], ['Shift + Arrow', 'Extend the selection'], ['Ctrl + Arrow', 'Jump to the edge of the data'], ['Ctrl + Shift + Arrow', 'Select to the edge of the data'],
+  ['Home / Ctrl + Home / Ctrl + End', 'Start of row / start of sheet / last used cell'], ['PageUp / PageDown', '20 rows up / down'],
+  ['Shift + Space / Ctrl + Space', 'Whole row / whole column'], ['Ctrl + A', 'Select all'],
+  ['Type', 'Replace the cell value'], ['F2 / Double click', 'Edit the cell'], ['Enter / Tab', 'Save and move down / right'], ['Esc', 'Cancel the edit'],
+  ['Ctrl + Enter', 'Put the typed value in every selected cell'], ['Ctrl + ;', 'Today\'s date'], ['Alt + ↓ / ▾ click', 'Open the dropdown list'],
+  ['Ctrl + C / X / V', 'Copy / Cut / Paste (to and from Excel too)'], ['Delete / Backspace', 'Clear the selection'], ['Ctrl + D / Ctrl + R', 'Fill from the cell above / on the left'],
+  ['Ctrl + Z / Ctrl + Y', 'Undo / Redo (a whole paste or fill at once)'], ['Ctrl + + / Ctrl + -', 'Insert a row / delete row(s)'], ['Ctrl + Shift + L', 'Clear all filters'],
+  ['Ctrl + F', 'Find'], ['Right click', 'Menu (copy, paste, rows, filter, sort, colour rules)'], ['F1', 'This list']
 ];
 function shHelp() {
   shClosePops();
@@ -142,7 +142,7 @@ function sheetGrid(host, o) {
     const fz = c => c < frz ? ' style="position:sticky;left:' + frzLeft(c) + 'px;z-index:2"' : '';
     const fzh = c => ' style="width:' + (cols[c].w || 110) + 'px' + (c < frz ? ';position:sticky;left:' + frzLeft(c) + 'px;z-index:5' : '') + '"';
     const fzh2 = c => c < frz ? ' style="position:sticky;left:' + frzLeft(c) + 'px;z-index:5"' : '';
-    let h = '<div class="sh-wrap" tabindex="0"><table class="sh"><thead><tr><th class="sh-corner" title="Sab select"></th>' +
+    let h = '<div class="sh-wrap" tabindex="0"><table class="sh"><thead><tr><th class="sh-corner" title="Select all"></th>' +
       cols.map((c, i) => '<th class="sh-let' + (i === frz - 1 ? ' sh-frzl' : '') + '" data-c="' + i + '"' + fzh(i) + '>' + SH_COLS(i) + '<span class="sh-grip" data-grip="' + i + '"></span></th>').join('') + '</tr>' +
       '<tr><th class="sh-num">1</th>' + cols.map((c, i) => '<th class="sh-head' + (c.ro ? ' ro' : '') + (i === frz - 1 ? ' sh-frzl' : '') + '"' + fzh2(i) + ' title="' + shEsc(c.label) + '">' + shEsc(c.label) +
         (c.btn ? '' : '<span class="sh-fbtn' + (filters[i] || sortC === i ? ' on' : '') + '" data-fc="' + i + '" title="Filter / sort">▾</span>') + '</th>').join('') + '</tr></thead><tbody>';
@@ -182,7 +182,7 @@ function sheetGrid(host, o) {
       act.classList.add('act');
       if (!editing) {
         act.insertAdjacentHTML('beforeend', '<span class="sh-fill"></span>');
-        if (cols[cur.c].choices && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb" title="List kholo (Alt+↓)">▾</span>');
+        if (cols[cur.c].choices && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb" title="Open the list (Alt+↓)">▾</span>');
       }
       if (scroll) scrollTo(act);
     }
@@ -211,7 +211,7 @@ function sheetGrid(host, o) {
     }
     st.textContent = n ? 'Count: ' + n + (k ? '    Sum: ' + qtyFmt(r3(sum)) + '    Average: ' + qtyFmt(r3(sum / k)) : '') : '';
     const fl = Object.keys(filters).length;
-    sl.textContent = SH_COLS(cur.c) + (view[cur.r] != null ? (view[cur.r] + 2) : '') + (fl || sortC != null ? '   ·   filter / sort laga hai (Ctrl+Shift+L se hatao)' : '') + '   ·   F1 = shortcut keys, right click = menu';
+    sl.textContent = SH_COLS(cur.c) + (view[cur.r] != null ? (view[cur.r] + 2) : '') + (fl || sortC != null ? '   ·   filter / sort on (Ctrl+Shift+L clears it)' : '') + '   ·   F1 = shortcut keys, right-click = menu';
   }
 
   /* ---- editing, with grouped undo / redo ---- */
@@ -222,13 +222,13 @@ function sheetGrid(host, o) {
     if (col.roIf && vi < view.length && col.roIf(rows[view[vi]])) return false;
     const row = R(vi); const was = row[col.key];
     let val;
-    if (col.type === 'date') { val = shDate(v); if (val == null) { flash(esc(col.label) + ' mein sirf date aayegi, jaise 20/12/2026.', 'err'); return false; } }
-    else if (col.type === 'number') { const t = String(v).trim().replace(/,/g, ''); if (t !== '' && !isFinite(+t)) { flash(esc(col.label) + ' mein sirf number aayega.', 'err'); return false; } val = t === '' ? '' : +t; }
+    if (col.type === 'date') { val = shDate(v); if (val == null) { flash(esc(col.label) + ' takes a date only, like 20/12/2026.', 'err'); return false; } }
+    else if (col.type === 'number') { const t = String(v).trim().replace(/,/g, ''); if (t !== '' && !isFinite(+t)) { flash(esc(col.label) + ' takes a number only.', 'err'); return false; } val = t === '' ? '' : +t; }
     else val = String(v).trim();
     const L = choicesOf(col);
     if (L && val !== '') {
       const hit = L.find(x => String(x).toLowerCase() === String(val).toLowerCase());
-      if (hit == null) { flash(esc(col.label) + ' mein sirf ye chalega: ' + L.map(esc).join(', '), 'err'); return false; }
+      if (hit == null) { flash(esc(col.label) + ' takes only: ' + L.map(esc).join(', '), 'err'); return false; }
       val = hit;
     }
     if (String(was == null ? '' : was) === String(val)) return false;
@@ -238,7 +238,7 @@ function sheetGrid(host, o) {
     return true;
   }
   function undoRedo(from, to, back) {
-    const g = from.pop(); if (!g) { flash(back ? 'Undo ke liye kuch nahi.' : 'Redo ke liye kuch nahi.'); return; }
+    const g = from.pop(); if (!g) { flash(back ? 'Nothing to undo.' : 'Nothing to redo.'); return; }
     (back ? g.slice().reverse() : g).forEach(u => { u.row[u.key] = back ? u.old : u.val; if (o.onEdit) o.onEdit(u.row, u.key, u.row[u.key], -1); });
     to.push(g); if (o.onDirty) o.onDirty(); draw();
   }
@@ -304,7 +304,7 @@ function sheetGrid(host, o) {
   }
   function insertRow() {
     if (o.locked) { flash(o.locked, 'err'); return; }
-    if (sortC != null || Object.keys(filters).length) { flash('Filter / sort laga hai — pehle Ctrl+Shift+L se hatao, phir row daalo.', 'err'); return; }
+    if (sortC != null || Object.keys(filters).length) { flash('A filter or sort is on — clear it with Ctrl+Shift+L, then insert the row.', 'err'); return; }
     const s = sel(); const at = view[s.r0]; rows.splice(at == null ? rows.length : at, 0, o.blank());
     const c = Math.max(0, cols.findIndex(x => !x.ro)); cur = { r: s.r0, c }; anchor = { r: s.r0, c }; draw();
   }
@@ -312,11 +312,11 @@ function sheetGrid(host, o) {
     if (o.locked) { flash(o.locked, 'err'); return; }
     const s = sel(); const picked = []; for (let r = s.r0; r <= Math.min(s.r1, view.length - 1); r++) picked.push(rows[view[r]]);
     const real = picked.filter(r => !isBlankRow(r)); if (!real.length) return;
-    if (!confirm(real.length + ' row delete karni hai? Ye Ctrl+Z se wapas nahi aayegi.')) return;
+    if (!confirm(real.length + ' row(s) will be deleted. This cannot be undone with Ctrl+Z. Continue?')) return;
     if (o.onDeleteRows) o.onDeleteRows(real);
     const gone = new Set(real); rows = rows.filter(r => !gone.has(r));
     cur = { r: s.r0, c: cur.c }; anchor = { r: s.r0, c: cur.c }; draw();
-    flash(real.length + ' row delete ho gayi.');
+    flash(real.length + ' row(s) deleted.');
   }
   function edgeMove(dr, dc, keep) {
     if (editing) commit();
@@ -348,7 +348,7 @@ function sheetGrid(host, o) {
     const vals = Array.from(new Set(rows.filter(r => !isBlankRow(r)).map(r => disp(r, c)))).sort();
     const sl = filters[c];
     const pop = document.createElement('div'); pop.className = 'sh-pop'; pop.id = 'shPop';
-    pop.innerHTML = '<a data-s="az">Sort chhota → bada</a><a data-s="za">Sort bada → chhota</a><div class="sh-pop-sep"></div>' +
+    pop.innerHTML = '<a data-s="az">Sort smallest to largest</a><a data-s="za">Sort largest to smallest</a><div class="sh-pop-sep"></div>' +
       '<input class="sh-pop-q" placeholder="Search…">' +
       '<label class="sh-pop-all"><input type="checkbox" data-all' + (!sl ? ' checked' : '') + '> (Select all)</label>' +
       '<div class="sh-pop-l">' + vals.slice(0, 400).map(v => '<label><input type="checkbox" data-v="' + shEsc(v) + '"' + (!sl || sl.has(v) ? ' checked' : '') + '> ' + (v === '' ? '<i>(Blanks)</i>' : shEsc(v)) + '</label>').join('') + '</div>' +
@@ -379,7 +379,7 @@ function sheetGrid(host, o) {
     const td = tdMap[cur.r] && tdMap[cur.r][cur.c]; if (!td) return;
     const now = String(cellVal(cur.r, cur.c));
     const pop = document.createElement('div'); pop.className = 'sh-pop sh-dd'; pop.id = 'shPop';
-    pop.innerHTML = L.map((x, i) => '<a data-i="' + i + '" class="' + (String(x) === now ? 'on' : '') + '">' + shEsc(x) + '</a>').join('') + (now ? '<div class="sh-pop-sep"></div><a data-i="-1" class="muted">Khali karo</a>' : '');
+    pop.innerHTML = L.map((x, i) => '<a data-i="' + i + '" class="' + (String(x) === now ? 'on' : '') + '">' + shEsc(x) + '</a>').join('') + (now ? '<div class="sh-pop-sep"></div><a data-i="-1" class="muted">Clear</a>' : '');
     document.body.appendChild(pop);
     const rc = td.getBoundingClientRect();
     pop.style.left = Math.max(8, Math.min(rc.left, window.innerWidth - 200)) + 'px'; pop.style.width = Math.max(150, rc.width) + 'px';
@@ -392,10 +392,10 @@ function sheetGrid(host, o) {
   }
   function openMenu(x, y) {
     shClosePops();
-    const items = [['cut', 'Cut', 'Ctrl+X'], ['copy', 'Copy', 'Ctrl+C'], ['paste', 'Paste', 'Ctrl+V'], ['-'], ['clear', 'Saaf karo', 'Delete'], ['fill', 'Upar wali value neeche bharo', 'Ctrl+D'], ['-'],
-      ['ins', 'Upar nayi row daalo', 'Ctrl++'], ['del', 'Row(s) delete karo', 'Ctrl+-'], ['-'],
-      ['fv', 'Sirf ye value dikhao (filter)', ''], ['az', 'Sort chhota → bada', ''], ['za', 'Sort bada → chhota', ''], ['nof', 'Saare filter hatao', 'Ctrl+Shift+L'], ['-'],
-      ['cf', 'Rang ke niyam (Conditional formatting)…', ''], ['help', 'Shortcut keys', 'F1']].filter(i => i[0] !== 'cf' || o.onRules);
+    const items = [['cut', 'Cut', 'Ctrl+X'], ['copy', 'Copy', 'Ctrl+C'], ['paste', 'Paste', 'Ctrl+V'], ['-'], ['clear', 'Clear contents', 'Delete'], ['fill', 'Fill down', 'Ctrl+D'], ['-'],
+      ['ins', 'Insert row above', 'Ctrl++'], ['del', 'Delete row(s)', 'Ctrl+-'], ['-'],
+      ['fv', 'Filter by this value', ''], ['az', 'Sort smallest to largest', ''], ['za', 'Sort largest to smallest', ''], ['nof', 'Clear all filters', 'Ctrl+Shift+L'], ['-'],
+      ['cf', 'Conditional formatting…', ''], ['help', 'Shortcut keys', 'F1']].filter(i => i[0] !== 'cf' || o.onRules);
     const pop = document.createElement('div'); pop.className = 'sh-pop sh-menu'; pop.id = 'shPop';
     pop.innerHTML = items.map(i => i[0] === '-' ? '<div class="sh-pop-sep"></div>' : '<a data-m="' + i[0] + '"><span>' + esc(i[1]) + '</span><span class="muted">' + esc(i[2]) + '</span></a>').join('');
     document.body.appendChild(pop);
@@ -403,8 +403,8 @@ function sheetGrid(host, o) {
     pop.addEventListener('mousedown', ev => {
       const a = ev.target.closest('a[data-m]'); if (!a) return; ev.preventDefault();
       const m = a.dataset.m; shClosePops(); focusWrap();
-      if (m === 'copy' || m === 'cut') { const t = selText(); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { if (m === 'cut') clearSel(); flash('Copy ho gaya.'); }).catch(() => flash('Ctrl+C use karo.', 'err')); }
-      else if (m === 'paste') { (navigator.clipboard && navigator.clipboard.readText ? navigator.clipboard.readText() : Promise.reject()).then(t => { if (t) pasteText(t); }).catch(() => flash('Browser ne paste rok diya — Ctrl+V use karo.', 'err')); }
+      if (m === 'copy' || m === 'cut') { const t = selText(); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { if (m === 'cut') clearSel(); flash('Copied.'); }).catch(() => flash('Use Ctrl+C.', 'err')); }
+      else if (m === 'paste') { (navigator.clipboard && navigator.clipboard.readText ? navigator.clipboard.readText() : Promise.reject()).then(t => { if (t) pasteText(t); }).catch(() => flash('The browser blocked paste — use Ctrl+V.', 'err')); }
       else if (m === 'clear') clearSel();
       else if (m === 'fill') ctrlD();
       else if (m === 'ins') insertRow();
@@ -505,7 +505,7 @@ function sheetGrid(host, o) {
     if (mod && k === ';') { ev.preventDefault(); op(() => setVal(cur.r, cur.c, cols[cur.c].type === 'date' ? todayYmd() : shDisp(todayYmd()))); draw(); return; }
     if (mod && (k === '+' || k === '=')) { ev.preventDefault(); insertRow(); return; }
     if (mod && (k === '-' || k === '_')) { ev.preventDefault(); deleteRows(); return; }
-    if (mod && ev.shiftKey && k.toLowerCase() === 'l') { ev.preventDefault(); filters = {}; sortC = null; sortDir = 0; shClosePops(); cur = { r: 0, c: cur.c }; anchor = { r: 0, c: cur.c }; draw(); flash('Saare filter aur sort hat gaye.'); return; }
+    if (mod && ev.shiftKey && k.toLowerCase() === 'l') { ev.preventDefault(); filters = {}; sortC = null; sortDir = 0; shClosePops(); cur = { r: 0, c: cur.c }; anchor = { r: 0, c: cur.c }; draw(); flash('All filters and sorting cleared.'); return; }
     if (mod && k === 'Home') { ev.preventDefault(); goTo(0, 0, ev.shiftKey, true); return; }
     if (mod && k === 'End') { ev.preventDefault(); goTo(lastUsed(), cols.length - 1, ev.shiftKey, true); return; }
     if (k === ' ' && ev.shiftKey && !mod) { ev.preventDefault(); anchor = { r: cur.r, c: 0 }; cur = { r: cur.r, c: cols.length - 1 }; paint(false); return; }
@@ -524,7 +524,7 @@ function sheetGrid(host, o) {
     if (k === 'Home') { ev.preventDefault(); goTo(cur.r, 0, ev.shiftKey); return; }
     if (k.length === 1 && !mod && !ev.altKey) { ev.preventDefault(); startEdit(k); return; }
   });
-  host.addEventListener('copy', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); const s = sel(); flash('Copy ho gaya — ' + (s.r1 - s.r0 + 1) + ' row × ' + (s.c1 - s.c0 + 1) + ' column.'); });
+  host.addEventListener('copy', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); const s = sel(); flash('Copied — ' + (s.r1 - s.r0 + 1) + ' row(s) × ' + (s.c1 - s.c0 + 1) + ' column.'); });
   host.addEventListener('cut', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); clearSel(); });
   host.addEventListener('paste', ev => { if (editing) return; const t = ev.clipboardData ? ev.clipboardData.getData('text') : ''; if (t === '') return; ev.preventDefault(); pasteText(t); });
   host.addEventListener('focusout', ev => { if (drawing || !editing) return; if (ev.target.classList && ev.target.classList.contains('sh-ed')) { commit(); draw(); } });
