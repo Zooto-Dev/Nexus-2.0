@@ -166,7 +166,7 @@ function sheetGrid(host, o) {
         cols.map((c, i) => {
           const ro = c.ro || (lk && !c.btn) || (c.roIf && c.roIf(row));
           const mc = c.merge && prev;
-          const cls = (c.btn ? 'sh-btnc ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.merge && next ? 'mg-nb ' : '') + (mc ? 'mg-c ' : (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || ''));
+          const cls = (c.btn ? 'sh-btnc ' : '') + (c.onClick && !c.btn && !mc ? 'sh-link ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.merge && next ? 'mg-nb ' : '') + (mc ? 'mg-c ' : (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || ''));
           return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + '>' + (mc ? '' : shEsc(disp(row, i))) + '</td>';
         }).join('') + '</tr>';
     });
@@ -504,6 +504,11 @@ function sheetGrid(host, o) {
     drag(el => { const t = el.closest('td[data-r]'); if (!t || !host.contains(t)) return; const r2 = +t.dataset.r, c2 = +t.dataset.c; if (r2 !== cur.r || c2 !== cur.c) { cur = { r: r2, c: c2 }; paint(false); } });
   });
   host.addEventListener('contextmenu', ev => { if (ev.target.closest('td[data-r],th[data-vr],th.sh-let')) { ev.preventDefault(); openMenu(ev.clientX, ev.clientY); } });
+  // a clickable value (col.onClick without btn) opens its detail on a plain click
+  host.addEventListener('click', ev => {
+    const td = ev.target.closest('td.sh-link'); if (!td || ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
+    const col = cols[+td.dataset.c], vi = +td.dataset.r; if (col && col.onClick && vi < view.length) col.onClick(rows[view[vi]], vi);
+  });
   host.addEventListener('dblclick', ev => { if (ev.target.closest('td[data-r]') && !ev.target.closest('.sh-ddb')) startEdit(); });
 
   /* ---- the keyboard: Excel's keys ---- */

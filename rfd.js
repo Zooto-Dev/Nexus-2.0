@@ -180,58 +180,179 @@ function dispTab(host) {
       transporter: dtTxt(r.transporter), vehicle: dtTxt(r.vehicle).toUpperCase(), destination: dtTxt(r.destination), remarks: dtTxt(r.remarks) }, dtNameSave(r)));
 }
 
-/* ---- 3. Dispatch Summary and 4. Size Balance: read-only sheets (filter, sort, copy) ---- */
+/* ---- 3. Dispatch Summary: one row per group. Order Balance opens the size-wise detail, Dispatched Qty the bills,
+   and + Dispatch records a bill with its qty size by size ---- */
 function summaryTab(host) {
   const { G } = dtBookC(); const q = norm(DT_UI.q);
   const rows = Array.from(G.values()).filter(g => !q || [g.brand, g.so, g.article, g.colour, Array.from(g.jcs).join(' '), Array.from(g.invoices).join(' ')].some(x => norm(x).includes(q)))
     .sort((a, b) => (b.days - a.days) || String(a.brand).localeCompare(String(b.brand)))
-    .map(g => ({ id: g.k, brand: g.brand, so: g.so, jcs: Array.from(g.jcs).join(', '), article: g.article, colour: g.colour, order: g.order || '', rfd: g.rfd, orderBal: g.orderBal, disp: g.disp, rfdBal: g.rfdBal, status: g.status, days: g.days, last: g.lastDisp, invoices: Array.from(g.invoices).join(', ') }));
+    .map(g => ({ id: g.k, brand: g.brand, so: g.so, jcs: Array.from(g.jcs).join(', '), article: g.article, colour: g.colour, order: g.order || '', rfd: g.rfd, orderBal: g.orderBal, disp: g.disp, rfdBal: g.rfdBal, status: g.status, days: g.days, last: g.lastDisp, bills: dtBills(g.k).length || '' }));
   const c = (key, label, w, x) => Object.assign({ key, label, w, ro: true }, x && x.num ? { show: qtyFmt } : {}, x || {});
   DT_GRID = sheetGrid(host, { keep: (DT_KEEP.SUMMARY = DT_KEEP.SUMMARY || {}), freeze: 1, minRows: 1, rows, blank: () => ({ id: uid() }),
-    cols: [c('brand', 'Customer / Brand', 120), c('so', 'Sales Order No.', 130), c('jcs', 'Job Card(s)', 110), c('article', 'Article / Style', 190), c('colour', 'Colour', 100),
-      c('order', 'Order Qty', 84, { num: true }), c('rfd', 'RFD Qty', 80, { num: true }), c('orderBal', 'Order Balance', 96, { num: true, cls: r => num(r.orderBal) > 0 ? 'cf-yellow' : r.orderBal === 0 ? 'cf-green' : '' }),
-      c('disp', 'Dispatched Qty', 100, { num: true }), c('rfdBal', 'RFD Balance', 90, { num: true, cls: r => r.rfdBal < 0 ? 'cf-red' : '' }),
+    cols: [c('brand', 'Customer / Brand', 120), c('so', 'Sales Order No.', 130), c('jcs', 'Job Card(s)', 100), c('article', 'Article / Style', 190), c('colour', 'Colour', 100),
+      c('order', 'Order Qty', 84, { num: true }), c('rfd', 'RFD Qty', 80, { num: true }),
+      c('orderBal', 'Order Balance', 100, { num: true, onClick: r => r.brand && dtSizeDialog(r.id), cls: r => num(r.orderBal) > 0 ? 'cf-yellow' : r.orderBal === 0 ? 'cf-green' : '' }),
+      c('disp', 'Dispatched Qty', 104, { num: true, onClick: r => r.brand && dtBillsDialog(r.id) }),
+      c('rfdBal', 'RFD Balance', 90, { num: true, cls: r => r.rfdBal < 0 ? 'cf-red' : '' }),
       c('status', 'Status', 116, { cls: r => DT_ST_CLS[r.status] || '' }), c('days', 'Days Pending', 92, { num: true, cls: r => r.days > 3 ? 'cf-red' : '' }),
-      c('last', 'Last Dispatch', 100, { type: 'date' }), c('invoices', 'Invoice(s)', 220)] });
-}
-function sizeTab(host) {
-  const { S } = dtBookC(); const q = norm(DT_UI.q);
-  const rows = Array.from(S.values()).filter(s => !q || [s.g.brand, s.g.so, s.g.article, s.g.colour, s.size].some(x => norm(x).includes(q)))
-    .sort((a, b) => a.g.k.localeCompare(b.g.k) || (isFinite(+a.size) && isFinite(+b.size) ? +a.size - +b.size : a.size.localeCompare(b.size)))
-    .map(s => ({ id: s.g.k + '#' + s.size, brand: s.g.brand, so: s.g.so, article: s.g.article, colour: s.g.colour, size: s.size, order: s.order == null ? '' : s.order, rfd: s.rfd, orderBal: s.orderBal, disp: s.disp, rfdBal: s.rfdBal, status: s.status }));
-  const c = (key, label, w, x) => Object.assign({ key, label, w, ro: true }, x && x.num ? { show: qtyFmt } : {}, x || {});
-  DT_GRID = sheetGrid(host, { keep: (DT_KEEP.SIZE = DT_KEEP.SIZE || {}), freeze: 1, minRows: 1, rows, blank: () => ({ id: uid() }), groupKey: r => [r.brand, r.so, r.article, r.colour].join('|'),
-    cols: [c('brand', 'Customer / Brand', 120, { merge: true }), c('so', 'Sales Order No.', 130, { merge: true }), c('article', 'Article / Style', 190, { merge: true }), c('colour', 'Colour', 100, { merge: true }),
-      c('size', 'Size', 64), c('order', 'Order Qty', 84, { num: true }), c('rfd', 'RFD Received', 96, { num: true }), c('orderBal', 'Order Balance', 96, { num: true }),
-      c('disp', 'Dispatched', 90, { num: true }), c('rfdBal', 'RFD Balance', 90, { num: true, cls: r => r.rfdBal < 0 ? 'cf-red' : '' }), c('status', 'Status', 116, { cls: r => DT_ST_CLS[r.status] || '' })] });
+      c('last', 'Last Dispatch', 100, { type: 'date' }), c('bills', 'Bills', 56, { num: true, onClick: r => r.brand && dtBillsDialog(r.id) }),
+      { key: '_go', label: 'Dispatch', ro: true, btn: true, w: 100, fmt: r => r.brand ? '+ Dispatch' : '', onClick: r => { if (r.brand) dtDispatchDialog(r.id); } }] });
 }
 
-/* ---- 5. Dashboard ---- */
+// the bills of a group: dispatch rows that share an invoice (and date), sizes listed
+function dtBills(k) {
+  const M = new Map();
+  deAll().filter(r => dtGroupKey(r) === k).forEach(r => {
+    const key = norm(r.invoice_no) + '|' + (r.date || '');
+    if (!M.has(key)) M.set(key, { date: r.date || '', invoice: dtTxt(r.invoice_no), doc: [dtTxt(r.doc_type), dtTxt(r.doc_no)].filter(Boolean).join(' '), vehicle: dtTxt(r.vehicle), transporter: dtTxt(r.transporter), destination: dtTxt(r.destination), remarks: dtTxt(r.remarks), sizes: new Map(), total: 0 });
+    const b = M.get(key); const s = dtSize(r.size) || '—'; b.sizes.set(s, r3((b.sizes.get(s) || 0) + num(r.qty))); b.total = r3(b.total + num(r.qty));
+  });
+  return Array.from(M.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+const dtSizeOrder = (a, b) => (isFinite(+a) && isFinite(+b) ? +a - +b : String(a).localeCompare(String(b)));
+function dtDlg(id, title, body, foot) {
+  const old = document.getElementById(id); if (old) old.remove();
+  const d = document.createElement('div'); d.id = id; d.className = 'dlg-back';
+  d.innerHTML = '<div class="dlg" style="max-width:880px;width:min(880px,calc(100vw - 16px))"><div class="dlg-h">' + title + '</div>' + body +
+    '<div class="dlg-f"><span class="dt-msg small late-txt"></span><span class="grow"></span>' + (foot || '') + '<button class="btn" data-x>Close</button></div></div>';
+  document.body.appendChild(d);
+  // Escape closes the dialog wherever the focus is
+  const esc_ = e => { if (e.key === 'Escape' && document.body.contains(d)) { e.stopPropagation(); d.remove(); } };
+  const gone = new MutationObserver(() => { if (!document.body.contains(d)) { document.removeEventListener('keydown', esc_, true); gone.disconnect(); } });
+  gone.observe(document.body, { childList: true });
+  document.addEventListener('keydown', esc_, true);
+  d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-x]')) d.remove(); });
+  const first = d.querySelector('[data-x]'); if (first) first.focus();
+  return d;
+}
+const dtGroupTitle = g => esc(g.brand) + ' · ' + esc(g.so || '—') + ' · ' + esc(g.article) + ' · ' + esc(g.colour);
+function dtSizeTable(g) {
+  const L = Array.from(g.sizes.values()).sort((a, b) => dtSizeOrder(a.size, b.size));
+  const t = { order: 0, rfd: 0, disp: 0 }; L.forEach(s => { t.order += num(s.order); t.rfd += s.rfd; t.disp += s.disp; });
+  const cell = (v, cls) => '<td class="num' + (cls ? ' ' + cls : '') + '">' + (v === '' || v == null ? '' : qtyFmt(v)) + '</td>';
+  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Order Balance</th><th class="num">Dispatched</th><th class="num">RFD Balance</th><th>Status</th></tr>' +
+    L.map(s => '<tr><td><b>' + esc(s.size) + '</b></td>' + cell(s.order) + cell(s.rfd) + cell(s.orderBal, num(s.orderBal) > 0 ? 'cf-yellow' : s.orderBal === 0 ? 'cf-green' : s.orderBal !== '' ? 'cf-red' : '') +
+      cell(s.disp) + cell(s.rfdBal, s.rfdBal < 0 ? 'cf-red' : s.rfdBal === 0 ? 'cf-green' : '') + '<td class="' + (DT_ST_CLS[s.status] || '') + '">' + esc(s.status) + '</td></tr>').join('') +
+    '<tr class="tt"><td><b>TOTAL</b></td>' + cell(r3(t.order) || '') + cell(r3(t.rfd)) + cell(t.order ? r3(t.order - t.rfd) : '') + cell(r3(t.disp)) + cell(r3(t.rfd - t.disp)) + '<td></td></tr></table></div>';
+}
+function dtBillsTable(k) {
+  const B = dtBills(k);
+  if (!B.length) return '<div class="small muted" style="padding:6px 0">No bills yet</div>';
+  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Date</th><th>Invoice</th><th>Transport doc</th><th>Vehicle</th><th>Transporter</th><th>Destination</th><th>Size-wise qty</th><th class="num">Total</th></tr>' +
+    B.map(b => '<tr><td>' + fmtD(b.date) + '</td><td><b>' + esc(b.invoice || '—') + '</b></td><td>' + esc(b.doc) + '</td><td>' + esc(b.vehicle) + '</td><td>' + esc(b.transporter) + '</td><td>' + esc(b.destination) + '</td><td>' +
+      Array.from(b.sizes.entries()).sort((x, y) => dtSizeOrder(x[0], y[0])).map(([s, q]) => '<span class="dt-chip">' + esc(s) + ': <b>' + qtyFmt(q) + '</b></span>').join(' ') + '</td><td class="num"><b>' + qtyFmt(b.total) + '</b></td></tr>').join('') +
+    '<tr class="tt"><td colspan="7"><b>' + B.length + ' bill(s)</b></td><td class="num"><b>' + qtyFmt(r3(B.reduce((s, b) => s + b.total, 0))) + '</b></td></tr></table></div>';
+}
+function dtSizeDialog(k) {
+  const g = dtBook().G.get(k); if (!g) return;
+  const d = dtDlg('dtSizeDlg', 'Size-wise balance — ' + dtGroupTitle(g), dtSizeTable(g) + '<div class="dlg-h" style="font-size:14px;margin-top:14px">Bills</div>' + dtBillsTable(k),
+    dtCanEdit() ? '<button class="btn primary" data-go>+ Dispatch</button>' : '');
+  const go = d.querySelector('[data-go]'); if (go) go.addEventListener('click', () => { d.remove(); dtDispatchDialog(k); });
+}
+function dtBillsDialog(k) {
+  const g = dtBook().G.get(k); if (!g) return;
+  const d = dtDlg('dtBillDlg', 'Bills — ' + dtGroupTitle(g), dtBillsTable(k) + '<div class="dlg-h" style="font-size:14px;margin-top:14px">Size-wise balance</div>' + dtSizeTable(g),
+    dtCanEdit() ? '<button class="btn primary" data-go>+ Dispatch</button>' : '');
+  const go = d.querySelector('[data-go]'); if (go) go.addEventListener('click', () => { d.remove(); dtDispatchDialog(k); });
+}
+// one bill: the load's details once, then how many pairs of each size went
+function dtDispatchDialog(k) {
+  if (!dtCanEdit()) { flash('You do not have edit access to Dispatch.', 'err'); return; }
+  const g = dtBook().G.get(k); if (!g) return;
+  const L = Array.from(g.sizes.values()).sort((a, b) => dtSizeOrder(a.size, b.size));
+  const trs = Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean)));
+  const f = (label, html) => '<label class="dt-f"><span>' + label + '</span>' + html + '</label>';
+  const body = '<div class="dt-form">' +
+    f('Dispatch Date *', '<input type="date" data-k="date" value="' + todayYmd() + '">') + f('Invoice Number *', '<input data-k="invoice_no" placeholder="e.g. ZF/0701/2026-27">') +
+    f('Transport Doc Type', '<select data-k="doc_type"><option value=""></option>' + DT_DOCS.map(x => '<option>' + esc(x) + '</option>').join('') + '</select>') + f('Transport Document No.', '<input data-k="doc_no">') +
+    f('Transporter Name', '<input data-k="transporter" list="dlDtTr2"><datalist id="dlDtTr2">' + trs.map(t => '<option value="' + esc(t) + '">').join('') + '</datalist>') + f('Vehicle Number', '<input data-k="vehicle" style="text-transform:uppercase">') +
+    f('Destination', '<input data-k="destination">') + f('Remarks / LR / POD', '<input data-k="remarks">') + '</div>' +
+    '<div class="dlg-h" style="font-size:14px;margin-top:12px;display:flex;align-items:center">Pairs dispatched in this bill, size-wise<span class="grow"></span><button class="btn sm" data-fill>Fill RFD balance</button></div>' +
+    '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Already Dispatched</th><th class="num">RFD Balance</th><th class="num" style="width:130px">This Bill</th></tr>' +
+    L.map((s, i) => '<tr><td><b>' + esc(s.size) + '</b></td><td class="num">' + (s.order ? qtyFmt(s.order) : '') + '</td><td class="num">' + qtyFmt(s.rfd) + '</td><td class="num">' + qtyFmt(s.disp) + '</td><td class="num' + (s.rfdBal < 0 ? ' cf-red' : '') + '">' + qtyFmt(s.rfdBal) +
+      '</td><td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-i="' + i + '" style="width:110px;text-align:right"></td></tr>').join('') +
+    '<tr class="tt"><td colspan="5"><b>Total this bill</b></td><td class="num"><b class="dt-tot">0</b></td></tr></table></div>' +
+    '<div class="dlg-h" style="font-size:14px;margin-top:14px">Bills so far</div>' + dtBillsTable(k);
+  const d = dtDlg('dtDispDlg', 'New dispatch — ' + dtGroupTitle(g), body, '<button class="btn primary" data-save>Save bill</button>');
+  const ins = Array.from(d.querySelectorAll('input[data-i]'));
+  const tot = () => { let t = 0; ins.forEach((x, i) => { const v = num(x.value); t += v; x.closest('td').classList.toggle('cf-orange', v > Math.max(0, L[i].rfdBal)); }); d.querySelector('.dt-tot').textContent = qtyFmt(r3(t)); };
+  ins.forEach(x => x.addEventListener('input', tot));
+  d.querySelector('[data-fill]').addEventListener('click', () => { ins.forEach((x, i) => { x.value = L[i].rfdBal > 0 ? L[i].rfdBal : ''; }); tot(); });
+  d.querySelector('[data-k="invoice_no"]').focus();
+  d.querySelector('[data-save]').addEventListener('click', () => {
+    const v = {}; d.querySelectorAll('[data-k]').forEach(x => { v[x.dataset.k] = x.value.trim(); });
+    const msg = d.querySelector('.dt-msg');
+    if (!v.date) { msg.textContent = 'Enter the dispatch date.'; return; }
+    if (!v.invoice_no) { msg.textContent = 'Enter the invoice number.'; return; }
+    const qty = ins.map((x, i) => ({ s: L[i], q: num(x.value) })).filter(x => x.q > 0);
+    if (!qty.length) { msg.textContent = 'Enter the pairs of at least one size.'; return; }
+    const over = qty.filter(x => x.q > Math.max(0, x.s.rfdBal));
+    if (over.length && !confirm('More than the RFD balance for size ' + over.map(x => x.s.size).join(', ') + '. Save anyway?')) return;
+    if (dtBills(k).some(b => norm(b.invoice) === norm(v.invoice_no)) && !confirm('Invoice ' + v.invoice_no + ' already has pairs for this article. Add these to it?')) return;
+    const jc = g.jcs.size === 1 ? Array.from(g.jcs)[0] : '';
+    qty.forEach(x => Store.put('dispatch_entries', { id: uid(), date: v.date, brand: g.brand, so: g.so, jc_no: jc, article: g.article, colour: g.colour, size: x.s.size === '—' ? '' : x.s.size, qty: x.q,
+      invoice_no: v.invoice_no, doc_type: v.doc_type, doc_no: v.doc_no, transporter: v.transporter, vehicle: v.vehicle.toUpperCase(), destination: v.destination, remarks: v.remarks }));
+    const total = r3(qty.reduce((s, x) => s + x.q, 0));
+    audit('dispatch.bill', v.invoice_no, g.brand + ' · ' + g.so + ' · ' + g.article + ' · ' + g.colour + ' — ' + qty.map(x => x.s.size + ':' + x.q).join(', ') + ' = ' + total + ' pairs');
+    DT_BOOK = null; d.remove(); flash('Bill ' + esc(v.invoice_no) + ' saved — ' + qtyFmt(total) + ' pairs in ' + qty.length + ' size(s).'); VIEWS.rfd.render();
+  });
+}
+
+/* ---- 4. Dashboard ---- */
+function dtBarChart(days) {
+  // pairs dispatched per day, last 14 days: one series, so one colour and no legend; hover a bar for its value
+  const max = Math.max(1, ...days.map(d => d.q)); const W = 640, H = 180, pad = 28, bw = (W - pad) / days.length;
+  const bars = days.map((d, i) => { const h = Math.round((d.q / max) * (H - 40)); const x = pad + i * bw + 3, y = H - 20 - h;
+    return '<g><title>' + esc(fmtD(d.date)) + ': ' + qtyFmt(d.q) + ' pairs</title><rect x="' + (pad + i * bw) + '" y="0" width="' + bw + '" height="' + H + '" fill="transparent"></rect>' +
+      (d.q > 0 ? '<rect x="' + x + '" y="' + y + '" width="' + (bw - 6) + '" height="' + h + '" rx="4" fill="var(--accent)"></rect>' : '<rect x="' + x + '" y="' + (H - 21) + '" width="' + (bw - 6) + '" height="1" fill="var(--line)"></rect>') +
+      (d.q === max && d.q > 0 ? '<text x="' + (x + (bw - 6) / 2) + '" y="' + (y - 5) + '" text-anchor="middle" font-size="11" fill="var(--text)" font-weight="600">' + qtyFmt(d.q) + '</text>' : '') +
+      '<text x="' + (x + (bw - 6) / 2) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10" fill="var(--muted)">' + d.date.slice(8, 10) + '</text></g>'; }).join('');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Pairs dispatched per day, last 14 days" style="max-height:220px;display:block">' +
+    '<line x1="' + pad + '" x2="' + W + '" y1="' + (H - 20) + '" y2="' + (H - 20) + '" stroke="var(--line)"></line>' + bars + '</svg>';
+}
 function dashHtml() {
   const { G } = dtBookC(); const L = Array.from(G.values());
   const sum = f => r3(L.reduce((s, g) => s + num(f(g)), 0));
   const today = todayYmd();
+  const order = sum(g => g.order), rfd = sum(g => g.rfd), disp = sum(g => g.disp), pend = r3(rfd - disp);
   const todayDisp = r3(deAll().filter(r => r.date === today).reduce((s, r) => s + num(r.qty), 0));
-  const tiles = [
-    ['Total Order Qty (Pairs)', qtyFmt(sum(g => g.order))], ['Total RFD Received (Pairs)', qtyFmt(sum(g => g.rfd))], ['Total Dispatched (Pairs)', qtyFmt(sum(g => g.disp))],
-    ['RFD Pending (Pairs)', qtyFmt(sum(g => g.rfd) - sum(g => g.disp))], ['Dispatched Today (Pairs)', qtyFmt(todayDisp)], ['RFD Entries (size-wise)', rfAll().length],
-    ['Order Groups', L.length], ['Open Groups', L.filter(g => g.status === 'PENDING' || g.status === 'PART DISPATCH').length],
-    ['Groups Pending > 3 Days', L.filter(g => g.days > 3 && g.rfdBal > 0).length], ['Over-Dispatch Exceptions', L.filter(g => g.status === 'OVER-DISPATCH').length]
-  ];
-  const late = L.filter(g => g.days > 3 && g.rfdBal > 0).sort((a, b) => b.days - a.days);
+  const todayRfd = r3(rfAll().filter(r => r.date === today).reduce((s, r) => s + num(r.rfd_qty), 0));
+  const open = L.filter(g => g.status === 'PENDING' || g.status === 'PART DISPATCH');
   const over = L.filter(g => g.status === 'OVER-DISPATCH');
-  const list = (title, arr, extra) => '<div class="panel" style="margin-top:12px"><div class="dlg-h" style="font-size:14px">' + esc(title) + ' (' + arr.length + ')</div>' +
-    (arr.length ? '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Brand</th><th>Sales Order</th><th>Article</th><th>Colour</th><th class="num">RFD Balance</th><th class="num">' + esc(extra[0]) + '</th></tr>' +
-      arr.map(g => '<tr><td>' + esc(g.brand) + '</td><td>' + esc(g.so) + '</td><td>' + esc(g.article) + '</td><td>' + esc(g.colour) + '</td><td class="num">' + qtyFmt(g.rfdBal) + '</td><td class="num late-txt">' + esc(extra[1](g)) + '</td></tr>').join('') + '</table></div>'
-      : '<div class="small muted">None</div>') + '</div>';
-  return '<div class="pm-sheet" style="padding:12px;overflow:auto"><div class="dk" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))">' +
-    tiles.map(t => '<div class="dk-c"><div class="small muted">' + esc(t[0]) + '</div><div class="v" style="font-size:24px;font-weight:700">' + esc(t[1]) + '</div></div>').join('') + '</div>' +
-    list('Groups pending more than 3 days', late, ['Days Pending', g => g.days]) + list('Over-dispatch exceptions', over, ['Dispatched', g => qtyFmt(g.disp)]) +
-    '<div class="panel" style="margin-top:12px"><div class="dlg-h" style="font-size:14px">Daily dispatch control — check before closing</div><ol class="small" style="margin:6px 0 0 18px;line-height:1.7">' +
+  const pct = (a, b) => b > 0 ? Math.min(100, Math.round(a * 100 / b)) : 0;
+  const tile = (label, value, sub, cls) => '<div class="dt-tile' + (cls ? ' ' + cls : '') + '"><div class="dt-tl">' + esc(label) + '</div><div class="dt-tv">' + esc(value) + '</div>' + (sub ? '<div class="dt-ts">' + sub + '</div>' : '') + '</div>';
+  const bar = (label, a, b, note) => '<div class="dt-prog"><div class="dt-pl"><span>' + esc(label) + '</span><b>' + pct(a, b) + '%</b></div><div class="dt-pb"><i style="width:' + pct(a, b) + '%"></i></div><div class="dt-ts">' + note + '</div></div>';
+  // RFD stock still waiting, by age since the first RFD of its group
+  const ages = [['0–3 days', 0, 3, ''], ['4–7 days', 4, 7, 'dt-warn'], ['8–15 days', 8, 15, 'dt-bad'], ['Over 15 days', 16, 1e9, 'dt-bad']].map(([l, a, b, c]) => {
+    const gs = L.filter(g => g.rfdBal > 0 && g.days >= a && g.days <= b); return { l, c, n: gs.length, q: r3(gs.reduce((s, g) => s + g.rfdBal, 0)) }; });
+  const days = []; for (let i = 13; i >= 0; i--) { const d = ymdOf(new Date(Date.now() - i * 864e5)); days.push({ date: d, q: r3(deAll().filter(r => r.date === d).reduce((s, r) => s + num(r.qty), 0)) }); }
+  const brands = new Map(); L.forEach(g => { const k = g.brand || '—'; const b = brands.get(k) || { brand: k, order: 0, rfd: 0, disp: 0, open: 0 }; b.order += g.order; b.rfd += g.rfd; b.disp += g.disp; if (g.rfdBal > 0) b.open++; brands.set(k, b); });
+  const BR = Array.from(brands.values()).sort((a, b) => (b.rfd - b.disp) - (a.rfd - a.disp));
+  const late = L.filter(g => g.days > 3 && g.rfdBal > 0).sort((a, b) => b.days - a.days);
+  const grpRow = (g, last) => '<tr class="click" data-dtg="' + esc(g.k) + '"><td>' + esc(g.brand) + '</td><td>' + esc(g.so) + '</td><td>' + esc(g.article) + '</td><td>' + esc(g.colour) + '</td><td class="num">' + qtyFmt(g.rfdBal) + '</td><td class="num">' + last(g) + '</td></tr>';
+  return '<div class="dt-dash">' +
+    '<div class="dt-tiles">' +
+      tile('Order Qty', qtyFmt(order), L.length + ' order group(s)') + tile('RFD Received', qtyFmt(rfd), todayRfd ? '+' + qtyFmt(todayRfd) + ' today' : 'none today') +
+      tile('Dispatched', qtyFmt(disp), todayDisp ? '+' + qtyFmt(todayDisp) + ' today' : 'none today') + tile('RFD Waiting to Dispatch', qtyFmt(pend), open.length + ' open group(s)', pend > 0 ? 'dt-hi' : '') +
+      tile('Pending over 3 days', late.length, qtyFmt(r3(late.reduce((s, g) => s + g.rfdBal, 0))) + ' pairs', late.length ? 'dt-bad' : 'dt-ok') +
+      tile('Over-dispatch', over.length, over.length ? 'look into these' : 'none', over.length ? 'dt-bad' : 'dt-ok') +
+    '</div>' +
+    '<div class="dt-row">' +
+      '<div class="dt-card"><div class="dt-ch">Progress</div>' + bar('RFD received of order qty', rfd, order, qtyFmt(rfd) + ' of ' + qtyFmt(order) + ' pairs') + bar('Dispatched of RFD received', disp, rfd, qtyFmt(disp) + ' of ' + qtyFmt(rfd) + ' pairs') +
+        '<div class="dt-ch" style="margin-top:14px">RFD stock waiting, by age</div><div class="dt-ages">' + ages.map(a => '<div class="dt-age ' + a.c + '"><div class="dt-tl">' + a.l + '</div><div class="dt-tv">' + qtyFmt(a.q) + '</div><div class="dt-ts">' + a.n + ' group(s)</div></div>').join('') + '</div></div>' +
+      '<div class="dt-card"><div class="dt-ch">Pairs dispatched per day — last 14 days</div>' + dtBarChart(days) + '<div class="dt-ts">Hover a bar for the day and pairs. Total ' + qtyFmt(r3(days.reduce((s, d) => s + d.q, 0))) + ' pairs.</div></div>' +
+    '</div>' +
+    '<div class="dt-card"><div class="dt-ch">By brand</div>' + (BR.length ? '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Brand</th><th class="num">Order</th><th class="num">RFD</th><th class="num">Dispatched</th><th class="num">Waiting</th><th class="num">Open groups</th><th style="width:28%">Dispatched of RFD</th></tr>' +
+      BR.map(b => '<tr><td><b>' + esc(b.brand) + '</b></td><td class="num">' + qtyFmt(r3(b.order)) + '</td><td class="num">' + qtyFmt(r3(b.rfd)) + '</td><td class="num">' + qtyFmt(r3(b.disp)) + '</td><td class="num">' + qtyFmt(r3(b.rfd - b.disp)) + '</td><td class="num">' + b.open + '</td><td><div class="dt-pb sm"><i style="width:' + pct(b.disp, b.rfd) + '%"></i></div><span class="dt-ts">' + pct(b.disp, b.rfd) + '%</span></td></tr>').join('') + '</table></div>' : '<div class="small muted">No data yet</div>') + '</div>' +
+    '<div class="dt-row">' +
+      '<div class="dt-card"><div class="dt-ch">Pending more than 3 days (' + late.length + ')</div>' + (late.length ? '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Brand</th><th>Sales Order</th><th>Article</th><th>Colour</th><th class="num">Waiting</th><th class="num">Days</th></tr>' + late.slice(0, 12).map(g => grpRow(g, x => '<span class="late-txt"><b>' + x.days + '</b></span>')).join('') + '</table></div>' : '<div class="small muted">None — nothing waiting over 3 days</div>') + '</div>' +
+      '<div class="dt-card"><div class="dt-ch">Over-dispatch (' + over.length + ')</div>' + (over.length ? '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Brand</th><th>Sales Order</th><th>Article</th><th>Colour</th><th class="num">RFD Balance</th><th class="num">Dispatched</th></tr>' + over.map(g => grpRow(g, x => qtyFmt(x.disp))).join('') + '</table></div>' : '<div class="small muted">None</div>') + '</div>' +
+    '</div>' +
+    '<details class="dt-card"><summary class="dt-ch" style="cursor:pointer">Daily dispatch control — check before closing</summary><ol class="small" style="margin:8px 0 0 18px;line-height:1.7">' +
     ['Every handover from production is entered in RFD Receipts with brand, sales order, article, colour, size and RFD qty (a job card number fills the rest).',
-      'Every load is entered in Dispatch Entries, one row per size, with the invoice and transport document on the same row.',
+      'Every load is entered as a bill with + Dispatch in Dispatch Summary, size by size, with its invoice and transport document.',
       'Dispatched qty never exceeds the RFD received for that size.', 'Physical RFD stock matches the open balances in Dispatch Summary.',
-      'Every group pending more than 3 days and every over-dispatch is looked into.'].map(x => '<li>' + esc(x) + '</li>').join('') + '</ol></div></div>';
+      'Every group pending more than 3 days and every over-dispatch is looked into.'].map(x => '<li>' + esc(x) + '</li>').join('') + '</ol></details></div>';
 }
 
 /* ---- the screen ---- */
@@ -245,7 +366,7 @@ VIEWS.rfd = {
   mod: 'dispatch', render(param) {
     dtFlush(); DT_BOOK = null;
     const ae = document.activeElement; const hadFocus = !!(ae && ae.closest && ae.closest('#dtBody'));
-    const tabs = [{ v: 'RFD', l: 'RFD Receipts' }, { v: 'DISPATCH', l: 'Dispatch Entries' }, { v: 'SUMMARY', l: 'Dispatch Summary' }, { v: 'SIZE', l: 'Size Balance' }, { v: 'DASH', l: 'Dashboard' }];
+    const tabs = [{ v: 'RFD', l: 'RFD Receipts' }, { v: 'DISPATCH', l: 'Dispatch Entries' }, { v: 'SUMMARY', l: 'Dispatch Summary' }, { v: 'DASH', l: 'Dashboard' }];
     if (param && tabs.some(t => norm(t.v) === norm(param))) DT_UI.tab = String(param).toUpperCase();
     if (!tabs.some(t => t.v === DT_UI.tab)) DT_UI.tab = 'RFD';
     const t = DT_UI.tab, input = t === 'RFD' || t === 'DISPATCH';
@@ -260,15 +381,15 @@ VIEWS.rfd = {
       '<datalist id="dlDtTr">' + Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean))).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>';
     h += '<div id="dtBody" class="pm-body">' + (t === 'DASH' ? dashHtml() : '') + '</div>';
     h += '<div id="dtTabs" class="pm-tabs">' + tabs.map(x => '<button data-dtt="' + x.v + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
-      (input ? '<span class="pm-hint">Job card fills brand, sales order, article, colour and order qty · grey cells fill themselves · saves automatically</span>' : '<span class="pm-hint">Calculated from RFD Receipts and Dispatch Entries — nothing to type here</span>') + '</div>';
+      (input ? '<span class="pm-hint">Job card fills brand, sales order, article, colour and order qty · grey cells fill themselves · saves automatically</span>' : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for bills · + Dispatch records a bill size-wise</span>' : '') + '</div>';
     const m = setMain(h);
     dtFit();
     const host = $('#dtBody', m);
-    if (t === 'RFD') rfdTab(host); else if (t === 'DISPATCH') dispTab(host); else if (t === 'SUMMARY') summaryTab(host); else if (t === 'SIZE') sizeTab(host);
+    if (t === 'RFD') rfdTab(host); else if (t === 'DISPATCH') dispTab(host); else if (t === 'SUMMARY') summaryTab(host);
     if (hadFocus && DT_GRID) DT_GRID.focus();
     dtFit();
     if (!DT_FIT_ON) { DT_FIT_ON = true; window.addEventListener('resize', dtFit); }
-    m.addEventListener('click', e => { const b = e.target.closest('[data-dtt]'); if (!b) return; dtFlush(); DT_UI.tab = b.dataset.dtt; VIEWS.rfd.render(); });
+    m.addEventListener('click', e => { const gr = e.target.closest('[data-dtg]'); if (gr) { dtSizeDialog(gr.dataset.dtg); return; } const b = e.target.closest('[data-dtt]'); if (!b) return; dtFlush(); DT_UI.tab = b.dataset.dtt; VIEWS.rfd.render(); });
     m.addEventListener('change', e => {
       if (e.target.id === 'dtFrom') { DT_UI.from = e.target.value; VIEWS.rfd.render(); }
       else if (e.target.id === 'dtTo') { DT_UI.to = e.target.value; VIEWS.rfd.render(); }

@@ -1180,3 +1180,27 @@ table.sh tr.sh-lk>th.sh-num::after{content:" 🔒";font-size:9px}
   .pm-bar button[onclick="shHelp()"], .pm-hint { display: none; }
   table.sh th, table.sh td { height: 30px; }
 }
+
+/* RFD & Dispatch: clickable values, the bill form, the dashboard */
+table.sh td.sh-link{color:var(--accent);text-decoration:underline;text-decoration-color:rgba(13,115,119,.35);text-underline-offset:2px;cursor:pointer}
+.dt-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 12px}
+.dt-f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.dt-f input,.dt-f select{width:100%;box-sizing:border-box}
+.dt-chip{display:inline-block;padding:1px 7px;margin:1px 0;border-radius:9px;background:var(--th-bg);font-size:12px;white-space:nowrap}
+.dt-dash{padding:12px;overflow:auto;height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;background:var(--bg,#f4f7f7)}
+.dt-tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.dt-tile,.dt-age{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;border-top:3px solid var(--line)}
+.dt-tile.dt-hi{border-top-color:var(--accent)}.dt-tile.dt-ok,.dt-age.dt-ok{border-top-color:#1e7b3c}
+.dt-tile.dt-bad,.dt-age.dt-bad{border-top-color:#b42318}.dt-age.dt-warn{border-top-color:#b54708}
+.dt-tl{font-size:12px;color:var(--muted)}.dt-tv{font-size:24px;font-weight:700;color:var(--text);line-height:1.25;font-variant-numeric:tabular-nums}
+.dt-ts{font-size:11.5px;color:var(--muted)}
+.dt-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.dt-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+.dt-ch{font-weight:650;font-size:13.5px;margin-bottom:8px}
+.dt-prog{margin:6px 0 10px}.dt-pl{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px}
+.dt-pb{height:10px;border-radius:6px;background:var(--th-bg);overflow:hidden}.dt-pb.sm{height:7px;display:inline-block;width:calc(100% - 44px);vertical-align:middle;margin-right:6px}
+.dt-pb i{display:block;height:100%;background:var(--accent);border-radius:6px}
+.dt-ages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.dt-ages .dt-tv{font-size:19px}
+.dt-card table tr.click{cursor:pointer}.dt-card table tr.click:hover td{background:var(--accent-bg)}
+@media (max-width:1100px){.dt-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.dt-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.dt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-row{grid-template-columns:1fr}.dt-ages{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-form{grid-template-columns:1fr}}
