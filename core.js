@@ -60,7 +60,7 @@ function saveLocal() {
     localStorage.setItem(DB_KEY, JSON.stringify(DB));
   } catch (e) { flash('Browser storage full — export a backup from Settings.', 'err'); }
 }
-const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'plan_weekly', 'plan_actual', 'sheet_rules', 'audit'];
+const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'plan_weekly', 'plan_actual', 'sheet_rules', 'rfd_receipts', 'dispatch_entries', 'audit'];
 let DB = null;
 const CFG = window.NEXUS_CONFIG || {};
 // demo shares one demo table (nx_demo) between all demo users; it can never reach the real table
@@ -894,6 +894,7 @@ const NAV = [
     { v: 'wainbox', l: 'WhatsApp', mod: 'audit' },
     { v: 'maillog', l: 'Mail Log', mod: 'audit' }] },
   { menu: 'Dispatch', cnt: 'dispatch', items: [
+    { v: 'rfd', l: 'RFD & Dispatch Tracker', mod: 'dispatch' },
     { v: 'dispatch', l: 'Ready to Dispatch', mod: 'dispatch' },
     { v: 'dispatch', p: 'upcoming', l: 'Upcoming Orders', mod: 'dispatch' },
     { v: 'dispatch', p: 'history', l: 'Dispatch History', mod: 'dispatch' }] },

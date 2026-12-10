@@ -103,7 +103,8 @@ function sheetGrid(host, o) {
 
   const isBlankRow = row => cols.every(c => c.ro || row[c.key] == null || String(row[c.key]).trim() === '');
   const pick = (row, col) => { let v = col.key != null ? row[col.key] : null; if ((v == null || String(v) === '') && col.fmt) v = col.fmt(row); return v; };
-  const disp = (row, c) => { const col = cols[c]; let v = pick(row, col); if (v == null) v = ''; return col.type === 'date' ? shDisp(v) : String(v); };
+  // col.show formats a value for the screen only (1430 → 1,430); sorting and sums keep the raw value
+  const disp = (row, c) => { const col = cols[c]; let v = pick(row, col); if (v == null) v = ''; return col.type === 'date' ? shDisp(v) : col.show && v !== '' ? String(col.show(v)) : String(v); };
   const raw = (row, c) => { const v = pick(row, cols[c]); return v == null ? '' : v; };
   const lockedAt = vi => !!(o.rowLocked && vi < view.length && o.rowLocked(rows[view[vi]]));
   let lockHit = false;
