@@ -1,6 +1,6 @@
 /* Nexus 2.0 — RFD & Dispatch tracker: the dispatch workbook, every sheet a real spreadsheet (sheet.js).
    Sheets (tabs along the bottom): RFD Receipts (finished goods handed over by production, one row per size),
-   Dispatch Entries (one row per size per load, with the invoice and transport details), Dispatch Summary
+   Dispatch Entries (built by itself from RFD Receipts, one row per article, where each bill is dispatched size-wise), Bill Register (one row per size per bill)
    (one row per brand + sales order + article + colour), Size Balance and Dashboard.
    A job card number fills brand, sales order, article, colour and size-wise order qty from the order; anything
    typed over them wins. Rows group on brand + sales order + article + colour, compared without case or extra
@@ -155,7 +155,7 @@ function rfdTab(host) {
     r => Object.assign({ date: r.date || '', dept: dtTxt(r.dept), order_qty: dtHas(r.order_qty) ? num(r.order_qty) : '', rfd_qty: dtHas(r.rfd_qty) ? num(r.rfd_qty) : '', remarks: dtTxt(r.remarks) }, dtNameSave(r)));
 }
 
-/* ---- 2. Dispatch Entries: one row per size per load ---- */
+/* ---- 2. Bill Register: one row per size per bill ---- */
 function dispTab(host) {
   const rows = dtSort(deAll().filter(r => dtRange(r) && dtFind(r))).map(r => Object.assign({}, r));
   const sizeBal = r => { const k = dtGroupKey(r); if (!k || !dtHas(r.size)) return ''; const s = dtBookC().S.get(k + '#' + dtSize(r.size)); return s ? s.rfdBal : ''; };
@@ -180,7 +180,7 @@ function dispTab(host) {
       transporter: dtTxt(r.transporter), vehicle: dtTxt(r.vehicle).toUpperCase(), destination: dtTxt(r.destination), remarks: dtTxt(r.remarks) }, dtNameSave(r)));
 }
 
-/* ---- 3. Dispatch Summary: one row per group. Order Balance opens the size-wise detail, Dispatched Qty the bills,
+/* ---- 3. Dispatch Entries (the workbook's combined sheet): one row per group. Order Balance opens the size-wise detail, Dispatched Qty the bills,
    and + Dispatch records a bill with its qty size by size ---- */
 function summaryTab(host) {
   const { G } = dtBookC(); const q = norm(DT_UI.q);
@@ -350,8 +350,8 @@ function dashHtml() {
     '</div>' +
     '<details class="dt-card"><summary class="dt-ch" style="cursor:pointer">Daily dispatch control — check before closing</summary><ol class="small" style="margin:8px 0 0 18px;line-height:1.7">' +
     ['Every handover from production is entered in RFD Receipts with brand, sales order, article, colour, size and RFD qty (a job card number fills the rest).',
-      'Every load is entered as a bill with + Dispatch in Dispatch Summary, size by size, with its invoice and transport document.',
-      'Dispatched qty never exceeds the RFD received for that size.', 'Physical RFD stock matches the open balances in Dispatch Summary.',
+      'Every load is entered as a bill with + Dispatch in Dispatch Entries, size by size, with its invoice and transport document.',
+      'Dispatched qty never exceeds the RFD received for that size.', 'Physical RFD stock matches the open balances in Dispatch Entries.',
       'Every group pending more than 3 days and every over-dispatch is looked into.'].map(x => '<li>' + esc(x) + '</li>').join('') + '</ol></details></div>';
 }
 
@@ -366,7 +366,8 @@ VIEWS.rfd = {
   mod: 'dispatch', render(param) {
     dtFlush(); DT_BOOK = null;
     const ae = document.activeElement; const hadFocus = !!(ae && ae.closest && ae.closest('#dtBody'));
-    const tabs = [{ v: 'RFD', l: 'RFD Receipts' }, { v: 'DISPATCH', l: 'Dispatch Entries' }, { v: 'SUMMARY', l: 'Dispatch Summary' }, { v: 'DASH', l: 'Dashboard' }];
+    // named as in the team's workbook: Dispatch Entries is the sheet that builds itself from RFD Receipts
+    const tabs = [{ v: 'RFD', l: 'RFD Receipts' }, { v: 'SUMMARY', l: 'Dispatch Entries' }, { v: 'DISPATCH', l: 'Bill Register' }, { v: 'DASH', l: 'Dashboard' }];
     if (param && tabs.some(t => norm(t.v) === norm(param))) DT_UI.tab = String(param).toUpperCase();
     if (!tabs.some(t => t.v === DT_UI.tab)) DT_UI.tab = 'RFD';
     const t = DT_UI.tab, input = t === 'RFD' || t === 'DISPATCH';
@@ -381,7 +382,7 @@ VIEWS.rfd = {
       '<datalist id="dlDtTr">' + Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean))).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>';
     h += '<div id="dtBody" class="pm-body">' + (t === 'DASH' ? dashHtml() : '') + '</div>';
     h += '<div id="dtTabs" class="pm-tabs">' + tabs.map(x => '<button data-dtt="' + x.v + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
-      (input ? '<span class="pm-hint">Job card fills brand, sales order, article, colour and order qty · grey cells fill themselves · saves automatically</span>' : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for bills · + Dispatch records a bill size-wise</span>' : '') + '</div>';
+      (input ? (t === 'RFD' ? '<span class="pm-hint">Every RFD row shows up in Dispatch Entries by itself · a job card fills brand, sales order, article, colour, order qty · saves automatically</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for bills · + Dispatch records a bill size-wise</span>' : '') + '</div>';
     const m = setMain(h);
     dtFit();
     const host = $('#dtBody', m);
