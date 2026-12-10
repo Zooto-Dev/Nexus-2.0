@@ -160,7 +160,7 @@ function dispTab(host) {
   const rows = dtSort(deAll().filter(r => dtRange(r) && dtFind(r))).map(r => Object.assign({}, r));
   const sizeBal = r => { const k = dtGroupKey(r); if (!k || !dtHas(r.size)) return ''; const s = dtBookC().S.get(k + '#' + dtSize(r.size)); return s ? s.rfdBal : ''; };
   DT_GRID = sheetGrid(host, Object.assign(dtOpts('dispatch_entries', 1), {
-    cols: [{ key: 'date', label: 'Dispatch Date', type: 'date', w: 104 }].concat(dtNameCols(), [
+    cols: [{ key: 'date', label: 'Dispatch Date', type: 'date', w: 104 }, { key: 'report_no', label: 'Report No.', w: 120, ro: true }].concat(dtNameCols(), [
       { key: 'qty', label: 'Dispatched Qty (Pairs)', type: 'number', num: true, w: 120 },
       dtAuto('RFD Balance (size)', r => { const v = sizeBal(r); return v === '' ? '' : qtyFmt(v); }, 110, { num: true, cls: r => { const v = sizeBal(r); return v === '' ? '' : v < 0 ? 'cf-red' : v === 0 ? 'cf-green' : ''; } }),
       { key: 'invoice_no', label: 'Invoice Number', w: 130 },
@@ -203,8 +203,8 @@ function summaryTab(host) {
 function dtBills(k) {
   const M = new Map();
   deAll().filter(r => dtGroupKey(r) === k).forEach(r => {
-    const key = norm(r.invoice_no) + '|' + (r.date || '');
-    if (!M.has(key)) M.set(key, { date: r.date || '', invoice: dtTxt(r.invoice_no), doc: [dtTxt(r.doc_type), dtTxt(r.doc_no)].filter(Boolean).join(' '), vehicle: dtTxt(r.vehicle), transporter: dtTxt(r.transporter), destination: dtTxt(r.destination), remarks: dtTxt(r.remarks), sizes: new Map(), total: 0 });
+    const key = r.report_no ? 'R|' + r.report_no : norm(r.invoice_no) + '|' + (r.date || '');
+    if (!M.has(key)) M.set(key, { report: dtTxt(r.report_no), date: r.date || '', invoice: dtTxt(r.invoice_no), doc: [dtTxt(r.doc_type), dtTxt(r.doc_no)].filter(Boolean).join(' '), vehicle: dtTxt(r.vehicle), transporter: dtTxt(r.transporter), destination: dtTxt(r.destination), remarks: dtTxt(r.remarks), sizes: new Map(), total: 0 });
     const b = M.get(key); const s = dtSize(r.size) || '—'; b.sizes.set(s, r3((b.sizes.get(s) || 0) + num(r.qty))); b.total = r3(b.total + num(r.qty));
   });
   return Array.from(M.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -238,10 +238,10 @@ function dtSizeTable(g) {
 function dtBillsTable(k) {
   const B = dtBills(k);
   if (!B.length) return '<div class="small muted" style="padding:6px 0">No bills yet</div>';
-  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Date</th><th>Invoice</th><th>Transport doc</th><th>Vehicle</th><th>Transporter</th><th>Destination</th><th>Size-wise qty</th><th class="num">Total</th></tr>' +
-    B.map(b => '<tr><td>' + fmtD(b.date) + '</td><td><b>' + esc(b.invoice || '—') + '</b></td><td>' + esc(b.doc) + '</td><td>' + esc(b.vehicle) + '</td><td>' + esc(b.transporter) + '</td><td>' + esc(b.destination) + '</td><td>' +
+  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Date</th><th>Report</th><th>Invoice</th><th>Transport doc</th><th>Vehicle</th><th>Transporter</th><th>Destination</th><th>Size-wise qty</th><th class="num">Total</th></tr>' +
+    B.map(b => '<tr><td>' + fmtD(b.date) + '</td><td>' + esc(b.report || '') + '</td><td><b>' + (b.invoice ? esc(b.invoice) : '<span class="cf-chip cf-yellow">pending</span>') + '</b></td><td>' + esc(b.doc) + '</td><td>' + esc(b.vehicle) + '</td><td>' + esc(b.transporter) + '</td><td>' + esc(b.destination) + '</td><td>' +
       Array.from(b.sizes.entries()).sort((x, y) => dtSizeOrder(x[0], y[0])).map(([s, q]) => '<span class="dt-chip">' + esc(s) + ': <b>' + qtyFmt(q) + '</b></span>').join(' ') + '</td><td class="num"><b>' + qtyFmt(b.total) + '</b></td></tr>').join('') +
-    '<tr class="tt"><td colspan="7"><b>' + B.length + ' bill(s)</b></td><td class="num"><b>' + qtyFmt(r3(B.reduce((s, b) => s + b.total, 0))) + '</b></td></tr></table></div>';
+    '<tr class="tt"><td colspan="8"><b>' + B.length + ' dispatch(es)</b></td><td class="num"><b>' + qtyFmt(r3(B.reduce((s, b) => s + b.total, 0))) + '</b></td></tr></table></div>';
 }
 function dtSizeDialog(k) {
   const g = dtBook().G.get(k); if (!g) return;
@@ -255,47 +255,197 @@ function dtBillsDialog(k) {
     dtCanEdit() ? '<button class="btn primary" data-go>+ Dispatch</button>' : '');
   const go = d.querySelector('[data-go]'); if (go) go.addEventListener('click', () => { d.remove(); dtDispatchDialog(k); });
 }
-// one bill: the load's details once, then how many pairs of each size went
+/* ---- Dispatch report flow: + Dispatch makes a numbered Dispatch Report (PDF) for the pairs leaving, mails it to
+   the accounts person chosen, with the CEO, the brand's merchant and the sender in CC, and gives that person the
+   task "Make invoice for <report>". When that task is done, the dispatch person chosen gets "Please fill the
+   pending details"; opening it brings up the invoice and transport form, and saving it closes the task. ---- */
+const drAll = () => Store.all('dispatch_reports').filter(r => !r.cancelled);
+const dtUser = id => Store.get('users', id) || null;
+const dtUserByName = n => Store.all('users').find(u => u.active !== false && norm(u.name) === norm(n)) || null;
+const dtActiveUsers = () => Store.all('users').filter(u => u.active !== false && dtHas(u.name)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+const dtRealMail = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e || '').trim()) && !/@nexus\.local$/i.test(String(e || ''));
+const dtCeo = () => dtActiveUsers().find(u => /^kartik\b/i.test(u.name || '')) || dtActiveUsers().find(u => /\bCEO\b/i.test(u.designation || '')) || null;
+const dtPref = (k, v) => { try { if (v === undefined) return localStorage.getItem('nx_dsp_' + k) || ''; localStorage.setItem('nx_dsp_' + k, v); } catch (e) { } return ''; };
+function dtUserOpts(sel, prefer) {
+  const L = dtActiveUsers(); const first = L.filter(prefer), rest = L.filter(u => !prefer(u));
+  const o = u => '<option value="' + esc(u.id) + '"' + (u.id === sel ? ' selected' : '') + '>' + esc(u.name) + (u.department ? ' — ' + esc(pmCap ? pmCap(String(u.department)) : u.department) : '') + (dtRealMail(u.email) ? '' : ' (no email)') + '</option>';
+  return '<option value=""></option>' + (first.length ? '<optgroup label="Suggested">' + first.map(o).join('') + '</optgroup>' : '') + '<optgroup label="Everyone">' + rest.map(o).join('') + '</optgroup>';
+}
+
 function dtDispatchDialog(k) {
   if (!dtCanEdit()) { flash('You do not have edit access to Dispatch.', 'err'); return; }
   const g = dtBook().G.get(k); if (!g) return;
   const L = Array.from(g.sizes.values()).sort((a, b) => dtSizeOrder(a.size, b.size));
-  const trs = Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean)));
+  const merch = typeof brandPeople === 'function' ? dtUserByName(brandPeople(g.brand).merchant) : null;
+  const ceo = dtCeo();
+  const ccNames = [ceo && ceo.name, merch && merch.name, ME && ME.name].filter(Boolean);
   const f = (label, html) => '<label class="dt-f"><span>' + label + '</span>' + html + '</label>';
   const body = '<div class="dt-form">' +
-    f('Dispatch Date *', '<input type="date" data-k="date" value="' + todayYmd() + '">') + f('Invoice Number *', '<input data-k="invoice_no" placeholder="e.g. ZF/0701/2026-27">') +
-    f('Transport Doc Type', '<select data-k="doc_type"><option value=""></option>' + DT_DOCS.map(x => '<option>' + esc(x) + '</option>').join('') + '</select>') + f('Transport Document No.', '<input data-k="doc_no">') +
-    f('Transporter Name', '<input data-k="transporter" list="dlDtTr2"><datalist id="dlDtTr2">' + trs.map(t => '<option value="' + esc(t) + '">').join('') + '</datalist>') + f('Vehicle Number', '<input data-k="vehicle" style="text-transform:uppercase">') +
-    f('Destination', '<input data-k="destination">') + f('Remarks / LR / POD', '<input data-k="remarks">') + '</div>' +
-    '<div class="dlg-h" style="font-size:14px;margin-top:12px;display:flex;align-items:center">Pairs dispatched in this bill, size-wise<span class="grow"></span><button class="btn sm" data-fill>Fill RFD balance</button></div>' +
-    '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Already Dispatched</th><th class="num">RFD Balance</th><th class="num" style="width:130px">This Bill</th></tr>' +
+    f('Dispatch Date *', '<input type="date" data-k="date" value="' + todayYmd() + '">') +
+    f('Invoice to be made by *', '<select data-k="invoice_by">' + dtUserOpts(dtPref('invoice_by'), u => /ACCOUNT/i.test(u.department || '')) + '</select>') +
+    f('Pending details to be filled by *', '<select data-k="details_by">' + dtUserOpts(dtPref('details_by'), u => /DISPATCH/i.test(u.department || '')) + '</select>') +
+    f('Remarks', '<input data-k="remarks" placeholder="optional">') + '</div>' +
+    '<div class="small muted" style="margin:6px 0 0">The report is mailed to the invoice maker with <b>CC: ' + esc(ccNames.join(', ') || '—') + '</b>' + (merch ? '' : ' (no merchant found for ' + esc(g.brand) + ' in CDB)') + '.</div>' +
+    '<div class="dlg-h" style="font-size:14px;margin-top:12px;display:flex;align-items:center">Pairs in this dispatch, size-wise<span class="grow"></span><button class="btn sm" data-fill>Fill RFD balance</button></div>' +
+    '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Already Dispatched</th><th class="num">RFD Balance</th><th class="num" style="width:130px">This Dispatch</th></tr>' +
     L.map((s, i) => '<tr><td><b>' + esc(s.size) + '</b></td><td class="num">' + (s.order ? qtyFmt(s.order) : '') + '</td><td class="num">' + qtyFmt(s.rfd) + '</td><td class="num">' + qtyFmt(s.disp) + '</td><td class="num' + (s.rfdBal < 0 ? ' cf-red' : '') + '">' + qtyFmt(s.rfdBal) +
       '</td><td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-i="' + i + '" style="width:110px;text-align:right"></td></tr>').join('') +
-    '<tr class="tt"><td colspan="5"><b>Total this bill</b></td><td class="num"><b class="dt-tot">0</b></td></tr></table></div>' +
-    '<div class="dlg-h" style="font-size:14px;margin-top:14px">Bills so far</div>' + dtBillsTable(k);
-  const d = dtDlg('dtDispDlg', 'New dispatch — ' + dtGroupTitle(g), body, '<button class="btn primary" data-save>Save bill</button>');
+    '<tr class="tt"><td colspan="5"><b>Total this dispatch</b></td><td class="num"><b class="dt-tot">0</b></td></tr></table></div>' +
+    '<div class="dlg-h" style="font-size:14px;margin-top:14px">Dispatches so far</div>' + dtBillsTable(k);
+  const d = dtDlg('dtDispDlg', 'New dispatch report — ' + dtGroupTitle(g), body, '<button class="btn primary" data-save>Create report &amp; send</button>');
   const ins = Array.from(d.querySelectorAll('input[data-i]'));
   const tot = () => { let t = 0; ins.forEach((x, i) => { const v = num(x.value); t += v; x.closest('td').classList.toggle('cf-orange', v > Math.max(0, L[i].rfdBal)); }); d.querySelector('.dt-tot').textContent = qtyFmt(r3(t)); };
   ins.forEach(x => x.addEventListener('input', tot));
   d.querySelector('[data-fill]').addEventListener('click', () => { ins.forEach((x, i) => { x.value = L[i].rfdBal > 0 ? L[i].rfdBal : ''; }); tot(); });
-  d.querySelector('[data-k="invoice_no"]').focus();
-  d.querySelector('[data-save]').addEventListener('click', () => {
+  if (ins[0]) ins[0].focus();
+  d.querySelector('[data-save]').addEventListener('click', async ev => {
     const v = {}; d.querySelectorAll('[data-k]').forEach(x => { v[x.dataset.k] = x.value.trim(); });
     const msg = d.querySelector('.dt-msg');
     if (!v.date) { msg.textContent = 'Enter the dispatch date.'; return; }
-    if (!v.invoice_no) { msg.textContent = 'Enter the invoice number.'; return; }
     const qty = ins.map((x, i) => ({ s: L[i], q: num(x.value) })).filter(x => x.q > 0);
     if (!qty.length) { msg.textContent = 'Enter the pairs of at least one size.'; return; }
+    const inv = dtUser(v.invoice_by), det = dtUser(v.details_by);
+    if (!inv) { msg.textContent = 'Choose who makes the invoice.'; return; }
+    if (!det) { msg.textContent = 'Choose who fills the pending details.'; return; }
     const over = qty.filter(x => x.q > Math.max(0, x.s.rfdBal));
-    if (over.length && !confirm('More than the RFD balance for size ' + over.map(x => x.s.size).join(', ') + '. Save anyway?')) return;
-    if (dtBills(k).some(b => norm(b.invoice) === norm(v.invoice_no)) && !confirm('Invoice ' + v.invoice_no + ' already has pairs for this article. Add these to it?')) return;
-    const jc = g.jcs.size === 1 ? Array.from(g.jcs)[0] : '';
-    qty.forEach(x => Store.put('dispatch_entries', { id: uid(), date: v.date, brand: g.brand, so: g.so, jc_no: jc, article: g.article, colour: g.colour, size: x.s.size === '—' ? '' : x.s.size, qty: x.q,
-      invoice_no: v.invoice_no, doc_type: v.doc_type, doc_no: v.doc_no, transporter: v.transporter, vehicle: v.vehicle.toUpperCase(), destination: v.destination, remarks: v.remarks }));
-    const total = r3(qty.reduce((s, x) => s + x.q, 0));
-    audit('dispatch.bill', v.invoice_no, g.brand + ' · ' + g.so + ' · ' + g.article + ' · ' + g.colour + ' — ' + qty.map(x => x.s.size + ':' + x.q).join(', ') + ' = ' + total + ' pairs');
-    DT_BOOK = null; d.remove(); flash('Bill ' + esc(v.invoice_no) + ' saved — ' + qtyFmt(total) + ' pairs in ' + qty.length + ' size(s).'); VIEWS.rfd.render();
+    if (over.length && !confirm('More than the RFD balance for size ' + over.map(x => x.s.size).join(', ') + '. Create the report anyway?')) return;
+    ev.target.disabled = true; ev.target.textContent = 'Creating…';
+    dtPref('invoice_by', inv.id); dtPref('details_by', det.id);
+    const rep = dtMakeReport(g, qty, v, inv, det, merch, ceo);
+    d.remove(); DT_BOOK = null; VIEWS.rfd.render();
+    flash('Dispatch Report ' + esc(rep.no) + ' created — ' + qtyFmt(rep.total) + ' pairs. Mailing it to ' + esc(inv.name) + '…');
+    await dtMailReport(rep);
   });
+}
+function dtMakeReport(g, qty, v, inv, det, merch, ceo) {
+  const no = fyNo('dispatch_reports', 'DR', 3);
+  const id = uid(); const jc = g.jcs.size === 1 ? Array.from(g.jcs)[0] : '';
+  const sizes = qty.map(x => ({ size: x.s.size === '—' ? '' : x.s.size, qty: x.q, order: x.s.order || '', rfd: x.s.rfd, before: x.s.disp, after: r3(x.s.rfdBal - x.q) }));
+  const total = r3(qty.reduce((s, x) => s + x.q, 0));
+  const rep = Store.put('dispatch_reports', { id, no, date: v.date, brand: g.brand, so: g.so, article: g.article, colour: g.colour, jcs: Array.from(g.jcs), sizes, total, remarks: v.remarks || '',
+    invoice_by: inv.name, invoice_by_id: inv.id, details_by: det.name, details_by_id: det.id, merchant: merch ? merch.name : '', status: 'Invoice pending', by: ME.name });
+  // the pairs count as dispatched from now; the invoice and transport details are filled on these rows later
+  qty.forEach(x => Store.put('dispatch_entries', { id: uid(), date: v.date, brand: g.brand, so: g.so, jc_no: jc, article: g.article, colour: g.colour, size: x.s.size === '—' ? '' : x.s.size, qty: x.q,
+    report_id: id, report_no: no, invoice_no: '', doc_type: '', doc_no: '', transporter: '', vehicle: '', destination: '', remarks: v.remarks || '' }));
+  autoTask('Make invoice for Dispatch Report ' + no + ' — ' + g.brand + ' · ' + g.article + ' · ' + g.colour + ' (' + qtyFmt(total) + ' pairs)', inv.name, 0, { kind: 'dsp_invoice', report_id: id, report_no: no, src: 'dispatch' }, 'dispatch');
+  audit('dispatch.report', no, g.brand + ' · ' + g.so + ' · ' + g.article + ' · ' + g.colour + ' — ' + sizes.map(s => s.size + ':' + s.qty).join(', ') + ' = ' + total + ' pairs · invoice by ' + inv.name + ' · details by ' + det.name);
+  return rep;
+}
+// the report itself: one A4 page, letterhead, the order, the pairs of each size, signatures
+function dtReportHtml(r) {
+  const s = settings(); const tot = k => r3(r.sizes.reduce((a, x) => a + num(x[k]), 0));
+  const td = 'border:1px solid #c9d1d9;padding:7px 10px', th = td + ';background:#0d3b4f;color:#fff;font-size:11px;text-transform:uppercase;letter-spacing:.05em';
+  const kv = (k, v) => '<tr><td style="padding:5px 0;color:#5b6670;width:38%;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em">' + esc(k) + '</td><td style="padding:5px 0;font-weight:600">' + esc(v || '—') + '</td></tr>';
+  return '<div style="width:760px;padding:34px 38px;font:13px/1.45 Segoe UI,Helvetica,Arial,sans-serif;color:#16202b;background:#fff">' +
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0d3b4f;padding-bottom:12px">' +
+      '<div><div style="font-size:21px;font-weight:800;letter-spacing:.01em">' + esc(s.company || 'Zooto Fashion Pvt Ltd') + '</div><div style="color:#5b6670;font-size:11.5px;max-width:420px">' + esc(s.address || '') + (s.gstin ? '<br>GSTIN ' + esc(s.gstin) : '') + '</div></div>' +
+      '<div style="text-align:right"><div style="font-size:17px;font-weight:800;letter-spacing:.08em;color:#0d3b4f">DISPATCH REPORT</div><div style="font-size:15px;font-weight:700;margin-top:2px">' + esc(r.no) + '</div><div style="color:#5b6670;font-size:12px">' + esc(fmtD(r.date)) + '</div></div></div>' +
+    '<div style="display:flex;gap:30px;margin:16px 0 6px"><table style="flex:1;border-collapse:collapse">' + kv('Customer / Brand', r.brand) + kv('Sales Order No.', r.so) + kv('Job Card(s)', (r.jcs || []).join(', ')) + '</table>' +
+      '<table style="flex:1;border-collapse:collapse">' + kv('Article / Style', r.article) + kv('Colour', r.colour) + kv('Merchant', r.merchant) + '</table></div>' +
+    '<table style="width:100%;border-collapse:collapse;margin-top:12px"><tr><th style="' + th + ';text-align:left">Size</th><th style="' + th + ';text-align:right">Order Qty</th><th style="' + th + ';text-align:right">RFD Received</th><th style="' + th + ';text-align:right">Dispatched Before</th><th style="' + th + ';text-align:right;background:#0d7377">This Dispatch</th><th style="' + th + ';text-align:right">RFD Balance After</th></tr>' +
+      r.sizes.map((x, i) => '<tr style="background:' + (i % 2 ? '#f6f8fa' : '#fff') + '"><td style="' + td + ';font-weight:700">' + esc(x.size || '—') + '</td><td style="' + td + ';text-align:right">' + (x.order === '' ? '' : qtyFmt(x.order)) + '</td><td style="' + td + ';text-align:right">' + qtyFmt(x.rfd) + '</td><td style="' + td + ';text-align:right">' + qtyFmt(x.before) + '</td><td style="' + td + ';text-align:right;font-weight:800;background:#e6f4f4">' + qtyFmt(x.qty) + '</td><td style="' + td + ';text-align:right">' + qtyFmt(x.after) + '</td></tr>').join('') +
+      '<tr style="background:#eef2f5;font-weight:800"><td style="' + td + '">TOTAL</td><td style="' + td + ';text-align:right">' + (tot('order') ? qtyFmt(tot('order')) : '') + '</td><td style="' + td + ';text-align:right">' + qtyFmt(tot('rfd')) + '</td><td style="' + td + ';text-align:right">' + qtyFmt(tot('before')) + '</td><td style="' + td + ';text-align:right;background:#d3ecec;font-size:15px">' + qtyFmt(r.total) + '</td><td style="' + td + ';text-align:right">' + qtyFmt(tot('after')) + '</td></tr></table>' +
+    '<div style="margin-top:14px;padding:10px 12px;border-left:4px solid #0d7377;background:#f3f8f8;font-size:12.5px">Total pairs in this dispatch: <b>' + qtyFmt(r.total) + '</b> in ' + r.sizes.length + ' size(s). ' +
+      'Please prepare the tax invoice for the quantities above. The invoice number and transport details will be added to this dispatch once the invoice is made.' + (r.remarks ? '<br><b>Remarks:</b> ' + esc(r.remarks) : '') + '</div>' +
+    '<table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:12px"><tr>' +
+      [['Invoice to be made by', r.invoice_by], ['Details to be filled by', r.details_by], ['Prepared by', r.by]].map(x => '<td style="padding:4px 0;color:#5b6670">' + esc(x[0]) + '<br><b style="color:#16202b">' + esc(x[1] || '—') + '</b></td>').join('') + '</tr></table>' +
+    '<div style="display:flex;justify-content:space-between;margin-top:56px;font-size:11.5px;color:#333">' + ['Prepared By', 'Checked By (Dispatch Head)', 'Authorised Signatory'].map(x => '<div style="border-top:1px solid #333;padding:4px 18px 0;min-width:180px;text-align:center">' + x + '</div>').join('') + '</div>' +
+    '<div style="margin-top:22px;color:#8a949e;font-size:10.5px;text-align:center">Generated by Nexus 2.0 on ' + esc(fmtDT(nowIso())) + ' · ' + esc(r.no) + '</div></div>';
+}
+async function dtReportPdf(r) {
+  await waLib();
+  const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff';
+  box.innerHTML = dtReportHtml(r); document.body.appendChild(box);
+  try {
+    const uri = await window.html2pdf().set({ margin: 8, image: { type: 'jpeg', quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(box.firstElementChild).outputPdf('datauristring');
+    return uri.slice(uri.indexOf('base64,') + 7);
+  } finally { box.remove(); }
+}
+function dtPrintReport(r) {
+  const w = window.open(''); if (!w) { flash('Allow pop-ups to print the report.', 'err'); return; }
+  w.document.write('<html><head><title>' + esc(r.no) + '</title><style>@media print{body{margin:0}}</style></head><body style="margin:0;background:#fff">' + dtReportHtml(r) + '<script>setTimeout(function(){window.print()},300)</' + 'script></body></html>');
+  w.document.close();
+}
+async function dtMailReport(r, resend) {
+  const inv = dtUser(r.invoice_by_id) || dtUserByName(r.invoice_by); const to = inv && dtRealMail(inv.email) ? String(inv.email).trim() : '';
+  const ccU = [dtCeo(), dtUserByName(r.merchant), ME && (dtUser(ME.id) || ME)].filter(Boolean);
+  const cc = Array.from(new Set(ccU.map(u => String(u.email || '').trim().toLowerCase()).filter(e => dtRealMail(e) && e !== to.toLowerCase()))).join(',');
+  const sizes = r.sizes.map(s => (s.size || '—') + ': ' + qtyFmt(s.qty)).join(', ');
+  const body = 'Dear ' + (r.invoice_by || 'Sir / Madam') + ',\n\n' +
+    'Please find attached Dispatch Report ' + r.no + ' dated ' + fmtD(r.date) + '.\n\n' +
+    'Customer / Brand : ' + r.brand + '\nSales Order No.  : ' + (r.so || '-') + '\nArticle / Style  : ' + r.article + '\nColour           : ' + r.colour + '\nJob Card(s)      : ' + ((r.jcs || []).join(', ') || '-') + '\n' +
+    'Pairs            : ' + qtyFmt(r.total) + '  (' + sizes + ')\n\n' +
+    'Kindly prepare the tax invoice for the above quantity. The task "Make invoice for Dispatch Report ' + r.no + '" has been assigned to you in Nexus; please mark it done once the invoice is made.\n\n' +
+    (r.remarks ? 'Remarks: ' + r.remarks + '\n\n' : '') +
+    'Regards,\n' + r.by + '\nDispatch — ' + (settings().company || 'Zooto Fashion Pvt Ltd');
+  const mq = Store.put('mail_queue', { id: uid(), to, cc, subject: 'Dispatch Report ' + r.no + ' — ' + r.brand + ' · ' + r.article + ' · ' + r.colour + ' (' + qtyFmt(r.total) + ' pairs) — please make the invoice',
+    body, ref: r.no, name: 'Nexus 2.0 — Dispatch', no_reply: true, attach_pdf: true, status: to ? 'queued' : 'no_recipient', error: to ? '' : (r.invoice_by || 'The invoice maker') + ' has no email in Users', at: nowIso(), by: ME.name });
+  const rec = Store.get('dispatch_reports', r.id); if (rec) { rec.mail_id = mq.id; rec.mailed_at = nowIso(); Store.put('dispatch_reports', rec); }
+  if (!to) { flash('Report ' + esc(r.no) + ' made and the task assigned, but not mailed — ' + esc(r.invoice_by) + ' has no email in Users.', 'err'); return; }
+  try {
+    const pdf = await dtReportPdf(r);
+    await mailSend(mq.id, resend, { pdf, pdf_name: 'Dispatch_Report_' + String(r.no).replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf' });
+    const m2 = Store.get('mail_queue', mq.id) || {};
+    if (m2.status === 'sent') flash('Dispatch Report ' + esc(r.no) + ' mailed to ' + esc(r.invoice_by) + (cc ? ' (CC ' + esc(cc) + ')' : '') + '.');
+  } catch (e) { flash('Report made, but the mail did not go: ' + esc(e.message) + ' — use Resend mail in Dispatch Reports.', 'err'); }
+}
+// the invoice task is done: the dispatch person is asked for the pending details
+function dspInvoiceDone(t) {
+  const r = Store.get('dispatch_reports', t.report_id); if (!r || r.status !== 'Invoice pending') return;
+  r.status = 'Details pending'; r.invoice_done_at = nowIso(); r.invoice_done_by = ME.name; Store.put('dispatch_reports', r);
+  autoTask('Please fill the pending details — Dispatch Report ' + r.no + ' — ' + r.brand + ' · ' + r.article + ' (' + qtyFmt(r.total) + ' pairs)', r.details_by, 0, { kind: 'dsp_details', report_id: r.id, report_no: r.no, src: 'dispatch' }, 'dispatch');
+  audit('dispatch.invoice_done', r.no, 'Invoice made by ' + ME.name + ' · details task to ' + r.details_by);
+}
+// opening the details task brings up the form; saving it closes the task
+function dspDetailsFromTask(t, ymd) {
+  const r = Store.get('dispatch_reports', t.report_id); if (!r) { flash('The dispatch report of this task was not found.', 'err'); return; }
+  DT_UI.tab = 'REPORTS'; go('rfd'); setTimeout(() => dtDetailsDialog(r.id, t, ymd), 120);
+}
+function dtDetailsDialog(rid, task, ymd) {
+  const r = Store.get('dispatch_reports', rid); if (!r) return;
+  const canDo = isSuperAdmin() || (task ? clCanMark(task) : (dtCanEdit() || (ME && norm(ME.name) === norm(r.details_by))));
+  if (!canDo) { flash('Only ' + esc(r.details_by) + ' or the Super Admin can fill these details.', 'err'); return; }
+  const dd = r.details || {};
+  const f = (label, html) => '<label class="dt-f"><span>' + label + '</span>' + html + '</label>';
+  const trs = Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean)));
+  const body = '<div class="small muted" style="margin-bottom:8px">' + esc(r.brand) + ' · ' + esc(r.so || '—') + ' · ' + esc(r.article) + ' · ' + esc(r.colour) + ' — <b>' + qtyFmt(r.total) + ' pairs</b> (' + r.sizes.map(s => esc(s.size || '—') + ': ' + qtyFmt(s.qty)).join(', ') + ')</div>' +
+    '<div class="dt-form">' +
+    f('Invoice Number *', '<input data-k="invoice_no" value="' + esc(dd.invoice_no || '') + '" placeholder="e.g. ZF/0701/2026-27">') +
+    f('Transport Doc Type', '<select data-k="doc_type"><option value=""></option>' + DT_DOCS.map(x => '<option' + (x === dd.doc_type ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select>') +
+    f('Transport Document No.', '<input data-k="doc_no" value="' + esc(dd.doc_no || '') + '">') +
+    f('Transporter Name', '<input data-k="transporter" list="dlDtTr3" value="' + esc(dd.transporter || '') + '"><datalist id="dlDtTr3">' + trs.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>') +
+    f('Vehicle Number', '<input data-k="vehicle" value="' + esc(dd.vehicle || '') + '" style="text-transform:uppercase">') +
+    f('Destination', '<input data-k="destination" value="' + esc(dd.destination || '') + '">') +
+    f('Remarks / LR / POD', '<input data-k="remarks" value="' + esc(dd.remarks || '') + '">') + '</div>';
+  const d = dtDlg('dtDetDlg', 'Pending details — Dispatch Report ' + esc(r.no), body, '<button class="btn" data-pdf>View report</button><button class="btn primary" data-save>Save details</button>');
+  d.querySelector('[data-k="invoice_no"]').focus();
+  d.querySelector('[data-pdf]').addEventListener('click', () => dtPrintReport(r));
+  d.querySelector('[data-save]').addEventListener('click', () => {
+    const v = {}; d.querySelectorAll('[data-k]').forEach(x => { v[x.dataset.k] = x.value.trim(); }); v.vehicle = v.vehicle.toUpperCase();
+    if (!v.invoice_no) { d.querySelector('.dt-msg').textContent = 'Enter the invoice number.'; return; }
+    deAll().filter(x => x.report_id === r.id).forEach(x => Store.put('dispatch_entries', Object.assign({}, x, { invoice_no: v.invoice_no, doc_type: v.doc_type, doc_no: v.doc_no, transporter: v.transporter, vehicle: v.vehicle, destination: v.destination, remarks: v.remarks || x.remarks || '' })));
+    const rec = Store.get('dispatch_reports', r.id); rec.details = v; rec.invoice_no = v.invoice_no; rec.status = 'Complete'; rec.details_at = nowIso(); rec.details_filled_by = ME.name; Store.put('dispatch_reports', rec);
+    // the details task closes itself
+    const tk = task || Store.all('checklist').find(x => x.kind === 'dsp_details' && x.report_id === r.id);
+    if (tk && typeof clDoneKey === 'function') { const day = ymd || todayYmd(); tk.done = tk.done || {}; if (!tk.done[clDoneKey(tk, day)]) { tk.done[clDoneKey(tk, day)] = { at: nowIso(), by: ME.name, remark: 'Invoice ' + v.invoice_no }; tk.done_at = nowIso(); if (typeof clPin === 'function') clPin(tk); Store.put('checklist', tk); } }
+    audit('dispatch.details', r.no, 'Invoice ' + v.invoice_no + (v.vehicle ? ' · ' + v.vehicle : '') + (v.transporter ? ' · ' + v.transporter : '') + (v.destination ? ' · ' + v.destination : ''));
+    d.remove(); DT_BOOK = null; renderNav(); VIEWS.rfd.render(); flash('Details saved for ' + esc(r.no) + ' — invoice ' + esc(v.invoice_no) + '. The task is closed.');
+  });
+}
+
+/* ---- Dispatch Reports: every report, its stage and its actions ---- */
+const DR_ST_CLS = { 'Invoice pending': 'cf-yellow', 'Details pending': 'cf-blue', Complete: 'cf-green' };
+function reportsHtml() {
+  const q = norm(DT_UI.q);
+  const L = drAll().filter(r => !q || [r.no, r.brand, r.so, r.article, r.colour, r.invoice_no, r.invoice_by, r.details_by].some(x => norm(x || '').includes(q))).sort((a, b) => String(b.no).localeCompare(String(a.no)));
+  const mail = r => { const m = r.mail_id && Store.get('mail_queue', r.mail_id); return !m ? '<span class="muted">not mailed</span>' : m.status === 'sent' ? '<span class="cf-chip cf-green">Sent</span>' : '<span class="cf-chip ' + (m.status === 'queued' ? 'cf-yellow' : 'cf-red') + '" title="' + esc(m.error || '') + '">' + esc(m.status) + '</span>'; };
+  return '<div class="dt-dash"><div class="dt-card"><div class="dt-ch">Dispatch reports (' + L.length + ')</div>' + (L.length ?
+    '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Report No.</th><th>Date</th><th>Brand</th><th>Sales Order</th><th>Article</th><th>Colour</th><th class="num">Pairs</th><th>Invoice by</th><th>Details by</th><th>Mail</th><th>Status</th><th>Invoice No.</th><th></th></tr>' +
+    L.map(r => '<tr><td><b>' + esc(r.no) + '</b></td><td>' + fmtD(r.date) + '</td><td>' + esc(r.brand) + '</td><td>' + esc(r.so) + '</td><td>' + esc(r.article) + '</td><td>' + esc(r.colour) + '</td><td class="num"><b>' + qtyFmt(r.total) + '</b></td><td>' + esc(r.invoice_by) + '</td><td>' + esc(r.details_by) + '</td><td>' + mail(r) + '</td>' +
+      '<td><span class="cf-chip ' + (DR_ST_CLS[r.status] || '') + '">' + esc(r.status) + '</span></td><td>' + esc(r.invoice_no || '') + '</td><td class="right" style="white-space:nowrap">' +
+      '<button class="btn sm" data-drv="' + esc(r.id) + '">View</button> ' + (dtCanEdit() ? '<button class="btn sm" data-drm="' + esc(r.id) + '">Resend mail</button> ' : '') +
+      (r.status !== 'Complete' && (isSuperAdmin() || dtCanEdit() || norm(ME.name) === norm(r.details_by)) ? '<button class="btn sm primary" data-drd="' + esc(r.id) + '">' + (r.status === 'Details pending' ? 'Fill details' : 'Fill details now') + '</button>' : '') + '</td></tr>').join('') + '</table></div>'
+    : '<div class="small muted">No dispatch reports yet. Use + Dispatch on a row of Dispatch Entries.</div>') + '</div></div>';
 }
 
 /* ---- 4. Dashboard ---- */
@@ -367,7 +517,7 @@ VIEWS.rfd = {
     dtFlush(); DT_BOOK = null;
     const ae = document.activeElement; const hadFocus = !!(ae && ae.closest && ae.closest('#dtBody'));
     // named as in the team's workbook: Dispatch Entries is the sheet that builds itself from RFD Receipts
-    const tabs = [{ v: 'RFD', l: 'RFD Receipts' }, { v: 'SUMMARY', l: 'Dispatch Entries' }, { v: 'DISPATCH', l: 'Bill Register' }, { v: 'DASH', l: 'Dashboard' }];
+    const tabs = [{ v: 'RFD', l: 'RFD Receipts' }, { v: 'SUMMARY', l: 'Dispatch Entries' }, { v: 'REPORTS', l: 'Dispatch Reports' }, { v: 'DISPATCH', l: 'Bill Register' }, { v: 'DASH', l: 'Dashboard' }];
     if (param && tabs.some(t => norm(t.v) === norm(param))) DT_UI.tab = String(param).toUpperCase();
     if (!tabs.some(t => t.v === DT_UI.tab)) DT_UI.tab = 'RFD';
     const t = DT_UI.tab, input = t === 'RFD' || t === 'DISPATCH';
@@ -380,9 +530,9 @@ VIEWS.rfd = {
     if (input && !dtCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>View only.</b> You do not have edit access to Dispatch, so this sheet will not take typing. Ask the Super Admin for access.</div>';
     h += '<datalist id="dlDtJc">' + jcs.map(j => '<option value="' + esc(j) + '">').join('') + '</datalist>' +
       '<datalist id="dlDtTr">' + Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean))).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>';
-    h += '<div id="dtBody" class="pm-body">' + (t === 'DASH' ? dashHtml() : '') + '</div>';
+    h += '<div id="dtBody" class="pm-body">' + (t === 'DASH' ? dashHtml() : t === 'REPORTS' ? reportsHtml() : '') + '</div>';
     h += '<div id="dtTabs" class="pm-tabs">' + tabs.map(x => '<button data-dtt="' + x.v + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
-      (input ? (t === 'RFD' ? '<span class="pm-hint">Every RFD row shows up in Dispatch Entries by itself · a job card fills brand, sales order, article, colour, order qty · saves automatically</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for bills · + Dispatch records a bill size-wise</span>' : '') + '</div>';
+      (input ? (t === 'RFD' ? '<span class="pm-hint">Every RFD row shows up in Dispatch Entries by itself · a job card fills brand, sales order, article, colour, order qty · saves automatically</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for dispatches · + Dispatch makes a Dispatch Report and sends it for invoice</span>' : '') + '</div>';
     const m = setMain(h);
     dtFit();
     const host = $('#dtBody', m);
@@ -390,7 +540,11 @@ VIEWS.rfd = {
     if (hadFocus && DT_GRID) DT_GRID.focus();
     dtFit();
     if (!DT_FIT_ON) { DT_FIT_ON = true; window.addEventListener('resize', dtFit); }
-    m.addEventListener('click', e => { const gr = e.target.closest('[data-dtg]'); if (gr) { dtSizeDialog(gr.dataset.dtg); return; } const b = e.target.closest('[data-dtt]'); if (!b) return; dtFlush(); DT_UI.tab = b.dataset.dtt; VIEWS.rfd.render(); });
+    m.addEventListener('click', e => {
+      const rv = e.target.closest('[data-drv]'); if (rv) { const r = Store.get('dispatch_reports', rv.dataset.drv); if (r) dtPrintReport(r); return; }
+      const rm = e.target.closest('[data-drm]'); if (rm) { const r = Store.get('dispatch_reports', rm.dataset.drm); if (r) { flash('Sending ' + esc(r.no) + '…'); dtMailReport(r, true).then(() => VIEWS.rfd.render()); } return; }
+      const rd = e.target.closest('[data-drd]'); if (rd) { dtDetailsDialog(rd.dataset.drd); return; }
+      const gr = e.target.closest('[data-dtg]'); if (gr) { dtSizeDialog(gr.dataset.dtg); return; } const b = e.target.closest('[data-dtt]'); if (!b) return; dtFlush(); DT_UI.tab = b.dataset.dtt; VIEWS.rfd.render(); });
     m.addEventListener('change', e => {
       if (e.target.id === 'dtFrom') { DT_UI.from = e.target.value; VIEWS.rfd.render(); }
       else if (e.target.id === 'dtTo') { DT_UI.to = e.target.value; VIEWS.rfd.render(); }
