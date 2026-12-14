@@ -9,17 +9,22 @@
 const MTK_UI = { f: 'all', q: '', open: null };
 const MTK_TAT_H = 4;          // hours Purchase has to raise a PO before the line turns red
 
-// the day a job card is planned on a line (Line Plan); '' when it is not planned yet
+// the day a job card is first planned anywhere (Weekly Plan, department masters, Line Plan); '' when it is not planned yet
+const mtWeekly = () => (typeof wpAll === 'function' ? wpAll() : []);
 function mtPlanDate(j) {
-  const ds = (typeof pmAll === 'function' ? pmAll() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date)
+  const ds = mtWeekly().filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date)
+    .concat((typeof pmAll === 'function' ? pmAll() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date))
     .concat((typeof lpPlans === 'function' ? lpPlans() : []).filter(p => norm(p.jc_no) === norm(j.no) && p.date).map(p => p.date)).sort();
   return ds[0] || '';
 }
 const MT_LEAD_DAYS = 7;      // material must be in the store this many days before its process runs
 const mtLeadDays = () => { const v = num(((typeof settings === 'function' ? settings() : null) || {}).material_lead_days); return v > 0 ? v : MT_LEAD_DAYS; };
 const mtProcKey = l => String((l || {}).process || '').trim().toUpperCase() || 'GENERAL';
-// the day this job card runs one line, from the Line Plan
+// the day this job card runs one department: the Weekly Plan decides; a department master (then the old Line Plan)
+// only fills in for a department the Weekly Plan does not have yet
 function mtLineDate(jc, line) {
+  const wk = mtWeekly().filter(p => norm(p.jc_no) === norm(jc) && norm(p.dept || '') === norm(line) && p.date).map(p => p.date).sort();
+  if (wk.length) return wk[0];
   const ds = (typeof pmAll === 'function' ? pmAll() : [])
     .filter(p => norm(p.jc_no) === norm(jc) && norm(p.dept || '') === norm(line) && p.date).map(p => p.date)
     .concat((typeof lpPlans === 'function' ? lpPlans() : [])
