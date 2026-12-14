@@ -47,15 +47,17 @@ const dtBookC = () => DT_BOOK || (DT_BOOK = dtBook());
 function dtBook() {
   const G = new Map(), S = new Map();
   const grp = r => { const k = dtGroupKey(r); if (!k) return null;
-    if (!G.has(k)) G.set(k, { k, brand: dtEff(r, 'brand'), so: dtEff(r, 'so'), article: dtEff(r, 'article'), colour: dtEff(r, 'colour'), jcs: new Set(), order: 0, rfd: 0, disp: 0, first: '', lastDisp: '', invoices: new Set(), sizes: new Map() });
+    if (!G.has(k)) G.set(k, { k, brand: dtEff(r, 'brand'), so: dtEff(r, 'so'), article: dtEff(r, 'article'), colour: dtEff(r, 'colour'), jcs: new Set(), order: 0, rfd: 0, disp: 0, first: '', lastDisp: '', await: 0, invoices: new Set(), sizes: new Map() });
     const g = G.get(k); if (dtHas(r.jc_no)) g.jcs.add(dtJc(r.jc_no)); return g; };
   const sz = (g, r) => { const s = dtSize(r.size) || '—'; const key = g.k + '#' + s;
-    if (!S.has(key)) { const x = { g, size: s, order: null, rfd: 0, disp: 0 }; S.set(key, x); g.sizes.set(s, x); } return S.get(key); };
+    if (!S.has(key)) { const x = { g, size: s, order: null, rfd: 0, disp: 0, await: 0 }; S.set(key, x); g.sizes.set(s, x); } return S.get(key); };
   rfAll().forEach(r => {
     const g = grp(r); if (!g) return; const s = sz(g, r);
-    s.rfd += num(r.rfd_qty);
+    s.rfd += dtRecvQty(r);
+    if (!dtRecvd(r)) s.await += num(r.rfd_qty);
     const oq = dtOrderQty(r); if (oq !== '') s.order = Math.max(s.order || 0, num(oq));   // the same size received twice is one order qty, not two
-    if (r.date && (!g.first || r.date < g.first)) g.first = r.date;
+    const rd = dtRecvd(r) ? String(r.received_at || '').slice(0, 10) || r.date : '';
+    if (rd && (!g.first || rd < g.first)) g.first = rd;
   });
   deAll().forEach(r => {
     const g = grp(r); if (!g) return; const s = sz(g, r);
@@ -64,11 +66,11 @@ function dtBook() {
     if (dtHas(r.invoice_no)) g.invoices.add(dtTxt(r.invoice_no));
   });
   G.forEach(g => {
-    g.sizes.forEach(s => { g.order += num(s.order); g.rfd += s.rfd; g.disp += s.disp; });
+    g.sizes.forEach(s => { g.order += num(s.order); g.rfd += s.rfd; g.disp += s.disp; g.await += s.await; }); g.await = r3(g.await);
     g.order = r3(g.order); g.rfd = r3(g.rfd); g.disp = r3(g.disp);
     g.orderBal = g.order > 0 ? r3(g.order - g.rfd) : '';
     g.rfdBal = r3(g.rfd - g.disp);
-    g.status = g.rfd <= 0 && g.disp <= 0 ? 'NO RFD' : g.rfdBal < 0 ? 'OVER-DISPATCH' : g.rfdBal === 0 ? 'DISPATCHED' : g.disp > 0 ? 'PART DISPATCH' : 'PENDING';
+    g.status = g.rfd <= 0 && g.disp <= 0 ? (g.await > 0 ? 'AWAITING RECEIPT' : 'NO RFD') : g.rfdBal < 0 ? 'OVER-DISPATCH' : g.rfdBal === 0 ? 'DISPATCHED' : g.disp > 0 ? 'PART DISPATCH' : 'PENDING';
     g.days = g.rfdBal > 0 && g.first ? Math.max(0, Math.round((new Date(todayYmd()) - new Date(g.first)) / 864e5)) : 0;
   });
   S.forEach(s => {
@@ -79,7 +81,7 @@ function dtBook() {
   });
   return { G, S };
 }
-const DT_ST_CLS = { 'OVER-DISPATCH': 'cf-red', PENDING: 'cf-yellow', 'PART DISPATCH': 'cf-blue', DISPATCHED: 'cf-green', COMPLETE: 'cf-green', 'EXCESS RFD': 'cf-red', 'NO RFD': 'cf-grey', 'NO ORDER QTY': 'cf-grey' };
+const DT_ST_CLS = { 'AWAITING RECEIPT': 'cf-orange', 'OVER-DISPATCH': 'cf-red', PENDING: 'cf-yellow', 'PART DISPATCH': 'cf-blue', DISPATCHED: 'cf-green', COMPLETE: 'cf-green', 'EXCESS RFD': 'cf-red', 'NO RFD': 'cf-grey', 'NO ORDER QTY': 'cf-grey' };
 
 /* ---- grid plumbing (the planner's, for this workbook): only changed cells are written ---- */
 let DT_GRID = null, DT_T = null, DT_SAVE = null, DT_PENDING = false;
@@ -137,22 +139,81 @@ function dtOpts(col, freeze) {
   };
 }
 
-/* ---- 1. RFD Receipts ---- */
-function rfdTab(host) {
+/* ---- 1. RFD: Production hands goods over (Production → Production Report → RFD Handover); the pairs count only once
+   someone from Dispatch marks the row Received (RFD Receipts here), with the pairs actually counted ---- */
+const dtRecvd = r => !!r.received;
+const dtRecvQty = r => dtRecvd(r) ? num(dtHas(r.received_qty) ? r.received_qty : r.rfd_qty) : 0;
+const dtProdCan = () => can('production', 'edit');
+function rfdCols(mode) {
+  const prod = mode === 'prod';
+  const base = [{ key: 'date', label: 'Handover Date', type: 'date', w: 104 }].concat(dtNameCols(), [
+    { key: 'dept', label: 'From Production Dept.', w: 130, choices: dtDepts },
+    { key: 'order_qty', label: 'Order Qty (Pairs)', type: 'number', num: true, w: 104, fmt: r => { const q = dtOrderQty(Object.assign({}, r, { order_qty: '' })); return q === '' ? '' : q; } },
+    { key: 'rfd_qty', label: 'RFD Qty (Pairs)', type: 'number', num: true, w: 100, cls: r => dtHas(r.rfd_qty) && dtHas(dtOrderQty(r)) && num(r.rfd_qty) > num(dtOrderQty(r)) ? 'cf-orange' : '' },
+    { key: 'remarks', label: 'Remarks / Location', w: 180 }
+  ]);
+  const recvCols = [
+    dtAuto('Dispatch Receipt', r => !dtHas(r.rfd_qty) && !dtRecvd(r) ? '' : dtRecvd(r) ? 'Received · ' + (r.received_by || '') + ' · ' + fmtD(String(r.received_at || '').slice(0, 10)) : 'Awaiting receipt', 220,
+      { cls: r => dtRecvd(r) ? 'cf-green' : dtHas(r.rfd_qty) ? 'cf-yellow' : '' }),
+    { key: 'received_qty', label: 'Received Qty (Pairs)', type: 'number', num: true, w: 116, ro: prod, roIf: r => !dtRecvd(r), roMsg: 'Mark the row received first.',
+      fmt: r => dtRecvd(r) ? num(r.rfd_qty) : '', cls: r => dtRecvd(r) && dtHas(r.received_qty) && num(r.received_qty) !== num(r.rfd_qty) ? 'cf-orange' : '' }
+  ];
+  if (prod) return base.concat(recvCols);
+  // the Dispatch view: what Production entered is read-only here; Dispatch marks it received
+  return base.map(c => Object.assign({}, c, { ro: true, choices: null, list: null })).concat(recvCols, [
+    { key: '_rcv', label: 'Receive', ro: true, btn: true, w: 104, fmt: r => !dtHas(r.rfd_qty) ? '' : dtRecvd(r) ? (isSuperAdmin() ? '↶ Undo' : '') : '✓ Receive',
+      cls: r => dtRecvd(r) ? 'sh-btn-x' : '', onClick: r => dtToggleReceipt(r) }
+  ]);
+}
+function dtToggleReceipt(r) {
+  if (!dtCanEdit()) { flash('Only the Dispatch team marks goods received.', 'err'); return; }
+  const doc = Store.get('rfd_receipts', r.id); if (!doc || !dtHas(doc.rfd_qty)) return;
+  if (doc.received) {
+    if (!isSuperAdmin()) return;
+    const was = doc.received_qty;
+    Store.put('rfd_receipts', Object.assign({}, doc, { received: false, received_qty: '', received_by: '', received_at: '' }));
+    audit('rfd.unreceive', doc.jc_no || doc.article, (doc.brand || '') + ' · ' + (doc.article || '') + ' · size ' + (doc.size || '') + ' — receipt of ' + (was || doc.rfd_qty) + ' undone');
+  } else {
+    Store.put('rfd_receipts', Object.assign({}, doc, { received: true, received_qty: num(doc.rfd_qty), received_by: ME.name, received_at: nowIso() }));
+    audit('rfd.receive', doc.jc_no || doc.article, (doc.brand || '') + ' · ' + (doc.so || '') + ' · ' + (doc.article || '') + ' · ' + (doc.colour || '') + ' · size ' + (doc.size || '') + ' — ' + doc.rfd_qty + ' pairs received');
+  }
+  DT_BOOK = null; VIEWS.rfd.render();
+}
+function dtReceiveAll() {
+  if (!dtCanEdit()) { flash('Only the Dispatch team marks goods received.', 'err'); return; }
+  const L = rfAll().filter(r => !r.received && dtHas(r.rfd_qty) && dtRange(r) && dtFind(r));
+  if (!L.length) { flash('Nothing waiting to be received in this view.'); return; }
+  if (!confirm('Mark ' + L.length + ' row(s), ' + qtyFmt(r3(L.reduce((s, r) => s + num(r.rfd_qty), 0))) + ' pairs, as received with the qty Production entered?')) return;
+  const at = nowIso();
+  L.forEach(doc => Store.put('rfd_receipts', Object.assign({}, doc, { received: true, received_qty: num(doc.rfd_qty), received_by: ME.name, received_at: at })));
+  audit('rfd.receive_all', 'RFD', L.length + ' row(s) received, ' + r3(L.reduce((s, r) => s + num(r.rfd_qty), 0)) + ' pairs');
+  DT_BOOK = null; VIEWS.rfd.render(); flash(L.length + ' row(s) marked received.');
+}
+function rfdTab(host, mode) {
+  const prod = mode === 'prod';
   const rows = dtSort(rfAll().filter(r => dtRange(r) && dtFind(r))).map(r => Object.assign({}, r));
-  DT_GRID = sheetGrid(host, Object.assign(dtOpts('rfd_receipts', 1), {
-    cols: [{ key: 'date', label: 'Received Date', type: 'date', w: 104 }].concat(dtNameCols(), [
-      { key: 'dept', label: 'From Production Dept.', w: 130, choices: dtDepts },
-      { key: 'order_qty', label: 'Order Qty (Pairs)', type: 'number', num: true, w: 104, fmt: r => { const q = dtOrderQty(Object.assign({}, r, { order_qty: '' })); return q === '' ? '' : q; } },
-      { key: 'rfd_qty', label: 'RFD Qty (Pairs)', type: 'number', num: true, w: 100, cls: r => dtHas(r.rfd_qty) && dtHas(dtOrderQty(r)) && num(r.rfd_qty) > num(dtOrderQty(r)) ? 'cf-orange' : '' },
-      { key: 'remarks', label: 'Remarks / Location', w: 200 }
-    ]),
-    rows, blank: () => ({ id: uid(), date: '', brand: '', so: '', jc_no: '', article: '', colour: '', size: '', dept: '', order_qty: '', rfd_qty: '', remarks: '' })
-  }));
-  DT_SAVE = () => dtStore('rfd_receipts', DT_GRID,
-    r => { if (![r.date, r.brand, r.so, r.jc_no, r.article, r.colour, r.size, r.dept, r.order_qty, r.rfd_qty, r.remarks].some(dtHas)) return false;
-      return (r.date && dtGroupKey(r) && dtHas(r.size) && dtHas(r.rfd_qty)) ? true : 'bad'; },
-    r => Object.assign({ date: r.date || '', dept: dtTxt(r.dept), order_qty: dtHas(r.order_qty) ? num(r.order_qty) : '', rfd_qty: dtHas(r.rfd_qty) ? num(r.rfd_qty) : '', remarks: dtTxt(r.remarks) }, dtNameSave(r)));
+  const canEd = prod ? dtProdCan() : dtCanEdit();
+  const col = 'rfd_receipts';
+  const opts = {
+    freeze: 1, keep: (DT_KEEP[prod ? 'PRODRFD' : 'RFD'] = DT_KEEP[prod ? 'PRODRFD' : 'RFD'] || {}), minRows: prod ? 60 : 1,
+    onFind: () => { const q = $(prod ? '#prQ' : '#dtQ'); if (q) { q.focus(); q.select(); } },
+    onEdit: row => { row.jc_no = dtJc(row.jc_no); },
+    onDirty: canEd ? dtDirty : null, locked: canEd ? '' : (prod ? 'This sheet is view-only for you — typing is not saved.' : dtLock()),
+    // once Dispatch has received a row it is a fact: Production can no longer change it (the Super Admin can)
+    rowLocked: prod ? (r => dtRecvd(Store.get(col, r.id) || r) && !isSuperAdmin()) : null,
+    rowLockMsg: 'Received by Dispatch — this row can no longer be changed here. Ask the Super Admin.',
+    onDeleteRows: prod ? (list => { if (!dtProdCan()) return; list.forEach(r => { const d = Store.get(col, r.id); if (d && (!d.received || isSuperAdmin())) Store.del(col, r.id); }); RES_CACHE.clear(); audit('rfd.rows_delete', 'RFD', list.length + ' row(s) deleted'); dtTag(0, 0); }) : null,
+    cols: rfdCols(mode), rows,
+    blank: () => ({ id: uid(), date: '', brand: '', so: '', jc_no: '', article: '', colour: '', size: '', dept: '', order_qty: '', rfd_qty: '', remarks: '' })
+  };
+  DT_GRID = sheetGrid(host, opts);
+  DT_SAVE = prod
+    ? () => dtStore(col, DT_GRID,
+      r => { if (![r.date, r.brand, r.so, r.jc_no, r.article, r.colour, r.size, r.dept, r.order_qty, r.rfd_qty, r.remarks].some(dtHas)) return false;
+        return (r.date && dtGroupKey(r) && dtHas(r.size) && dtHas(r.rfd_qty)) ? true : 'bad'; },
+      r => Object.assign({ date: r.date || '', dept: dtTxt(r.dept), order_qty: dtHas(r.order_qty) ? num(r.order_qty) : '', rfd_qty: dtHas(r.rfd_qty) ? num(r.rfd_qty) : '', remarks: dtTxt(r.remarks) }, dtNameSave(r)))
+    // the Dispatch view writes only the counted qty of a received row
+    : () => dtStore(col, DT_GRID, r => Store.get(col, r.id) ? true : false, r => ({ received_qty: dtHas(r.received_qty) ? num(r.received_qty) : num(r.rfd_qty) }));
 }
 
 /* ---- 2. Bill Register: one row per size per bill ---- */
@@ -186,11 +247,11 @@ function summaryTab(host) {
   const { G } = dtBookC(); const q = norm(DT_UI.q);
   const rows = Array.from(G.values()).filter(g => !q || [g.brand, g.so, g.article, g.colour, Array.from(g.jcs).join(' '), Array.from(g.invoices).join(' ')].some(x => norm(x).includes(q)))
     .sort((a, b) => (b.days - a.days) || String(a.brand).localeCompare(String(b.brand)))
-    .map(g => ({ id: g.k, brand: g.brand, so: g.so, jcs: Array.from(g.jcs).join(', '), article: g.article, colour: g.colour, order: g.order || '', rfd: g.rfd, orderBal: g.orderBal, disp: g.disp, rfdBal: g.rfdBal, status: g.status, days: g.days, last: g.lastDisp, bills: dtBills(g.k).length || '' }));
+    .map(g => ({ id: g.k, brand: g.brand, so: g.so, jcs: Array.from(g.jcs).join(', '), article: g.article, colour: g.colour, order: g.order || '', await: g.await || '', rfd: g.rfd, orderBal: g.orderBal, disp: g.disp, rfdBal: g.rfdBal, status: g.status, days: g.days, last: g.lastDisp, bills: dtBills(g.k).length || '' }));
   const c = (key, label, w, x) => Object.assign({ key, label, w, ro: true }, x && x.num ? { show: qtyFmt } : {}, x || {});
   DT_GRID = sheetGrid(host, { keep: (DT_KEEP.SUMMARY = DT_KEEP.SUMMARY || {}), freeze: 1, minRows: 1, rows, blank: () => ({ id: uid() }),
     cols: [c('brand', 'Customer / Brand', 120), c('so', 'Sales Order No.', 130), c('jcs', 'Job Card(s)', 100), c('article', 'Article / Style', 190), c('colour', 'Colour', 100),
-      c('order', 'Order Qty', 84, { num: true }), c('rfd', 'RFD Qty', 80, { num: true }),
+      c('order', 'Order Qty', 84, { num: true }), c('await', 'Awaiting Receipt', 104, { num: true, cls: r => num(r.await) > 0 ? 'cf-orange' : '' }), c('rfd', 'RFD Received', 96, { num: true }),
       c('orderBal', 'Order Balance', 100, { num: true, onClick: r => r.brand && dtSizeDialog(r.id), cls: r => num(r.orderBal) > 0 ? 'cf-yellow' : r.orderBal === 0 ? 'cf-green' : '' }),
       c('disp', 'Dispatched Qty', 104, { num: true, onClick: r => r.brand && dtBillsDialog(r.id) }),
       c('rfdBal', 'RFD Balance', 90, { num: true, cls: r => r.rfdBal < 0 ? 'cf-red' : '' }),
@@ -484,6 +545,7 @@ function dashHtml() {
     '<div class="dt-tiles">' +
       tile('Order Qty', qtyFmt(order), L.length + ' order group(s)') + tile('RFD Received', qtyFmt(rfd), todayRfd ? '+' + qtyFmt(todayRfd) + ' today' : 'none today') +
       tile('Dispatched', qtyFmt(disp), todayDisp ? '+' + qtyFmt(todayDisp) + ' today' : 'none today') + tile('RFD Waiting to Dispatch', qtyFmt(pend), open.length + ' open group(s)', pend > 0 ? 'dt-hi' : '') +
+      tile('Awaiting Receipt', qtyFmt(sum(g => g.await)), 'sent by Production, not yet received', sum(g => g.await) > 0 ? 'dt-warn-t' : 'dt-ok') +
       tile('Pending over 3 days', late.length, qtyFmt(r3(late.reduce((s, g) => s + g.rfdBal, 0))) + ' pairs', late.length ? 'dt-bad' : 'dt-ok') +
       tile('Over-dispatch', over.length, over.length ? 'look into these' : 'none', over.length ? 'dt-bad' : 'dt-ok') +
     '</div>' +
@@ -526,21 +588,22 @@ VIEWS.rfd = {
     let h = '<div class="pm-bar">' +
       (input ? '<span class="small">From</span> <input type="date" id="dtFrom" value="' + esc(DT_UI.from) + '"> <span class="small">To</span> <input type="date" id="dtTo" value="' + esc(DT_UI.to) + '"> ' : '') +
       (t !== 'DASH' ? '<input id="dtQ" placeholder="Find brand, sales order, article, job card, invoice…" value="' + esc(DT_UI.q) + '" style="width:260px">' : '') +
-      '<span class="grow"></span><span id="dtTag" class="small muted"></span> <button class="btn" onclick="window.print()">Print</button></div>';
-    if (input && !dtCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>View only.</b> You do not have edit access to Dispatch, so this sheet will not take typing. Ask the Super Admin for access.</div>';
+      '<span class="grow"></span><span id="dtTag" class="small muted"></span> ' + (t === 'RFD' && dtCanEdit() ? '<button class="btn primary" data-rcvall>✓ Receive all waiting</button> ' : '') + '<button class="btn" onclick="window.print()">Print</button></div>';
+    if (t === 'DISPATCH' && !dtCanEdit()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>View only.</b> You do not have edit access to Dispatch, so this sheet will not take typing. Ask the Super Admin for access.</div>';
     h += '<datalist id="dlDtJc">' + jcs.map(j => '<option value="' + esc(j) + '">').join('') + '</datalist>' +
       '<datalist id="dlDtTr">' + Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean))).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>';
     h += '<div id="dtBody" class="pm-body">' + (t === 'DASH' ? dashHtml() : t === 'REPORTS' ? reportsHtml() : '') + '</div>';
     h += '<div id="dtTabs" class="pm-tabs">' + tabs.map(x => '<button data-dtt="' + x.v + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
-      (input ? (t === 'RFD' ? '<span class="pm-hint">Every RFD row shows up in Dispatch Entries by itself · a job card fills brand, sales order, article, colour, order qty · saves automatically</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for dispatches · + Dispatch makes a Dispatch Report and sends it for invoice</span>' : '') + '</div>';
+      (input ? (t === 'RFD' ? '<span class="pm-hint">Production enters these in Production Report → RFD Handover · pairs count only after ✓ Receive · change Received Qty if fewer pairs came</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for dispatches · + Dispatch makes a Dispatch Report and sends it for invoice</span>' : '') + '</div>';
     const m = setMain(h);
     dtFit();
     const host = $('#dtBody', m);
-    if (t === 'RFD') rfdTab(host); else if (t === 'DISPATCH') dispTab(host); else if (t === 'SUMMARY') summaryTab(host);
+    if (t === 'RFD') rfdTab(host, 'disp'); else if (t === 'DISPATCH') dispTab(host); else if (t === 'SUMMARY') summaryTab(host);
     if (hadFocus && DT_GRID) DT_GRID.focus();
     dtFit();
     if (!DT_FIT_ON) { DT_FIT_ON = true; window.addEventListener('resize', dtFit); }
     m.addEventListener('click', e => {
+      if (e.target.closest('[data-rcvall]')) { dtReceiveAll(); return; }
       const rv = e.target.closest('[data-drv]'); if (rv) { const r = Store.get('dispatch_reports', rv.dataset.drv); if (r) dtPrintReport(r); return; }
       const rm = e.target.closest('[data-drm]'); if (rm) { const r = Store.get('dispatch_reports', rm.dataset.drm); if (r) { flash('Sending ' + esc(r.no) + '…'); dtMailReport(r, true).then(() => VIEWS.rfd.render()); } return; }
       const rd = e.target.closest('[data-drd]'); if (rd) { dtDetailsDialog(rd.dataset.drd); return; }
@@ -555,3 +618,39 @@ VIEWS.rfd = {
     });
   }
 };
+
+
+/* ---- Production → Production Report: RFD Handover (the sheet Production fills) beside the stage-wise report ---- */
+const PR_TAB = { t: 'RFD' };
+if (VIEWS.prodreport && !VIEWS.prodreport._stage) {
+  VIEWS.prodreport._stage = VIEWS.prodreport.render;
+  VIEWS.prodreport.render = function (param) {
+    const bar = '<div id="prTabs" class="pm-tabs" style="margin-top:8px">' + [['RFD', 'RFD Handover'], ['STAGE', 'Stage-wise Report']].map(([v, l]) => '<button data-prt="' + v + '" class="pm-tab' + (PR_TAB.t === v ? ' on' : '') + '">' + l + '</button>').join('') +
+      (PR_TAB.t === 'RFD' ? '<span class="pm-hint">Finished goods handed to Dispatch, one row per size · a job card fills brand, sales order, article, colour, order qty · Dispatch marks each row received</span>' : '') + '</div>';
+    if (PR_TAB.t === 'STAGE') { VIEWS.prodreport._stage.call(this, param); $('#main').insertAdjacentHTML('beforeend', bar); return; }
+    dtFlush(); DT_BOOK = null;
+    const ae = document.activeElement; const hadFocus = !!(ae && ae.closest && ae.closest('#dtBody'));
+    DT_GRID = null; DT_SAVE = null;
+    const jcs = Array.from(new Set(Store.all('orders').flatMap(o => (o.lines || []).map(l => l.jc_no)).filter(Boolean)));
+    let h = '<div class="pm-bar"><span class="small">From</span> <input type="date" id="dtFrom" value="' + esc(DT_UI.from) + '"> <span class="small">To</span> <input type="date" id="dtTo" value="' + esc(DT_UI.to) + '"> ' +
+      '<input id="prQ" placeholder="Find brand, sales order, article, job card…" value="' + esc(DT_UI.q) + '" style="width:260px"><span class="grow"></span><span id="dtTag" class="small muted"></span> <button class="btn" onclick="window.print()">Print</button></div>';
+    if (!dtProdCan()) h += '<div class="small" style="margin:0 0 6px;padding:7px 10px;background:var(--pending-bg);border:1px solid var(--line);border-radius:5px"><b>View only.</b> You do not have edit access to Production, so this sheet will not take typing.</div>';
+    h += '<datalist id="dlDtJc">' + jcs.map(j => '<option value="' + esc(j) + '">').join('') + '</datalist>';
+    h += '<div id="dtBody" class="pm-body"></div>' + bar.replace(' style="margin-top:8px"', '').replace('id="prTabs"', 'id="dtTabs"');
+    const m = setMain(h);
+    dtFit(); rfdTab($('#dtBody', m), 'prod'); if (hadFocus && DT_GRID) DT_GRID.focus(); dtFit();
+    if (!DT_FIT_ON) { DT_FIT_ON = true; window.addEventListener('resize', dtFit); }
+    m.addEventListener('change', e => {
+      if (e.target.id === 'dtFrom') { DT_UI.from = e.target.value; VIEWS.prodreport.render(); }
+      else if (e.target.id === 'dtTo') { DT_UI.to = e.target.value; VIEWS.prodreport.render(); }
+    });
+    let tm; m.addEventListener('input', e => {
+      if (e.target.id !== 'prQ') return;
+      clearTimeout(tm); tm = setTimeout(() => { dtFlush(); DT_UI.q = e.target.value; VIEWS.prodreport.render(); const i = $('#prQ'); if (i) { i.focus(); i.selectionStart = i.value.length; } }, 350);
+    });
+  };
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-prt]'); if (!b) return;
+    dtFlush(); PR_TAB.t = b.dataset.prt; VIEWS.prodreport.render();
+  });
+}

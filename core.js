@@ -1161,7 +1161,7 @@ let SEG_HANDLER = null;
 /* Unsaved typing on the screen. A cloud change (someone else saved something) refreshes the screen only while
    nothing has been typed on it; otherwise the data is still taken in, and the screen redraws on the next navigation. */
 let MAIN_DIRTY = false;
-const selfSaving = t => !!(t.closest('.sh-wrap') || t.id === 'pmQ' || t.id === 'pmFrom' || t.id === 'pmTo');
+const selfSaving = t => !!(t.closest('.sh-wrap') || ['pmQ', 'pmFrom', 'pmTo', 'dtQ', 'dtFrom', 'dtTo', 'prQ'].includes(t.id));
 document.addEventListener('input', e => { if (e.target && e.target.closest && e.target.closest('#main') && e.target.id !== 'gsearch' && !selfSaving(e.target)) MAIN_DIRTY = true; });
 document.addEventListener('change', e => { if (e.target && e.target.closest && e.target.closest('#main') && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !selfSaving(e.target)) MAIN_DIRTY = true; });
 function cloudRefreshOk() { const a = document.activeElement; return !MAIN_DIRTY && (!a || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)); }

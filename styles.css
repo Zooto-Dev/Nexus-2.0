@@ -1204,3 +1204,5 @@ table.sh td.sh-link{color:var(--accent);text-decoration:underline;text-decoratio
 .dt-card table tr.click{cursor:pointer}.dt-card table tr.click:hover td{background:var(--accent-bg)}
 @media (max-width:1100px){.dt-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.dt-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:760px){.dt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-row{grid-template-columns:1fr}.dt-ages{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-form{grid-template-columns:1fr}}
+.dt-tile.dt-warn-t{border-top-color:#b54708}
+.dt-tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
