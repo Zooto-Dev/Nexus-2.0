@@ -161,25 +161,49 @@ function sheetGrid(host, o) {
     view.forEach(ri => { const t = disp(rows[ri], c); if (t) w = Math.max(w, cv.measureText(t).width + 16); });
     cols[c].w = Math.max(48, Math.min(420, Math.ceil(w))); draw();
   }
-  // a real calendar for a date cell: the browser's own date picker, written back as a normal edit
-  function openCal() {
-    const col = cols[cur.c]; if (col.type !== 'date' || o.locked) return;
-    if (roAt(cur.r, cur.c)) { if (lockedAt(cur.r) && o.rowLockMsg) flash(o.rowLockMsg, 'err'); else if (col.roMsg) flash(col.roMsg, 'err'); return; }
-    const td = tdMap[cur.r] && tdMap[cur.r][cur.c]; if (!td) return;
-    const rc = td.getBoundingClientRect(); const r0 = cur.r, c0 = cur.c;
-    const inp = document.createElement('input'); inp.type = 'date'; inp.className = 'sh-calin';
-    inp.value = String(raw(rows[view[r0]] || {}, c0) || '').slice(0, 10);
-    inp.style.cssText = 'position:fixed;left:' + rc.left + 'px;top:' + rc.top + 'px;width:' + Math.max(rc.width, 140) + 'px;height:' + rc.height + 'px;z-index:70';
-    document.body.appendChild(inp);
-    let done = false;
-    const finish = save => { if (done) return; done = true; const v = inp.value; inp.remove(); if (save && v) { op(() => setVal(r0, c0, v)); draw(); } focusWrap(); };
-    inp.addEventListener('change', () => finish(true));
-    inp.addEventListener('keydown', e => { if (e.key === 'Escape') finish(false); if (e.key === 'Enter') finish(true); });
-    inp.addEventListener('blur', () => setTimeout(() => finish(false), 150));
-    inp.focus(); try { inp.showPicker(); } catch (e) { }
+  // Google-Sheets style: while a date cell is being edited a calendar sits under it; typing still works
+  let calEl = null;
+  function closeCal() { if (calEl) { calEl.remove(); calEl = null; } }
+  function showCal(inp, td) {
+    closeCal();
+    const MN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const pad2 = n => String(n).padStart(2, '0');
+    const el = document.createElement('div'); el.className = 'sh-calpop'; calEl = el;
+    let vy, vm;
+    const picked = () => { const d = shDate(inp.value); return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ''; };
+    const seed = () => { const d = picked() || todayYmd(); vy = +d.slice(0, 4); vm = +d.slice(5, 7) - 1; };
+    const render = () => {
+      const sel = picked(), tdy = todayYmd();
+      const first = new Date(vy, vm, 1).getDay(), days = new Date(vy, vm + 1, 0).getDate();
+      let h = '<div class="sh-calhd"><button type="button" data-cal="-1" title="Previous month">&#8249;</button><b>' + MN[vm] + ' ' + vy + '</b><button type="button" data-cal="1" title="Next month">&#8250;</button></div><div class="sh-calgrid">';
+      ['Su','Mo','Tu','We','Th','Fr','Sa'].forEach(w => { h += '<span class="sh-calw">' + w + '</span>'; });
+      for (let k = 0; k < first; k++) h += '<span></span>';
+      for (let d = 1; d <= days; d++) {
+        const iso = vy + '-' + pad2(vm + 1) + '-' + pad2(d);
+        h += '<button type="button" class="sh-cald' + (iso === sel ? ' on' : '') + (iso === tdy ? ' now' : '') + '" data-day="' + iso + '">' + d + '</button>';
+      }
+      el.innerHTML = h + '</div><div class="sh-calft"><button type="button" data-day="' + tdy + '">Today</button><button type="button" data-clear="1">Clear</button></div>';
+    };
+    const place = () => {
+      if (!calEl) return;
+      const rc = td.getBoundingClientRect(), w = el.offsetWidth, ht = el.offsetHeight;
+      let top = rc.bottom + 2; if (top + ht > innerHeight - 4 && rc.top - ht - 2 > 4) top = rc.top - ht - 2;
+      el.style.left = Math.max(4, Math.min(rc.left, innerWidth - w - 4)) + 'px'; el.style.top = Math.max(4, top) + 'px';
+    };
+    seed(); render(); document.body.appendChild(el); place();
+    // keep the cell's input focused, so the edit isn't committed by a blur
+    el.addEventListener('mousedown', e => e.preventDefault());
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b || !editing || editing.inp !== inp) return;
+      if (b.dataset.cal) { vm += +b.dataset.cal; if (vm < 0) { vm = 11; vy--; } if (vm > 11) { vm = 0; vy++; } render(); place(); inp.focus(); return; }
+      inp.value = b.dataset.clear ? '' : shDisp(b.dataset.day);
+      commit(); draw(); focusWrap();
+    });
+    inp.addEventListener('input', () => { if (picked()) { seed(); render(); } else render(); });
+    if (wrapEl) wrapEl.addEventListener('scroll', place, { passive: true });
   }
   function draw() {
-    drawing = true; buildView(); pad();
+    closeCal(); drawing = true; buildView(); pad();
     const had = host.contains(document.activeElement);
     const at = wrapEl && host.contains(wrapEl) ? { t: wrapEl.scrollTop, l: wrapEl.scrollLeft } : (keep && keep.scroll) || null;
     const fz = c => c < frz ? ' style="position:sticky;left:' + frzLeft(c) + 'px;z-index:2"' : '';
@@ -236,7 +260,6 @@ function sheetGrid(host, o) {
       if (!editing) {
         act.insertAdjacentHTML('beforeend', '<span class="sh-fill"></span>');
         if (cols[cur.c].choices && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb" title="Open the list (Alt+↓)">▾</span>');
-        else if (cols[cur.c].type === 'date' && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb sh-cal" title="Pick a date (Alt+↓)">&#128197;</span>');
       }
       if (scroll && !(keep && keep.quiet)) scrollTo(act);
     }
@@ -315,10 +338,11 @@ function sheetGrid(host, o) {
     }
     td.innerHTML = '<input class="sh-ed"' + (list ? ' list="' + list + '"' : '') + ' value="' + shEsc(v) + '">';
     const inp = td.firstElementChild; editing = { r: cur.r, c: cur.c, inp }; inp.focus();
+    if (col.type === 'date') showCal(inp, td);
     if (seed == null) inp.select(); else if (inp.setSelectionRange) try { inp.setSelectionRange(v.length, v.length); } catch (e) {}
   }
   function commit() {
-    if (!editing || !editing.inp) { editing = null; return false; } const e = editing; editing = null;
+    closeCal(); if (!editing || !editing.inp) { editing = null; return false; } const e = editing; editing = null;
     return op(() => setVal(e.r, e.c, e.inp.value)) > 0;
   }
   function fillSel(v) { const s = sel(); op(() => { for (let r = s.r0; r <= s.r1; r++) for (let c = s.c0; c <= s.c1; c++) setVal(r, c, v); }); draw(); }
@@ -501,7 +525,6 @@ function sheetGrid(host, o) {
       if (td) { const r = +td.dataset.r, c = +td.dataset.c, s = sel(); if (!(r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1)) { if (editing) { commit(); cur = { r, c }; anchor = { r, c }; draw(); } else { cur = { r, c }; anchor = { r, c }; paint(false); } } }
       return;
     }
-    if (ev.target.closest('.sh-cal')) { ev.preventDefault(); openCal(); return; }
     if (ev.target.closest('.sh-ddb')) { ev.preventDefault(); openList(); return; }
     const zb = ev.target.closest('[data-z]');
     if (zb) { ev.preventDefault(); setZoom(zb.dataset.z); return; }
@@ -580,7 +603,7 @@ function sheetGrid(host, o) {
     if (mod && k === 'End') { ev.preventDefault(); goTo(lastUsed(), cols.length - 1, ev.shiftKey, true); return; }
     if (k === ' ' && ev.shiftKey && !mod) { ev.preventDefault(); anchor = { r: cur.r, c: 0 }; cur = { r: cur.r, c: cols.length - 1 }; paint(false); return; }
     if (k === ' ' && mod) { ev.preventDefault(); anchor = { r: 0, c: cur.c }; cur = { r: view.length - 1, c: cur.c }; paint(false); return; }
-    if (ev.altKey && k === 'ArrowDown') { ev.preventDefault(); if (cols[cur.c].type === 'date') openCal(); else openList(); return; }
+    if (ev.altKey && k === 'ArrowDown') { ev.preventDefault(); if (cols[cur.c].type === 'date') startEdit(); else openList(); return; }
     if (k === 'ArrowDown') { ev.preventDefault(); (mod ? edgeMove : move)(1, 0, ev.shiftKey); return; }
     if (k === 'ArrowUp') { ev.preventDefault(); (mod ? edgeMove : move)(-1, 0, ev.shiftKey); return; }
     if (k === 'ArrowLeft') { ev.preventDefault(); (mod ? edgeMove : move)(0, -1, ev.shiftKey); return; }
@@ -597,7 +620,7 @@ function sheetGrid(host, o) {
   host.addEventListener('copy', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); const s = sel(); flash('Copied — ' + (s.r1 - s.r0 + 1) + ' row(s) × ' + (s.c1 - s.c0 + 1) + ' column.'); });
   host.addEventListener('cut', ev => { if (editing) return; ev.preventDefault(); ev.clipboardData.setData('text/plain', selText()); clearSel(); });
   host.addEventListener('paste', ev => { if (editing) return; const t = ev.clipboardData ? ev.clipboardData.getData('text') : ''; if (t === '') return; ev.preventDefault(); pasteText(t); });
-  host.addEventListener('focusout', ev => { if (drawing || !editing) return; if (ev.target.classList && ev.target.classList.contains('sh-ed')) { commit(); draw(); } });
+  host.addEventListener('focusout', ev => { if (drawing || !editing) return; if (ev.target.classList && ev.target.classList.contains('sh-ed')) { if (calEl && ev.relatedTarget && calEl.contains(ev.relatedTarget)) return; commit(); draw(); } });
   if (keep && keep.scroll) keep.quiet = true;
   draw();
   const takeTouched = () => { const out = Array.from(touched.entries()).map(([row, keys]) => ({ row, keys })); touched.clear(); return out; };

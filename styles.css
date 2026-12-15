@@ -1214,5 +1214,17 @@ table.sh thead tr:nth-child(2) th .sh-fbtn{position:absolute;right:2px;top:50%;t
 .sh-zoom button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--panel);border-radius:4px;min-width:22px;height:18px;line-height:14px;cursor:pointer;color:var(--text);padding:0 5px}
 .sh-zoom button:hover{background:var(--accent-bg);color:var(--accent)}
 .sh-zoom b{min-width:40px;text-align:center;font-size:11.5px;cursor:pointer;color:var(--text)}
-.sh-cal{font-size:11px}
-input.sh-calin{font:12px var(--font);border:2px solid var(--accent);border-radius:3px;background:var(--panel)}
+.sh-calpop{position:fixed;z-index:80;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:8px;width:236px;font:12px var(--font);user-select:none}
+.sh-calhd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.sh-calhd b{font-size:13px}
+.sh-calpop button{font:inherit;border:0;background:none;cursor:pointer;color:inherit;border-radius:50%}
+.sh-calhd button{width:28px;height:28px;font-size:18px;line-height:1}
+.sh-calhd button:hover,.sh-cald:hover{background:var(--hover,rgba(0,0,0,.07))}
+.sh-calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.sh-calw{color:var(--muted);font-size:11px;padding:3px 0}
+.sh-cald{height:30px}
+.sh-cald.now{box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent);font-weight:600}
+.sh-cald.on{background:var(--accent)!important;color:#fff!important}
+.sh-calft{display:flex;justify-content:space-between;margin-top:6px;border-top:1px solid var(--line);padding-top:6px}
+.sh-calft button{border-radius:4px;padding:4px 10px;color:var(--accent);font-weight:600}
+.sh-calft button:hover{background:var(--hover,rgba(0,0,0,.07))}
