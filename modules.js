@@ -99,7 +99,7 @@ function stockMaps() {
   const add = (m, k, q) => { const key = norm(k); m[key] = (m[key] || 0) + q; };
   Store.all('opening_stock').forEach(o => { if (o.status === 'Approved') add(stk, o.material, num(o.qty)); });   // approved opening stock
   Store.all('stock_adj').forEach(a => { if (a.status === 'Approved') add(stk, a.material, num(a.qty)); });        // approved stock adjustments (+ / −)
-  Store.all('grns').forEach(g => (g.lines || []).forEach(l => { add(stk, l.material, num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0)); add(rej, l.material, num(l.rejected) + num(l.over_inv)); if (l.excess_status === 'Rejected') add(rtvx, l.material, num(l.excess)); }));
+  Store.all('grns').filter(g => !g.hold).forEach(g => (g.lines || []).forEach(l => { add(stk, l.material, num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0)); add(rej, l.material, num(l.rejected) + num(l.over_inv)); if (l.excess_status === 'Rejected') add(rtvx, l.material, num(l.excess)); }));
   // only APPROVED issues deduct stock (a pending request does not); returns add back
   Store.all('issues').forEach(i => {
     if (i.status !== 'Approved') return;
@@ -173,7 +173,7 @@ const qWhole = v => Math.max(0, Math.ceil(num(v) - 1e-9));
 function roundUom(uom, q) { return qWhole(q); }
 // received on a PO line = what its GRNs record (accepted + rejected). The copy on the line is only a cache,
 // so a stale save of the PO can never lose a receipt.
-function grnLinesOf(p, l, k) { return Store.all('grns').filter(g => g.po_id === p.id || (!g.po_id && norm(g.po_no) === norm(p.no))).flatMap(g => (g.lines || []).filter(x => x.po_line != null && k != null ? x.po_line === k : norm(x.material) === norm(l.material))); }
+function grnLinesOf(p, l, k) { return Store.all('grns').filter(g => !g.hold).filter(g => g.po_id === p.id || (!g.po_id && norm(g.po_no) === norm(p.no))).flatMap(g => (g.lines || []).filter(x => x.po_line != null && k != null ? x.po_line === k : norm(x.material) === norm(l.material))); }
 // received = accepted only. Rejected material goes back to the vendor, so the PO stays open for its replacement
 function grnRecvOf(p, l, k) { return r3(grnLinesOf(p, l, k).reduce((a, x) => a + num(x.accepted), 0)); }
 function grnAcceptedOf(p, l, k) { return r3(grnLinesOf(p, l, k).reduce((a, x) => a + num(x.accepted), 0)); }
@@ -1518,7 +1518,7 @@ VIEWS.rejstock = {
           '<td class="right nowrap">' + (edit && a > 0.0001 ? '<a href="#/rtv">RTV \u2192</a> ' : '') + (edit && b > 0.0001 ? '<button class="btn sm ghost" data-act="scrap-open" data-c="' + esc(m.code) + '">Write off</button>' : '') + '</td></tr>' +
           (VIEWS.rejstock.scrap === m.code ? '<tr class="inline-form"><td colspan="6"><div class="row"><label>Write-off qty * (max ' + qtyFmt(b) + ')<input id="scQty" type="number" min="0" step="any" value="' + b + '"></label><label>Remark<input id="scRem" placeholder="e.g. scrapped / sold as waste"></label><button class="btn primary sm" data-act="scrap-save" data-c="' + esc(m.code) + '" data-max="' + b + '">Write off</button></div></td></tr>' : ''); }).join('')
         : '<tr><td colspan="6" class="empty">No line rejection stock</td></tr>') + '</table></div>';
-    const xs = []; Store.all('grns').forEach(g2 => (g2.lines || []).forEach(l => { if (l.excess_status === 'Rejected' && num(l.excess) > 0) xs.push({ g: g2, l }); }));
+    const xs = []; Store.all('grns').filter(g2 => !g2.hold).forEach(g2 => (g2.lines || []).forEach(l => { if (l.excess_status === 'Rejected' && num(l.excess) > 0) xs.push({ g: g2, l }); }));
     const xret = {}; Store.all('rtvs').filter(r => r.source === 'excess').forEach(r => { const k = norm(r.vendor + '|' + r.material); xret[k] = (xret[k] || 0) + num(r.qty); });
     h += '<h2>Excess RTV stock</h2><div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>Invoice No</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Excess Rejected</th><th>Rejected By</th><th class="num">Balance to Return</th><th></th></tr>' +
       (xs.length ? xs.map(({ g: g2, l }) => { const k = norm(g2.vendor + '|' + l.material); const back = Math.min(num(l.excess), xret[k] || 0); xret[k] = Math.max(0, (xret[k] || 0) - num(l.excess)); const m = matBy(l.material) || {}; const bal = num(l.excess) - back;
@@ -1548,7 +1548,7 @@ VIEWS.rtv = {
     if (RTV_UI.form && edit) {
       // vendor-wise rejection sources from GRNs
       const srcRows = [];
-      Store.all('grns').forEach(g => g.lines.forEach(l => { if (num(l.rejected) > 0) srcRows.push({ vendor: g.vendor, material: l.material, invoice: g.invoice, date: g.date, qty: num(l.rejected), source: 'grn' }); if (l.excess_status === 'Rejected' && num(l.excess) > 0) srcRows.push({ vendor: g.vendor, material: l.material, invoice: g.invoice, date: g.date, qty: num(l.excess), source: 'excess' }); }));
+      Store.all('grns').filter(g => !g.hold).forEach(g => g.lines.forEach(l => { if (num(l.rejected) > 0) srcRows.push({ vendor: g.vendor, material: l.material, invoice: g.invoice, date: g.date, qty: num(l.rejected), source: 'grn' }); if (l.excess_status === 'Rejected' && num(l.excess) > 0) srcRows.push({ vendor: g.vendor, material: l.material, invoice: g.invoice, date: g.date, qty: num(l.excess), source: 'excess' }); }));
       Store.all('issues').filter(i => i.type === 'line_reject' && i.returnable && i.vendor).forEach(i => srcRows.push({ vendor: i.vendor, material: i.material, invoice: 'LINE ' + (i.to_jc || ''), date: i.date, qty: num(i.qty), source: 'line' }));
       const returned = {};
       Store.all('rtvs').forEach(r => { const k = norm(r.vendor + '|' + r.material + '|' + (r.source || 'grn')); returned[k] = (returned[k] || 0) + num(r.qty); });

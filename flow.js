@@ -348,6 +348,7 @@ function inwardQcState(i) {
 }
 function inwardStage(i) {
   if (i.status === 'GRN Done') return 'GRN Done';
+  if (i.status === 'GRN Hold') return 'GRN on hold — approval';
   if (i.status === 'Invoice Rejected' || i.inv_status === 'Rejected') return 'Invoice Rejected';
   if (i.inv_status === 'Hold') return 'Invoice on Hold';
   if (i.inv_status !== 'Approved') return 'Invoice Approval Pending';
@@ -386,14 +387,11 @@ VIEWS.inward = {
     const edit = can('store', 'edit'); const U = INW_UI; const F = U.f;
     let h = '<div class="toolbar"><span class="grow"></span>' + (edit ? '<button class="btn ' + (U.form ? '' : 'primary') + '" data-act="inw-new">' + (U.form ? 'Close' : '+ Gate Entry') + '</button>' : '') + '</div>';
     if (U.form && edit) {
-      const vendors = Array.from(new Set(inwardPOs().map(p => p.vendor))).sort();
-      const pos = U.ven ? inwardPOs(U.ven) : [];
+      const vendors = Array.from(new Set(openPOs().map(p => p.vendor))).sort();   // any vendor with an open PO; the PO is picked at GRN
       const qc = !!(vendorBy(U.ven) || {}).qc_required;
       const sel = (id, opts, val, ph, dis) => '<select id="' + id + '"' + (dis ? ' disabled' : '') + '><option value="">' + ph + '</option>' + opts.map(o => '<option' + (o === val ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
       const inp = (k, type) => '<input data-f="' + k + '"' + (type ? ' type="' + type + '"' + (type === 'number' ? ' min="0" step="any"' : '') : '') + ' value="' + esc(F[k] || '') + '" autocomplete="off">';
       const smp = U.bt === 'Sample';
-      const poItems = pos.length && U.po ? ((inwardPOs(U.ven).find(p => norm(p.no) === norm(U.po)) || { lines: [] }).lines || []).map(l => l.material) : [];
-      const itemList = Array.from(new Set(poItems.concat(Store.all('materials').map(m => m.code).filter(Boolean))));
       // a dropdown that shows the name but carries the code
       const selKV = (id, pairs, val, ph) => '<select id="' + id + '"><option value="">' + ph + '</option>' +
         pairs.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === val ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
@@ -403,8 +401,7 @@ VIEWS.inward = {
         ['Bill Type', seg('inwBt', ['Invoice', 'Sample'], U.bt)],
         ['Vendor *', smp ? sel('inwVen', smpVendors, U.ven, 'Select vendor…')
           : sel('inwVen', vendors, U.ven, vendors.length ? 'Select vendor…' : 'No open PO')]
-      ].concat(smp ? [] : [['PO Number *', sel('inwPo', pos.map(p => p.no), U.po, U.ven ? (pos.length ? 'Select PO…' : 'No PO available') : '—', !U.ven)]])
-        .concat([
+      ].concat([
           [U.bt + ' No *', inp('bill_no')],
           [U.bt + ' Date *', inp('bill_date', 'date')],
           ['Inwarding Date', '<input value="' + fmtD(todayYmd()) + '" readonly>']
@@ -484,7 +481,7 @@ ACTIONS['inw-save'] = () => {
   const U = INW_UI, F = U.f; const vm = vendorBy(U.ven) || {}; const qc = !!vm.qc_required;
   const billNo = String(F.bill_no || '').trim();
   const smp = U.bt === 'Sample';
-  let err = !U.ven ? 'Select the vendor.' : (!smp && !U.po) ? 'Select the PO number.' : !billNo ? U.bt + ' No is required.' : !F.bill_date ? U.bt + ' Date is required.'
+  let err = !U.ven ? 'Select the vendor.' : !billNo ? U.bt + ' No is required.' : !F.bill_date ? U.bt + ' Date is required.'
     : (qc && !String(F.qc_no || '').trim()) ? 'QC No is required for this vendor.' : (qc && !U.qcDoc) ? 'Attach the QC report.'
       : !U.photo ? 'Attach the invoice photo.' : '';
   if (!err && !(num(F.qty) > 0)) err = U.bt + ' Qty is required.';
@@ -493,23 +490,14 @@ ACTIONS['inw-save'] = () => {
   F.qty = qWhole(F.qty);
   if (err) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(err) + '</span>'; return; }
   const dupe = sameBill(U.ven, billNo); if (dupe) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(sameBillMsg(dupe, billNo)) + '</span>'; return; }
-  if (!smp && pendingInwardOf(U.po)) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(U.po) + ' already has a gate entry waiting for GRN.</span>'; return; }
-  const p = smp ? { lines: [{ material: U.item, brand: '' }] } : openPOs().find(x => norm(x.no) === norm(U.po) && norm(x.vendor) === norm(U.ven));
-  if (!p) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(U.po) + ' is not an open approved PO of ' + esc(U.ven) + '.</span>'; return; }
-  const qcl = [];
-  p.lines.forEach(l => {
-    const m = matBy(l.material); if (!m || !isQcCat(m.group)) return;
-    let q = qcl.find(x => x.material === m.code);
-    if (!q) { q = { material: m.code, category: m.group, brands: [], result: '', photo: '', m_status: '', m_photo: '', m_note: '' }; qcl.push(q); }
-    String(l.brand || '').split(',').map(x => x.trim()).filter(Boolean).forEach(b => { if (!q.brands.includes(b)) q.brands.push(b); });
-  });
-  qcl.forEach(q => { q.merchants = Array.from(new Set(q.brands.map(brandMerchant).filter(Boolean))); });
+  if (!smp && !openPOs().some(x => norm(x.vendor) === norm(U.ven))) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(U.ven) + ' has no open approved PO.</span>'; return; }
+  const qcl = [];   // QC is done item by item on the GRN line now
   const grnNo = reserveGrnNo();
-  const i = Store.put('inwards', { id: uid(), no: nextNo('inwards', 'INW'), grn_no: grnNo, at: nowIso(), date: todayYmd(), bill_type: U.bt, vendor: U.ven, po_no: smp ? '' : U.po, bill_no: billNo, bill_date: F.bill_date, qty: num(F.qty),
+  const i = Store.put('inwards', { id: uid(), no: nextNo('inwards', 'INW'), grn_no: grnNo, at: nowIso(), date: todayYmd(), bill_type: U.bt, vendor: U.ven, po_no: '', bill_no: billNo, bill_date: F.bill_date, qty: num(F.qty),
     qc_no: String(F.qc_no || '').trim(), qc_report: U.qcDoc || '', photo: U.photo, remark: String(F.remark || '').trim(), status: 'Pending GRN', inv_status: '', qc: qcl, by: ME.name,
     req_by: U.bt === 'Sample' ? U.req : '', sample_item: U.bt === 'Sample' ? U.item : '' });
   if (smp && typeof autoTask === 'function') { try { const ru = Store.all('users').find(u => norm(u.name) === norm(U.req)); if (ru && ru.doer) autoTask('Approve sample — ' + U.ven + ' · ' + billNo + ' (' + ((matBy(U.item) || {}).name || U.item) + ')', ru.doer, 0, { kind: 'sample_approve', inward_id: i.id, party: U.ven, ref: billNo }, 'Gate entry'); } catch (e) { console.error(e); } }
-  audit('inward.create', i.no, U.bt + ' · ' + U.ven + (smp ? '' : ' · ' + U.po) + ' · ' + billNo + ' · ' + grnNo + (U.bt === 'Sample' ? ' · asked by ' + U.req + ' · ' + U.item : '')); waSend('gate_entry', i.id);
+  audit('inward.create', i.no, U.bt + ' · ' + U.ven + ' · ' + billNo + ' · ' + grnNo + (U.bt === 'Sample' ? ' · asked by ' + U.req + ' · ' + U.item : '')); waSend('gate_entry', i.id);
   Object.assign(U, { form: false, ven: '', po: '', f: {}, photo: '', qcDoc: '', req: '', item: '' });
   flash(esc(i.no) + ' saved — GRN No ' + esc(grnNo) + '. ' + (U.bt === 'Sample' ? 'Waiting for ' + esc(U.req) + ' to approve it.' : 'Invoice approval pending.')); VIEWS.inward.render();
 };
@@ -528,8 +516,8 @@ VIEWS.invapproval = {
           : '<tr><td colspan="13" class="empty">No invoices waiting for approval</td></tr>') + '</table></div>');
       return;
     }
-    const p = Store.all('purchase_orders').find(x => norm(x.no) === norm(i.po_no)) || { lines: [] };
-    const codes = Array.from(new Set(p.lines.map(l => l.material).concat(i.sample_item ? [i.sample_item] : [])));
+    const iaPos = i.po_no ? Store.all('purchase_orders').filter(x => norm(x.no) === norm(i.po_no)) : openPOs().filter(x => norm(x.vendor) === norm(i.vendor));
+    const codes = Array.from(new Set(iaPos.flatMap(x => x.lines.map(l => l.material)).concat(i.sample_item ? [i.sample_item] : [])));
     if (!IA_UI.notes.length) IA_UI.notes = (i.grn_notes || []).length ? i.grn_notes.map(x => Object.assign({}, x))
       : [i.sample_item ? { inv_item: (matBy(i.sample_item) || {}).name || i.sample_item, code: i.sample_item, note: '' } : { inv_item: '', code: '', note: '' }];
     let h = '<div class="toolbar"><button class="btn" data-act="ia-back">‹ Back</button><span class="grow"></span>';
@@ -541,8 +529,8 @@ VIEWS.invapproval = {
       .concat(inwIsSample(i) ? [['Sample asked for by', '<b>' + esc(i.req_by || '') + '</b>'], ['Sample of item', esc(i.sample_item || '') + (matBy(i.sample_item) ? ' · ' + esc((matBy(i.sample_item) || {}).name || '') : '')]] : [])
       .concat(i.inv_status === 'Hold' ? [['Hold Reason', esc(i.inv_hold_reason || '')]] : [])) + '</div>' +
       '<div class="ia-photo">' + (i.photo ? '<img src="' + i.photo + '" data-act="img-view" data-src="' + esc(i.photo) + '">' : '') + '</div></div>';
-    h += '<h2>PO items</h2><div class="tbl-wrap"><table><tr><th class="num">Sr</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">PO Qty</th><th class="num">Received</th><th class="num">Pending</th></tr>' +
-      poItemGroups(p).map((grp, k) => { const l = grp.lines[0]; return '<tr><td class="num">' + (k + 1) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + qtyFmt(grp.qty) + '</td><td class="num">' + qtyFmt(grp.received) + '</td><td class="num">' + qtyFmt(grp.pen) + '</td></tr>'; }).join('') + '</table></div>';
+    h += '<h2>Open PO items of ' + esc(i.vendor) + '</h2><div class="tbl-wrap"><table><tr><th class="num">Sr</th><th>PO No</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">PO Qty</th><th class="num">Received</th><th class="num">Pending</th></tr>' +
+      iaPos.flatMap(p => poItemGroups(p).map(grp => ({ p, grp }))).map(({ p, grp }, k) => { const l = grp.lines[0]; return '<tr><td class="num">' + (k + 1) + '</td><td>' + esc(p.no) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + qtyFmt(grp.qty) + '</td><td class="num">' + qtyFmt(grp.received) + '</td><td class="num">' + qtyFmt(grp.pen) + '</td></tr>'; }).join('') + '</table></div>';
     h += '<h2>GRN notes</h2><div class="tbl-wrap"><table id="iaNotes"><tr><th class="num">Sr</th><th>Item name on invoice</th><th>Item Code</th><th>Item Name</th><th>Note</th><th></th></tr>' +
       IA_UI.notes.map((n, k) => '<tr data-ian="' + k + '"><td class="num">' + (k + 1) + '</td><td><input data-ia="inv_item" value="' + esc(n.inv_item) + '" style="min-width:220px"' + (edit ? '' : ' disabled') + '></td><td><select data-ia="code"' + (edit ? '' : ' disabled') + '><option value="">Select…</option>' + codes.map(c => '<option' + (norm(c) === norm(n.code) ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></td><td>' + esc((matBy(n.code) || {}).name || '') + '</td><td><input data-ia="note" value="' + esc(n.note) + '" style="min-width:220px"' + (edit ? '' : ' disabled') + '></td><td>' + (edit ? '<button class="btn ghost sm danger" data-act="ia-del" data-k="' + k + '">×</button>' : '') + '</td></tr>').join('') + '</table></div>' +
       (edit ? '<a class="small" data-act="ia-add">+ add item</a>' : '');
@@ -666,8 +654,14 @@ VIEWS.swatch = {
       const jr = (q.brands || []).some(b => { const c = Store.all('customers').find(x => norm(x.name) === norm(b)); return c && c.junior_merchandiser && isMyMerchant(c.junior_merchandiser); });
       if (isSuperAdmin() || ms.some(isMyMerchant) || jr || (!ms.length && canApprove())) mine.push({ i, q });
     }));
+    // QC done on the GRN line: one row per GRN part + item
+    Store.all('grns').filter(g => g.hold).forEach(g => { const seen = new Set(); (g.lines || []).forEach(l => {
+      const q = l.qc; if (!q || q.result !== 'Mismatch' || q.m_status || seen.has(norm(l.material))) return; seen.add(norm(l.material));
+      const ms = q.merchants || [];
+      if (isSuperAdmin() || ms.some(isMyMerchant) || (!ms.length && canApprove())) mine.push({ g, l, q, i: { id: g.id, no: g.no, vendor: g.vendor, po_no: g.po_no } });
+    }); });
     let h = '<div class="tbl-wrap"><table><tr><th>Inward</th><th>Vendor</th><th>PO</th><th>Item Code</th><th>Item Name</th><th>Brand</th><th>Merchant</th><th>QC By</th><th>Approval Card + Sample Photo</th><th>Note</th>' + (edit ? '<th></th>' : '') + '</tr>' +
-      (mine.length ? mine.map(({ i, q }) => { const k = i.id + '|' + q.material;
+      (mine.length ? mine.map(({ i, q, g, l }) => { const k = i.id + '|' + (g ? l.material : q.material); if (g) return grnSwRow(g, l, q, k, edit);
         return '<tr><td><b>' + esc(i.no) + '</b></td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no) + '</td><td>' + esc(q.material) + '</td><td>' + esc((matBy(q.material) || {}).name || '') + '</td><td>' + esc(q.brands.join(', ')) + '</td><td>' + esc((q.merchants || []).join(', ')) + '</td><td>' + esc(q.by || '') + '</td>' +
           '<td>' + (edit ? attachBox('accept="image/*" data-swf="' + esc(k) + '"', SW_UI.ph[k], 'Attach approval card') : '') + '</td>' +
           '<td>' + (edit ? '<input data-swn="' + esc(k) + '">' : '') + '</td>' +
@@ -703,9 +697,11 @@ ACTIONS['qcm-amend'] = el => {
 // Per item: Short = Invoice − Received; Excess = received beyond PO pending; GRN = Received − Excess − Reject;
 // Total = GRN + Reject + Short + Excess, which always equals the item's invoice qty.
 // Save is allowed only when the grand total equals the gate-entry invoice qty.
-const GRN_UI = { ven: '', po: '', inw: '', rows: [], why: '' };
+const GRN_UI = { ven: '', po: '', inw: '', rows: [], why: '' };   // po = the PO id picked for the next item; rows may come from several POs
 function qcBlocked(i, code) { const q = (i.qc || []).find(x => norm(x.material) === norm(code)); return q && q.result === 'Mismatch' && q.m_status === 'Rejected'; }
-function grnReady() { return Store.all('inwards').filter(i => invApproved(i) && inwardQcState(i).ok).filter(i => { if (inwNoPo(i)) return !Store.all('grns').some(g => g.inward_id === i.id); const p = Store.all('purchase_orders').find(x => norm(x.no) === norm(i.po_no)); return p && !p.cancelled && p.approval === 'Approved' && poPending(p) > 0; }); }
+function grnReady() { return Store.all('inwards').filter(i => invApproved(i) && inwardQcState(i).ok).filter(i => { if (inwNoPo(i)) return !Store.all('grns').some(g => g.inward_id === i.id); return grnPosFor(i).length > 0; }); }
+// the open POs a GRN of this gate entry may take items from: the one named at the gate (older entries), else every open PO of the vendor
+function grnPosFor(i) { return openPOs().filter(p => norm(p.vendor) === norm(i.vendor) && (!String(i.po_no || '').trim() || norm(p.no) === norm(i.po_no))); }
 // inv = invoice qty, rec = physically received, rej = rejected at GRN (all >= 0)
 // short = invoiced but not received; over = received above the invoice; excess = above PO pending + over (both need approval)
 // grn = good qty into stock; total = what the invoice must add up to (grn + rej + short + excess above PO)
@@ -760,73 +756,117 @@ function grnSplitRows(p, grp, inv, recv, rack) {
   const last = out[out.length - 1]; last.inv = r3(last.inv + iLeft); last.recv = r3(last.recv + rLeft);
   return out.filter((r, n) => n === 0 || r.inv > 1e-9 || r.recv > 1e-9);
 }
+/* One invoice can carry items of several POs of the same vendor: Store picks the PO, then its item, line by line.
+   An item of a QC category is checked on its own line: Match needs the material photo, Mismatch goes to the merchant.
+   Submit makes one GRN number for the invoice (one GRN part per PO). A mismatch or an excess puts the whole GRN on
+   hold: nothing reaches stock until the merchant (first) and then the excess approver have decided. */
+const grnIsQc = code => { const m = matBy(code); return !!(m && isQcCat(m.group)); };
+const grnParts = grp => Store.all('grns').filter(g => (g.group || g.id) === grp).sort((a, b) => num(a.part) - num(b.part));
+// a line still waiting for the merchant's decision on its QC mismatch
+const grnQcWaiting = l => !!(l && l.qc && l.qc.result === 'Mismatch' && !l.qc.m_status);
+function grnHoldWhy(parts) {
+  const ls = parts.flatMap(g => g.lines || []);
+  const qc = new Set(ls.filter(grnQcWaiting).map(l => l.material)).size;
+  const ex = ls.filter(l => l.excess_status === 'Pending' || l.excess_status === 'Amend').length;
+  return [qc ? qc + ' item(s) with merchant (QC mismatch)' : '', ex ? ex + ' excess line(s) with the approver' : ''].filter(Boolean).join(', ') || 'approval';
+}
 function grnDialog(p, k, done) {
   const l = p.lines[k]; const m = matBy(l.material) || {}; const grp = grnGroupOf(p, k); const pen = grp.pen;
-  const iw = Store.get('inwards', GRN_UI.inw); const il = inwLineOf(iw, k, l.material);   // item-wise qty fixed at the gate
+  const iw = Store.get('inwards', GRN_UI.inw); const il = iw && norm(iw.po_no) === norm(p.no) ? inwLineOf(iw, k, l.material) : null;   // item-wise qty fixed at the gate (older entries)
+  const qc = grnIsQc(l.material); const Q = { result: '', photo: '', note: '' };
   const old = $('#grnDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'grnDlg'; d.className = 'dlg-back';
-  d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(l.material) + ' — ' + esc(m.name || '') + '</div><table class="jckv"><tr><td class="k">PO Pending</td><td class="v">' + qtyFmt(pen) + ' ' + esc(l.uom || m.uom || '') + '</td></tr>' +
-    '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1"' + (il ? ' value="' + esc(il.inv_qty) + '" readonly' : '') + '></td></tr><tr><td class="k">Received Qty *</td><td class="v"><input data-gd="recv" type="number" min="0" step="1"></td></tr></table>' +
-    '<div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
-  document.body.appendChild(d); $('[data-gd="' + (il ? 'recv' : 'inv') + '"]', d).focus();
+  const draw = () => {
+    d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(l.material) + ' — ' + esc(m.name || '') + ' <span class="muted small">· ' + esc(p.no) + '</span></div><table class="jckv"><tr><td class="k">PO Pending</td><td class="v">' + qtyFmt(pen) + ' ' + esc(l.uom || m.uom || '') + '</td></tr>' +
+      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" value="' + esc(il ? il.inv_qty : (d._inv || '')) + '"' + (il ? ' readonly' : '') + '></td></tr><tr><td class="k">Received Qty *</td><td class="v"><input data-gd="recv" type="number" min="0" step="1" value="' + esc(d._recv || '') + '"></td></tr>' +
+      (qc ? '<tr><td class="k">QC (' + esc(m.group || '') + ') *</td><td class="v"><label class="nowrap"><input type="radio" name="gdq" value="Match"' + (Q.result === 'Match' ? ' checked' : '') + '> Match</label> &nbsp; <label class="nowrap"><input type="radio" name="gdq" value="Mismatch"' + (Q.result === 'Mismatch' ? ' checked' : '') + '> Mismatch</label></td></tr>' +
+        (Q.result === 'Match' ? '<tr><td class="k">Material Photo *</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach the material photo') + '</td></tr>' : '') +
+        (Q.result === 'Mismatch' ? '<tr><td class="k">What is wrong *</td><td class="v"><input data-gd="qcnote" value="' + esc(Q.note) + '" placeholder="Colour / shade / size difference…"></td></tr><tr><td class="k">Photo</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach a photo (optional)') + '</td></tr>' : '') : '') +
+      '</table><div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
+  };
+  const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; };
+  draw(); document.body.appendChild(d); $('[data-gd="' + (il ? 'recv' : 'inv') + '"]', d).focus();
+  d.addEventListener('change', ev => {
+    if (ev.target.name === 'gdq') { keep(); Q.result = ev.target.value; draw(); return; }
+    if (ev.target.dataset.gdph != null) { keep(); readImg(ev.target.files[0], src => { Q.photo = src; draw(); }); }
+  });
   d.addEventListener('click', ev => {
     if (ev.target.closest('[data-gd-cancel]')) { d.remove(); return; }
     if (!ev.target.closest('[data-gd-ok]')) return;
-    const inv = il ? num(il.inv_qty) : num($('[data-gd="inv"]', d).value), recv = num($('[data-gd="recv"]', d).value);
-    if (inv <= 0) { $('#gdMsg', d).textContent = 'Enter the invoice qty.'; return; }
-    if ($('[data-gd="recv"]', d).value === '' || recv < 0) { $('#gdMsg', d).textContent = 'Enter the received qty (0 or more).'; return; }
-    if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, () => done(grnSplitRows(p, grp, inv, recv, m.rack || ''))); return; }
-    d.remove(); done(grnSplitRows(p, grp, inv, recv, m.rack || ''));
+    keep();
+    const inv = il ? num(il.inv_qty) : num(d._inv), recv = num(d._recv);
+    const msg = t => { $('#gdMsg', d).textContent = t; };
+    if (inv <= 0) return msg('Enter the invoice qty.');
+    if (String(d._recv || '') === '' || recv < 0) return msg('Enter the received qty (0 or more).');
+    if (qc && !Q.result) return msg('Mark the QC result: Match or Mismatch.');
+    if (qc && Q.result === 'Match' && !Q.photo) return msg('Attach the material photo to pass QC.');
+    if (qc && Q.result === 'Mismatch' && !String(Q.note || '').trim()) return msg('Write what is wrong with the material.');
+    const q = qc ? { result: Q.result, photo: Q.photo, note: String(Q.note || '').trim(), by: ME.name, at: nowIso() } : null;
+    const key = uid(); const add = () => done(grnSplitRows(p, grp, inv, recv, m.rack || '').map(r => Object.assign(r, { po: p.id, qc: q, _k: key })));
+    if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, add); return; }
+    d.remove(); add();
   });
-  d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); if (ev.key === 'Enter') { ev.preventDefault(); $('[data-gd-ok]', d).click(); } });
+  d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'file') { ev.preventDefault(); $('[data-gd-ok]', d).click(); } });
 }
+// the PO of a GRN row; an older gate entry that named its PO fills in for a row that does not carry one
+const grnRowPo = r => (r.po && Store.get('purchase_orders', r.po)) || (() => { const iw = Store.get('inwards', GRN_UI.inw); return iw && iw.po_no ? Store.all('purchase_orders').find(x => norm(x.no) === norm(iw.po_no)) || null : null; })();
 VIEWS.grn = {
   mod: 'store', render() {
     const edit = can('store', 'edit'); const U = GRN_UI;
     const ready = grnReady();
     const vendors = Array.from(new Set(ready.map(i => i.vendor))).sort();
     if (U.ven && !vendors.includes(U.ven)) Object.assign(U, { ven: '', po: '', inw: '', rows: [] });
-    const pos = Array.from(new Set(ready.filter(i => i.vendor === U.ven).map(grnPoKey)));
-    const invs = ready.filter(i => i.vendor === U.ven && grnPoKey(i) === U.po);
+    const invs = ready.filter(i => i.vendor === U.ven);
     const iw = invs.find(i => i.id === U.inw) || null;
-    const p = grnPoOf(iw);
-    const opt = (list, val, ph, dis) => '<option value="">' + ph + '</option>' + list.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === val ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
+    const smp = !!(iw && inwNoPo(iw));
+    const pos = iw && !smp ? grnPosFor(iw) : [];
+    const p = smp ? samplePo(iw) : (pos.find(x => x.id === U.po || (U.po && norm(x.no) === norm(U.po))) || (pos.length === 1 && iw.po_no ? pos[0] : null));
+    if (smp) U.po = p.id;
+    const opt = (list, val, ph) => '<option value="">' + ph + '</option>' + list.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === val ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
     let h = '';
     if (edit) {
-      const items = p ? poItemGroups(p).map(g => ({ l: g.lines[0], k: g.first, pen: g.pen, idxs: g.idxs })).filter(x => x.pen > 0 && (!(iw.lines || []).length || inwLineOf(iw, x.k, x.l.material)) && !qcBlocked(iw, x.l.material) && !U.rows.some(r => norm(p.lines[r.i].material) === norm(x.l.material))) : [];
+      const items = p ? poItemGroups(p).map(g => ({ l: g.lines[0], k: g.first, pen: g.pen })).filter(x => x.pen > 0 && (!(iw.lines || []).length || norm(iw.po_no) !== norm(p.no) || inwLineOf(iw, x.k, x.l.material)) && !U.rows.some(r => r.po === p.id && norm(p.lines[r.i].material) === norm(x.l.material))) : [];
       const left = [
         ['Vendor Name *', '<select id="grVen">' + opt(vendors.map(v => [v, v]), U.ven, vendors.length ? 'Select vendor…' : 'Nothing ready for GRN') + '</select>'],
-        ['PO Number *', '<select id="grPo"' + (U.ven ? '' : ' disabled') + '>' + opt(pos.map(x => [x, x === 'SAMPLE' ? 'Sample — no PO' : x]), U.po, U.ven ? 'Select PO…' : '—') + '</select>'],
-        ['Invoice No *', '<select id="grInv"' + (U.po ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty)]), U.inw, U.po ? 'Select invoice…' : '—') + '</select>'],
-        ['Item *', '<select id="grItem"' + (iw ? '' : ' disabled') + '>' + opt(items.map(x => [String(x.k), x.l.material + ' — ' + ((matBy(x.l.material) || {}).name || '')]), '', iw ? (items.length ? 'Select item…' : 'All items added') : '—') + '</select>']
+        ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
+        ['PO Number *', smp ? '<input value="Sample — no PO" readonly>' : '<select id="grPo"' + (iw ? '' : ' disabled') + '>' + opt(pos.map(x => [x.id, x.no + ' · ' + fmtD(x.date || x.at) + ' · pending ' + qtyFmt(poPending(x))]), U.po, iw ? (pos.length ? 'Select PO…' : 'No open PO') : '—') + '</select>'],
+        ['Item *', '<select id="grItem"' + (p ? '' : ' disabled') + '>' + opt(items.map(x => [String(x.k), x.l.material + ' — ' + ((matBy(x.l.material) || {}).name || '') + (grnIsQc(x.l.material) ? ' · QC' : '')]), '', p ? (items.length ? 'Select item…' : 'All items of this PO added') : '—') + '</select>']
       ];
       const right = iw ? [['Gate Entry', esc(iw.no)], ['Invoice Qty', '<b>' + qtyFmt(iw.qty) + '</b>'], ['Invoice Date', fmtD(iw.bill_date)], ['Invoice Photo', photoThumb(iw.photo)], ['Invoice Approved By', esc(iw.inv_by || '')]] : [];
       h += '<div class="card"><div class="card-b"><div class="inwform">' + kvTable(left) + (iw ? kvTable(right) : '<div></div>') + '</div>';
       if (iw) {
         const tot = { inv: 0, rec: 0, rej: 0, short: 0, excess: 0, over: 0, grn: 0, total: 0 };
-        const body = U.rows.map((r, n) => { const l = p.lines[r.i]; const mt = matBy(l.material) || {}; const pen = grnPen(p, r); const c = grnCalc(r, pen); Object.keys(tot).forEach(k => { tot[k] += c[k]; });
-          return '<tr data-gr="' + n + '"><td class="num">' + (n + 1) + '</td><td><b>' + esc(l.material) + '</b></td><td>' + esc(mt.name || '') + '</td><td>' + esc(l.uom || mt.uom || '') + '</td><td>' + (l.jc_no ? '<b>' + esc(l.jc_no) + '</b>' + (() => { const j = jcBy(l.jc_no); return j ? '<div class="small muted">' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') + '</div>' : ''; })() : '<span class="muted">No job card</span>') + '</td><td class="num">' + qtyFmt(pen) + '</td><td class="num">' + qtyFmt(c.inv) + '</td><td class="num">' + qtyFmt(c.rec) + '</td><td class="num late-txt">' + (c.short ? qtyFmt(c.short) : '') + '</td>' +
-            '<td><input class="qty" type="number" min="0" step="1" data-grrej value="' + (r.rej || '') + '"></td><td class="num"><b>' + qtyFmt(c.grn) + '</b></td><td class="num">' + (c.excess ? qtyFmt(c.excess) : '') + '</td><td class="num late-txt">' + (c.over ? qtyFmt(c.over) : '') + '</td><td class="num">' + qtyFmt(c.total) + '</td><td><input data-grrack value="' + esc(r.rack || '') + '" style="width:80px"></td><td><button class="btn ghost sm danger" data-act="gr-del" data-n="' + n + '">×</button></td></tr>'; }).join('');
+        let hold = 0;
+        const body = U.rows.map((r, n) => { const rp = smp ? p : grnRowPo(r); if (!rp) return ''; const l = rp.lines[r.i]; const mt = matBy(l.material) || {}; const pen = grnPen(rp, r); const c = grnCalc(r, pen); Object.keys(tot).forEach(k => { tot[k] += c[k]; });
+          if ((r.qc && r.qc.result === 'Mismatch') || c.excess > 0) hold++;
+          const qcCell = !r.qc ? '<span class="muted">—</span>' : r.qc.result === 'Match' ? '<span class="st Done">Match</span> ' + photoThumb(r.qc.photo) : '<span class="st Late">Mismatch</span><div class="small">' + esc(r.qc.note) + '</div>';
+          return '<tr data-gr="' + n + '"><td class="num">' + (n + 1) + '</td><td>' + esc(smp ? 'Sample' : rp.no) + '</td><td><b>' + esc(l.material) + '</b></td><td>' + esc(mt.name || '') + '</td><td>' + esc(l.uom || mt.uom || '') + '</td><td>' + (l.jc_no ? '<b>' + esc(l.jc_no) + '</b>' + (() => { const j = jcBy(l.jc_no); return j ? '<div class="small muted">' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') + '</div>' : ''; })() : '<span class="muted">No job card</span>') + '</td><td class="num">' + qtyFmt(pen) + '</td><td class="num">' + qtyFmt(c.inv) + '</td><td class="num">' + qtyFmt(c.rec) + '</td><td class="num late-txt">' + (c.short ? qtyFmt(c.short) : '') + '</td>' +
+            '<td><input class="qty" type="number" min="0" step="1" data-grrej value="' + (r.rej || '') + '"></td><td class="num"><b>' + qtyFmt(c.grn) + '</b></td><td class="num">' + (c.excess ? '<span class="late-txt">' + qtyFmt(c.excess) + '</span>' : '') + '</td><td class="num late-txt">' + (c.over ? qtyFmt(c.over) : '') + '</td><td class="num">' + qtyFmt(c.total) + '</td><td>' + qcCell + '</td><td><input data-grrack value="' + esc(r.rack || '') + '" style="width:80px"></td><td><button class="btn ghost sm danger" data-act="gr-del" data-n="' + n + '">×</button></td></tr>'; }).join('');
         const match = U.rows.length && Math.abs(tot.total - num(iw.qty)) < 1e-6;
-        const badRej = U.rows.some(r => { const c = grnCalc(r, grnPen(p, r)); return c.rej > c.avail + 1e-9; });
-        h += '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th class="num">Sr</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th>Job Card</th><th class="num">PO Pending</th><th class="num">Invoice Qty</th><th class="num">Received Qty</th><th class="num">Short</th><th class="num">Reject</th><th class="num">GRN Qty</th><th class="num">Excess</th><th class="num">No invoice</th><th class="num">Total</th><th>Rack</th><th></th></tr>' +
-          (body || '<tr><td colspan="16" class="empty">Select an item</td></tr>') +
-          '<tr class="tt"><td></td><td colspan="5"><b>Grand Total</b></td><td class="num"><b>' + qtyFmt(tot.inv) + '</b></td><td class="num"><b>' + qtyFmt(tot.rec) + '</b></td><td class="num"><b>' + qtyFmt(tot.short) + '</b></td><td class="num"><b>' + qtyFmt(tot.rej) + '</b></td><td class="num"><b>' + qtyFmt(tot.grn) + '</b></td><td class="num"><b>' + qtyFmt(tot.excess) + '</b></td><td class="num"><b>' + qtyFmt(tot.over) + '</b></td><td class="num"><b>' + qtyFmt(tot.total) + '</b></td><td></td><td></td></tr></table></div>' +
-          (tot.rej > 0 ? '<div class="row" style="margin-top:8px"><label style="flex:1">Reject Reason *<input id="grWhy" value="' + esc(U.why || '') + '"></label></div>' : '');
-        h += '</div><div class="card-f"><span class="grn-no">GRN No: <b>' + (match && !badRej ? esc(iw.grn_no || '') : '—') + '</b></span><span class="small muted">Invoice Qty ' + qtyFmt(iw.qty) + ' · Total ' + qtyFmt(tot.total) + '</span><span class="grow"></span><button class="btn primary" data-act="grn-save"' + (match && !badRej ? '' : ' disabled') + '>Save GRN</button><span id="grnMsg" class="small">' + (badRej ? '<span class="late-txt">Reject is more than the qty received against the PO.</span>' : '') + '</span></div></div>';
+        const badRej = U.rows.some(r => { const rp = smp ? p : grnRowPo(r); if (!rp) return true; const c = grnCalc(r, grnPen(rp, r)); return c.rej > c.avail + 1e-9; });
+        h += '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th class="num">Sr</th><th>PO No</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th>Job Card</th><th class="num">PO Pending</th><th class="num">Invoice Qty</th><th class="num">Received Qty</th><th class="num">Short</th><th class="num">Reject</th><th class="num">GRN Qty</th><th class="num">Excess</th><th class="num">No invoice</th><th class="num">Total</th><th>QC</th><th>Rack</th><th></th></tr>' +
+          (body || '<tr><td colspan="18" class="empty">Select a PO and an item</td></tr>') +
+          '<tr class="tt"><td></td><td colspan="6"><b>Grand Total</b></td><td class="num"><b>' + qtyFmt(tot.inv) + '</b></td><td class="num"><b>' + qtyFmt(tot.rec) + '</b></td><td class="num"><b>' + qtyFmt(tot.short) + '</b></td><td class="num"><b>' + qtyFmt(tot.rej) + '</b></td><td class="num"><b>' + qtyFmt(tot.grn) + '</b></td><td class="num"><b>' + qtyFmt(tot.excess) + '</b></td><td class="num"><b>' + qtyFmt(tot.over) + '</b></td><td class="num"><b>' + qtyFmt(tot.total) + '</b></td><td></td><td></td><td></td></tr></table></div>' +
+          (tot.rej > 0 ? '<div class="row" style="margin-top:8px"><label style="flex:1">Reject Reason *<input id="grWhy" value="' + esc(U.why || '') + '"></label></div>' : '') +
+          (hold ? '<div class="small pend-txt" style="margin-top:8px">' + hold + ' line(s) need approval (QC mismatch → merchant first, then excess → approver). The whole GRN stays on hold — no stock is added until they are decided.</div>' : '');
+        h += '</div><div class="card-f"><span class="grn-no">GRN No: <b>' + (match && !badRej ? esc(iw.grn_no || '') : '—') + '</b></span><span class="small muted">Invoice Qty ' + qtyFmt(iw.qty) + ' · Total ' + qtyFmt(tot.total) + '</span><span class="grow"></span><button class="btn primary" data-act="grn-save"' + (match && !badRej ? '' : ' disabled') + '>' + (hold ? 'Submit for approval' : 'Save GRN') + '</button><span id="grnMsg" class="small">' + (badRej ? '<span class="late-txt">Reject is more than the qty received against the PO.</span>' : '') + '</span></div></div>';
       } else h += '</div></div>';
     }
-    // GRN notes from the invoice approval: only for the invoice that is picked; nothing is listed before that
-    const nl = iw ? [iw] : [];
-    const notes = []; nl.forEach(i => (i.grn_notes || []).forEach((n, k) => notes.push({ i, n, k })));
-    if (iw) h = '<h2 style="margin-top:0">GRN notes' + (iw ? ' · Invoice ' + esc(iw.bill_no) + ' · ' + esc(iw.vendor) : '') + '</h2><div class="tbl-wrap"><table><tr><th>Gate Entry</th><th>GRN No</th><th>Vendor</th><th>PO No</th><th>Invoice No</th><th class="num">Sr</th><th>Item name on invoice</th><th>Item Code</th><th>Item Name</th><th>Note</th><th>Approved By</th></tr>' +
-      (notes.length ? notes.map(({ i, n, k }) => '<tr' + (k === 0 ? ' class="bomfirst"' : '') + '><td>' + esc(i.no) + '</td><td>' + esc(i.grn_no || '') + '</td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no) + '</td><td>' + esc(i.bill_no) + '</td><td class="num">' + (k + 1) + '</td><td>' + esc(n.inv_item) + '</td><td><b>' + esc(n.code) + '</b></td><td>' + esc((matBy(n.code) || {}).name || '') + '</td><td>' + esc(n.note || '') + '</td><td>' + esc(i.inv_by || '') + '</td></tr>').join('') : '<tr><td colspan="11" class="empty">No GRN notes on this invoice</td></tr>') + '</table></div>' + h;
+    const notes = []; (iw ? [iw] : []).forEach(i => (i.grn_notes || []).forEach((n, k) => notes.push({ i, n, k })));
+    if (iw) h = '<h2 style="margin-top:0">GRN notes · Invoice ' + esc(iw.bill_no) + ' · ' + esc(iw.vendor) + '</h2><div class="tbl-wrap"><table><tr><th>Gate Entry</th><th>GRN No</th><th>Vendor</th><th>Invoice No</th><th class="num">Sr</th><th>Item name on invoice</th><th>Item Code</th><th>Item Name</th><th>Note</th><th>Approved By</th></tr>' +
+      (notes.length ? notes.map(({ i, n, k }) => '<tr' + (k === 0 ? ' class="bomfirst"' : '') + '><td>' + esc(i.no) + '</td><td>' + esc(i.grn_no || '') + '</td><td>' + esc(i.vendor) + '</td><td>' + esc(i.bill_no) + '</td><td class="num">' + (k + 1) + '</td><td>' + esc(n.inv_item) + '</td><td><b>' + esc(n.code) + '</b></td><td>' + esc((matBy(n.code) || {}).name || '') + '</td><td>' + esc(n.note || '') + '</td><td>' + esc(i.inv_by || '') + '</td></tr>').join('') : '<tr><td colspan="10" class="empty">No GRN notes on this invoice</td></tr>') + '</table></div>' + h;
+    const held = Store.all('grns').filter(g => g.hold);
+    if (held.length) {
+      const grps = Array.from(new Set(held.map(g => g.group || g.id)));
+      h += '<h2>GRNs on hold</h2><div class="tbl-wrap"><table><tr><th>GRN No</th><th>Date</th><th>Vendor</th><th>Invoice No</th><th>PO No</th><th>Waiting for</th><th>GRN By</th></tr>' +
+        grps.map(gp => { const ps = grnParts(gp); const g = ps[0]; return '<tr><td><b>' + esc(g.no) + '</b></td><td>' + fmtDT(g.at) + '</td><td>' + esc(g.vendor) + '</td><td>' + esc(g.invoice || '') + '</td><td>' + esc(ps.map(x => x.po_no).join(', ')) + '</td><td><span class="st Pending">' + esc(grnHoldWhy(ps)) + '</span></td><td>' + esc(g.by || '') + '</td></tr>'; }).join('') + '</table></div>';
+    }
     const m = setMain(h);
     m.addEventListener('change', e => {
       const t = e.target;
       if (t.id === 'grVen') { Object.assign(U, { ven: t.value, po: '', inw: '', rows: [], why: '' }); VIEWS.grn.render(); }
-      if (t.id === 'grPo') { Object.assign(U, { po: t.value, inw: '', rows: [], why: '' }); VIEWS.grn.render(); }
-      if (t.id === 'grInv') { Object.assign(U, { inw: t.value, rows: [], why: '' }); VIEWS.grn.render(); }
+      if (t.id === 'grInv') { Object.assign(U, { inw: t.value, po: '', rows: [], why: '' }); VIEWS.grn.render(); }
+      if (t.id === 'grPo') { U.po = t.value; VIEWS.grn.render(); }
       if (t.id === 'grItem' && t.value !== '') { const k = +t.value; t.value = ''; grnDialog(p, k, rows => { U.rows.push(...rows); VIEWS.grn.render(); }); }
       const tr = t.closest && t.closest('tr[data-gr]');
       if (tr && t.dataset.grrej != null) { U.rows[+tr.dataset.gr].rej = Math.max(0, num(t.value)); VIEWS.grn.render(); }
@@ -834,7 +874,8 @@ VIEWS.grn = {
     m.addEventListener('input', e => { const tr = e.target.closest('tr[data-gr]'); if (tr && e.target.dataset.grrack != null) U.rows[+tr.dataset.gr].rack = e.target.value; if (e.target.id === 'grWhy') U.why = e.target.value; });
   }
 };
-ACTIONS['gr-del'] = el => { GRN_UI.rows.splice(+el.dataset.n, 1); VIEWS.grn.render(); };
+// the rows of one item (split over its job-card lines) go together
+ACTIONS['gr-del'] = el => { const U = GRN_UI; const r = U.rows[+el.dataset.n]; if (!r) return; U.rows = U.rows.filter(x => x !== r && !(r._k && x._k === r._k)); VIEWS.grn.render(); };
 ACTIONS['grn-save'] = async el => {
   if (!requirePerm('store', 'edit')) return;
   if (el && el.disabled) return; if (el) el.disabled = true;
@@ -843,50 +884,120 @@ ACTIONS['grn-save'] = async el => {
   const U = GRN_UI; const iw = Store.get('inwards', U.inw);
   const bad = t => { flash(t, 'err'); VIEWS.grn.render(); };
   if (!iw || !invApproved(iw) || !inwardQcState(iw).ok) return bad('This invoice is not ready for GRN.');
-  const p = grnPoOf(iw); const smp = !!(p && p.sample);
-  if (!p || (!smp && (p.cancelled || p.approval !== 'Approved' || norm(p.vendor) !== norm(iw.vendor)))) return bad('PO ' + (iw.po_no || '') + ' is not an open approved PO of ' + iw.vendor + '.');
   if (Store.all('grns').some(g => g.inward_id === iw.id)) return bad('This invoice already has a GRN.');
-  if (U.rows.some(r => !p.lines[r.i] || num(r.inv) < 0 || num(r.recv) < 0 || num(r.rej) < 0)) return bad('A line is missing or has a negative qty — add the items again.');
-  if (U.rows.some(r => [r.inv, r.recv, r.rej].some(v => num(v) !== Math.floor(num(v))))) return bad('Quantities must be whole numbers — no decimals on a GRN.');
-  const itemWise = !!(iw.lines || []).length;
-  const calc = U.rows.map(r => { const l = p.lines[r.i]; const pen = grnPen(p, r); const il = itemWise ? inwLineOf(iw, r.i, l.material) : null; if (il) r.inv = num(il.inv_qty); return Object.assign({ r, l, pen, il }, grnCalc(r, pen)); });
-  if (itemWise && calc.some(c => !c.il)) return bad('An item is not on this gate entry.');
-  if (itemWise && iw.lines.some(x => num(x.inv_qty) > 0 && !calc.some(c => c.r.i === x.po_line))) return bad('Every item on the gate entry must be in the GRN.');
+  const smp = inwNoPo(iw);
+  const poOf = r => smp ? samplePo(iw) : grnRowPo(r);
+  for (const r of U.rows) {
+    const p = poOf(r);
+    if (!p || !p.lines[r.i]) return bad('A line is missing — add the items again.');
+    if (!smp && (p.cancelled || p.approval !== 'Approved' || norm(p.vendor) !== norm(iw.vendor))) return bad('PO ' + p.no + ' is not an open approved PO of ' + iw.vendor + '.');
+    if (num(r.inv) < 0 || num(r.recv) < 0 || num(r.rej) < 0) return bad('A line has a negative qty.');
+    if ([r.inv, r.recv, r.rej].some(v => num(v) !== Math.floor(num(v)))) return bad('Quantities must be whole numbers — no decimals on a GRN.');
+    if (grnIsQc(p.lines[r.i].material) && !(r.qc && r.qc.result)) return bad(p.lines[r.i].material + ' needs its QC result.');
+  }
+  const calc = U.rows.map(r => { const p = poOf(r); const l = p.lines[r.i]; const pen = grnPen(p, r); const il = !smp && (iw.lines || []).length && norm(iw.po_no) === norm(p.no) ? inwLineOf(iw, r.i, l.material) : null; if (il) r.inv = num(il.inv_qty); return Object.assign({ r, p, l, pen }, grnCalc(r, pen)); });
   const total = r3(calc.reduce((a, c) => a + c.total, 0));
   if (!calc.length || Math.abs(total - num(iw.qty)) > 1e-6) return bad('Grand total must equal the invoice qty (' + qtyFmt(iw.qty) + ').');
   if (calc.some(c => c.rej > c.avail + 1e-9)) return bad('Reject is more than the qty received against the PO.');
-  if (calc.some(c => qcBlocked(iw, c.l.material))) return bad('An item rejected by the merchant cannot be taken in GRN.');
   const why = String(U.why || '').trim();
   if (calc.some(c => c.rej > 0) && !why) return bad('Reject reason is required.');
-  const lines = calc.flatMap(c => grnSplitLines(p, c));   // one item → its job-card lines, first-needed first
-  const g = Store.put('grns', { id: uid(), no: iw.grn_no || reserveGrnNo(), date: todayYmd(), at: nowIso(), inward_id: iw.id, inward_no: iw.no, po_id: p.id, po_no: p.no, vendor: p.vendor, invoice: iw.bill_no, invoice_date: iw.bill_date, reject_reason: why, lines, by: ME.name });
-  const paid = typeof brwSettleFromGrn === 'function' ? brwSettleFromGrn(g) : null;   // a loan is paid back before anything else
-  const resv = typeof mtReserveFromGrn === 'function' ? mtReserveFromGrn(g, paid) : [];   // bought for a job card → reserved for it
-  // the PO copies what its GRNs now record (never += on a possibly stale line)
-  if (!smp) {   // a sample has no PO to write back to
-    calc.forEach(c => (c.r.idxs || [c.r.i]).forEach(k => { const l = p.lines[k]; l.received = grnRecvOf(p, l, k); l.rejected = r3(grnLinesOf(p, l, k).reduce((a, x) => a + num(x.rejected), 0)); }));
-    Store.put('purchase_orders', p);
-  }
-  iw.status = 'GRN Done'; Store.put('inwards', iw);
-  const totRej = calc.reduce((x, c) => x + c.rej, 0), totShort = calc.reduce((x, c) => x + c.short, 0), totEx = calc.reduce((x, c) => x + c.excess, 0);
-  if (totRej > 0 || totShort > 0) autoTask('Debit Note — ' + iw.bill_no + ' (' + p.vendor + '): reject ' + qtyFmt(totRej) + ', short ' + qtyFmt(totShort), autoDoer('debit_note', 'ACCOUNTS'), 0,
-    { kind: 'debit_note', auto_from: 'GRN', vendor: p.vendor, invoice: iw.bill_no || '', items: calc.filter(c => c.rej || c.short).map(c => ((matBy(c.l.material) || {}).name || c.l.material)).join(', ').slice(0, 300), party: p.vendor, ref: iw.bill_no || '' });
-  const totOver = calc.reduce((x, c) => x + c.over, 0);
-  if (totOver > 0) autoTask('RTV without invoice — ' + p.vendor + ' inv ' + iw.bill_no + ': ' + calc.filter(c => c.over).map(c => c.l.material + ' × ' + qtyFmt(c.over)).join(', ') + ' (received above the invoice)', autoDoer('rtv', 'STORE'), 1, null, 'GRN');
-  if (totRej > 0) autoTask('RTV — ' + p.vendor + ' inv ' + iw.bill_no + ': ' + calc.filter(c => c.rej).map(c => c.l.material + ' × ' + qtyFmt(c.rej)).join(', '), autoDoer('rtv', 'STORE'), 1, null, 'GRN');
-  autoTask('Tally Entry — GRN ' + g.no + ' (' + p.vendor + ', inv ' + iw.bill_no + ')', autoDoer('tally_entry', 'ACCOUNTS'), 1, null, 'GRN');
-  audit('grn.create', g.no, iw.no + ' · ' + p.no + ' · inv ' + iw.bill_no + ' · GRN ' + qtyFmt(calc.reduce((x, c) => x + c.grn, 0)) + (totRej ? ' / rej ' + qtyFmt(totRej) : '') + (totShort ? ' / short ' + qtyFmt(totShort) : '') + (totEx ? ' / excess ' + qtyFmt(totEx) : '') + (totOver ? ' / no invoice ' + qtyFmt(totOver) : ''));
+  // one GRN number for the invoice; one part per PO so every PO keeps its own record
+  const byPo = []; calc.forEach(c => { let b = byPo.find(x => x.p.id === c.p.id); if (!b) byPo.push(b = { p: c.p, calc: [] }); b.calc.push(c); });
+  const no = iw.grn_no || reserveGrnNo(); const at = nowIso();
+  const hold = calc.some(c => (c.r.qc && c.r.qc.result === 'Mismatch') || c.excess > 0);
+  const parts = byPo.map((b, n) => {
+    const lines = b.calc.flatMap(c => grnSplitLines(b.p, c).map(x => {
+      if (!c.r.qc) return x;
+      const brands = Array.from(new Set(b.p.lines.filter(pl => norm(pl.material) === norm(x.material)).flatMap(pl => String(pl.brand || '').split(',').map(y => y.trim())).filter(Boolean)));
+      return Object.assign(x, { qc: Object.assign({}, c.r.qc, { category: (matBy(x.material) || {}).group || '', brands, merchants: Array.from(new Set(brands.map(brandMerchant).filter(Boolean))), m_status: '' }) });
+    }));
+    return Store.put('grns', { id: uid(), no, group: iw.id, part: n + 1, parts: byPo.length, hold, date: todayYmd(), at, inward_id: iw.id, inward_no: iw.no, po_id: b.p.id, po_no: b.p.no || '', vendor: iw.vendor, invoice: iw.bill_no, invoice_date: iw.bill_date, reject_reason: why, lines, by: ME.name, sample: smp || undefined });
+  });
+  iw.status = hold ? 'GRN Hold' : 'GRN Done'; Store.put('inwards', iw);
+  const qcN = calc.filter(c => c.r.qc).length, misN = calc.filter(c => c.r.qc && c.r.qc.result === 'Mismatch').length, exN = calc.filter(c => c.excess > 0).length;
+  audit('grn.create', no, iw.no + ' · ' + byPo.map(b => b.p.no || 'sample').join(', ') + ' · inv ' + iw.bill_no + ' · ' + calc.length + ' item(s)' + (qcN ? ' · QC ' + qcN + (misN ? ' (' + misN + ' mismatch)' : '') : '') + (exN ? ' · excess on ' + exN : '') + (hold ? ' · ON HOLD' : ''));
   Object.assign(U, { ven: '', po: '', inw: '', rows: [], why: '' });
+  if (!hold) { grnRelease(iw.id, true); VIEWS.grn.render(); return; }
+  grnExcessMail(parts);
+  flash(esc(no) + ' submitted — on hold: ' + esc(grnHoldWhy(parts)) + '. Stock and the GRN report come after the decision.');
   VIEWS.grn.render();
-  if (!smp) { try { poInwSync(Store.get('purchase_orders', p.id)); } catch (e) { console.error(e); } }
-  waSend(totEx > 0 ? 'excess_pending' : 'grn_final', g.id);
-  if (totEx > 0) {
-    const to = String(settings().alert_excess_email || '').trim();
-    const body = 'GRN ' + g.no + ' · ' + p.vendor + ' · PO ' + p.no + ' · Invoice ' + iw.bill_no + '\n' + calc.filter(c => c.excess > 0).map(c => c.l.material + ' — ' + ((matBy(c.l.material) || {}).name || '') + ': PO pending ' + qtyFmt(c.pen) + ', invoice ' + qtyFmt(c.inv) + ', excess ' + qtyFmt(c.excess)).join('\n') + '\nGRN by ' + ME.name;
-    const mq = Store.put('mail_queue', { id: uid(), to, subject: 'Excess material for approval — ' + g.no + ' (' + p.vendor + ')', body, ref: g.no, status: to ? 'queued' : 'no_recipient', name: 'Nexus 2.0', no_reply: true, at: nowIso(), by: ME.name }); if (to) mailSend(mq.id);
-    flash(esc(g.no) + ' saved — stock updated. Excess ' + qtyFmt(totEx) + ' sent for approval' + (to ? ' (mail to ' + esc(to) + ')' : '') + '; GRN report after the decision.');
+};
+// excess lines that the approver can decide now (their item has no QC decision pending): one mail per GRN
+function grnExcessMail(parts) {
+  const ls = parts.flatMap(g => (g.lines || []).filter(l => l.excess_status === 'Pending' && num(l.excess) > 0 && !grnQcWaiting(l) && !l.excess_mailed).map(l => ({ g, l })));
+  if (!ls.length) return;
+  ls.forEach(x => { x.l.excess_mailed = true; }); parts.forEach(g => Store.put('grns', g));
+  waSend('excess_pending', ls[0].g.id);
+  const to = String(settings().alert_excess_email || '').trim(); const g = ls[0].g;
+  const body = 'GRN ' + g.no + ' · ' + g.vendor + ' · Invoice ' + (g.invoice || '') + '\n' + ls.map(({ g: x, l }) => 'PO ' + x.po_no + ' · ' + l.material + ' — ' + ((matBy(l.material) || {}).name || '') + ': PO pending ' + qtyFmt(l.po_pending || 0) + ', invoice ' + qtyFmt(l.inv_qty || 0) + ', excess ' + qtyFmt(l.excess)).join('\n') + '\nGRN by ' + g.by;
+  const mq = Store.put('mail_queue', { id: uid(), to, subject: 'Excess material for approval — ' + g.no + ' (' + g.vendor + ')', body, ref: g.no, status: to ? 'queued' : 'no_recipient', name: 'Nexus 2.0', no_reply: true, at: nowIso(), by: ME.name }); if (to) mailSend(mq.id);
+}
+/* Everything decided → the GRN becomes real: stock, the PO's received qty, reservation for the job cards, the
+   debit-note / RTV / Tally tasks and the report. Returns true when it was released. */
+function grnRelease(grp, interactive) {
+  const parts = grnParts(grp); if (!parts.length) return false;
+  const ls = parts.flatMap(g => g.lines || []);
+  if (ls.some(grnQcWaiting) || ls.some(l => l.excess_status === 'Pending' || l.excess_status === 'Amend')) {
+    if (parts.some(g => g.hold)) grnExcessMail(parts);   // the merchant may have just cleared an item whose excess now goes to the approver
+    return false;
   }
-  else { flash(esc(g.no) + ' saved — stock updated.' + (resv.length ? ' Reserved: ' + resv.map(x => x.jc + ' ' + qtyFmt(x.add)).join(', ') + '.' : '')); ACTIONS['print-grn']({ dataset: { id: g.id } }); }
+  if (!parts.some(g => g.hold) && !interactive) return false;
+  const resv = [];
+  parts.forEach(g => {
+    g.hold = false; g.released_at = nowIso(); Store.put('grns', g);
+    const paid = typeof brwSettleFromGrn === 'function' ? brwSettleFromGrn(g) : null;   // a loan is paid back before anything else
+    if (typeof mtReserveFromGrn === 'function') resv.push(...mtReserveFromGrn(g, paid));   // bought for a job card → reserved for it
+    const p = g.sample ? null : Store.get('purchase_orders', g.po_id);
+    if (p) {   // the PO copies what its GRNs now record (never += on a possibly stale line)
+      Array.from(new Set((g.lines || []).map(l => l.po_line))).forEach(k => { const l = p.lines[k]; if (!l) return; l.received = grnRecvOf(p, l, k); l.rejected = r3(grnLinesOf(p, l, k).reduce((a, x) => a + num(x.rejected), 0)); });
+      Store.put('purchase_orders', p);
+      try { poInwSync(Store.get('purchase_orders', p.id)); } catch (e) { console.error(e); }
+    }
+  });
+  const g0 = parts[0]; const iw = Store.get('inwards', g0.inward_id);
+  if (iw) { iw.status = 'GRN Done'; Store.put('inwards', iw); }
+  const sum = f => r3(ls.reduce((a, l) => a + num(f(l)), 0));
+  const totRej = sum(l => l.rejected), totShort = sum(l => l.short), totOver = sum(l => l.over_inv);
+  const ven = g0.vendor, inv = g0.invoice || '';
+  if (totRej > 0 || totShort > 0) autoTask('Debit Note — ' + inv + ' (' + ven + '): reject ' + qtyFmt(totRej) + ', short ' + qtyFmt(totShort), autoDoer('debit_note', 'ACCOUNTS'), 0,
+    { kind: 'debit_note', auto_from: 'GRN', vendor: ven, invoice: inv, items: ls.filter(l => num(l.rejected) || num(l.short)).map(l => ((matBy(l.material) || {}).name || l.material)).join(', ').slice(0, 300), party: ven, ref: inv });
+  if (totOver > 0) autoTask('RTV without invoice — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.over_inv)).map(l => l.material + ' × ' + qtyFmt(l.over_inv)).join(', ') + ' (received above the invoice)', autoDoer('rtv', 'STORE'), 1, null, 'GRN');
+  if (totRej > 0) autoTask('RTV — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.rejected)).map(l => l.material + ' × ' + qtyFmt(l.rejected)).join(', '), autoDoer('rtv', 'STORE'), 1, null, 'GRN');
+  autoTask('Tally Entry — GRN ' + g0.no + ' (' + ven + ', inv ' + inv + ')', autoDoer('tally_entry', 'ACCOUNTS'), 1, null, 'GRN');
+  audit('grn.final', g0.no, 'stock updated · GRN ' + qtyFmt(sum(l => num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0))) + (totRej ? ' / rej ' + qtyFmt(totRej) : '') + (totShort ? ' / short ' + qtyFmt(totShort) : ''));
+  if (typeof mtRebookByNeed === 'function') mtRebookByNeed('GRN ' + g0.no);
+  waSend('grn_final', g0.id);
+  if (interactive) { flash(esc(g0.no) + ' saved — stock updated.' + (resv.length ? ' Reserved: ' + resv.map(x => x.jc + ' ' + qtyFmt(x.add)).join(', ') + '.' : '')); ACTIONS['print-grn']({ dataset: { id: g0.id } }); }
+  else flash('GRN ' + esc(g0.no) + ' is complete — stock updated, report ready in the GRN Register.');
+  return true;
+}
+// merchant row for a QC mismatch found on a GRN line
+function grnSwRow(g, l, q, k, edit) {
+  return '<tr><td><b>' + esc(g.no) + '</b><div class="small muted">GRN on hold</div></td><td>' + esc(g.vendor) + '</td><td>' + esc(g.po_no) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc((q.brands || []).join(', ')) + '</td><td>' + esc((q.merchants || []).join(', ')) + '</td><td>' + esc(q.by || '') + '<div class="small">' + esc(q.note || '') + '</div>' + photoThumb(q.photo) + '</td>' +
+    '<td>' + (edit ? attachBox('accept="image/*" data-swf="' + esc(k) + '"', SW_UI.ph[k], 'Attach approval card') : '') + '</td>' +
+    '<td>' + (edit ? '<input data-swn="' + esc(k) + '">' : '') + '</td>' +
+    (edit ? '<td class="right"><button class="btn sm primary" data-act="qcg-set" data-k="' + esc(k) + '" data-s="Approved">Approve</button> <button class="btn sm danger" data-act="qcg-set" data-k="' + esc(k) + '" data-s="Rejected">Reject</button></td>' : '') + '</tr>';
+}
+ACTIONS['qcg-set'] = el => {
+  if (!requirePerm('merchant', 'edit')) return;
+  const k = el.dataset.k; const [gid, code] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1)];
+  const g = Store.get('grns', gid); if (!g || !g.hold) return;
+  const ls = (g.lines || []).filter(l => norm(l.material) === norm(code) && grnQcWaiting(l)); if (!ls.length) return;
+  if (el.dataset.s === 'Approved' && !SW_UI.ph[k]) { flash('Attach the approval card with the sample photo.', 'err'); return; }
+  const note = ($('[data-swn="' + k + '"]') || { value: '' }).value.trim();
+  if (el.dataset.s === 'Rejected' && !note) { flash('Write why it is rejected.', 'err'); return; }
+  ls.forEach(l => {
+    Object.assign(l.qc, { m_status: el.dataset.s, m_photo: SW_UI.ph[k] || '', m_note: note, m_by: ME.name, m_at: nowIso() });
+    if (el.dataset.s === 'Rejected') {   // nothing of it comes in: all of it goes back to the vendor, and there is no excess left to decide
+      l.rejected = r3(num(l.rejected) + num(l.accepted) + num(l.excess)); l.accepted = 0; l.excess = 0; l.excess_status = ''; l.qc_rejected = true;
+    }
+  });
+  if (el.dataset.s === 'Rejected') g.reject_reason = [g.reject_reason, 'QC rejected by merchant: ' + code + ' — ' + note].filter(Boolean).join('; ');
+  Store.put('grns', g); delete SW_UI.ph[k];
+  audit('grn.qc_merchant', g.no, code + ' · ' + el.dataset.s + (note ? ' · ' + note : ''));
+  const released = grnRelease(g.group || g.id, false);
+  if (!released) flash(esc(code) + ' ' + el.dataset.s.toLowerCase() + '. GRN ' + esc(g.no) + ' still waiting: ' + esc(grnHoldWhy(grnParts(g.group || g.id))) + '.');
+  VIEWS.swatch.render();
 };
 
 /* ================= Excess approval (CEO) ================= */
@@ -894,7 +1005,7 @@ function canApproveExcess() { return isAdminRole() || can('excess', 'edit'); }
 VIEWS.excessapproval = {
   mod: 'purchase', render() {
     const ok = canApproveExcess(); const rows = [];
-    Store.all('grns').forEach(g => (g.lines || []).forEach((l, k) => { if (l.excess_status === 'Pending') rows.push({ g, l, k }); }));
+    Store.all('grns').forEach(g => (g.lines || []).forEach((l, k) => { if (l.excess_status === 'Pending' && !grnQcWaiting(l)) rows.push({ g, l, k }); }));
     setMain('<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>PO No</th><th>Invoice No</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">PO Pending</th><th class="num">Invoice Qty</th><th class="num">Received</th><th class="num">Excess</th><th>GRN By</th>' + (ok ? '<th></th>' : '') + '</tr>' +
       (rows.length ? rows.map(({ g, l, k }) => '<tr><td><b>' + esc(g.no) + '</b></td><td>' + fmtD(g.date) + '</td><td>' + esc(g.vendor) + '</td><td>' + esc(g.po_no) + '</td><td>' + esc(g.invoice || '') + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + qtyFmt(l.po_pending || 0) + '</td><td class="num">' + qtyFmt(l.inv_qty || 0) + '</td><td class="num">' + qtyFmt(l.recv_qty || 0) + '</td><td class="num late-txt"><b>' + qtyFmt(l.excess) + '</b></td><td>' + esc(g.by) + '</td>' +
         (ok ? '<td class="right"><button class="btn sm primary" data-act="ex-set" data-id="' + esc(g.id) + '" data-k="' + k + '" data-s="Approved">Accept</button> <button class="btn sm" data-act="ex-amend" data-id="' + esc(g.id) + '" data-k="' + k + '">Amend</button> <button class="btn sm danger" data-act="ex-set" data-id="' + esc(g.id) + '" data-k="' + k + '" data-s="Rejected">Reject</button></td>' : '') + '</tr>').join('')
@@ -908,7 +1019,8 @@ ACTIONS['ex-set'] = el => {
   l.excess_status = el.dataset.s; l.excess_by = ME.name; l.excess_at = nowIso(); Store.put('grns', g);
   audit('grn.excess_' + el.dataset.s.toLowerCase(), g.no, l.material + ' × ' + qtyFmt(l.excess));
   const done = !g.lines.some(x => x.excess_status === 'Pending');
-  if (!g.lines.some(x => x.excess_status === 'Pending' || x.excess_status === 'Amend')) waSend('grn_final', g.id);
+  if (g.hold) grnRelease(g.group || g.id, false);
+  else if (!g.lines.some(x => x.excess_status === 'Pending' || x.excess_status === 'Amend')) waSend('grn_final', g.id);
   flash(esc(l.material) + ': excess ' + (el.dataset.s === 'Approved' ? 'accepted — added to stock.' : 'rejected — moved to RTV stock.') + (done ? ' GRN ' + esc(g.no) + ' report is ready.' : ''));
   VIEWS.excessapproval.render();
 };
@@ -924,7 +1036,8 @@ ACTIONS['ex-amend'] = el => {
     l.amend_log = (l.amend_log || []).concat([{ at: nowIso(), by: ME.name, remark: v.why + ' (excess ' + qtyFmt(l.excess) + ' → ' + qtyFmt(ex) + ', ' + qtyFmt(num(l.excess) - ex) + ' moved to rejected)', stage: 'Amended at excess approval' }]);
     l.excess = ex; l.excess_status = ex > 0 ? 'Pending' : '';
     Store.put('grns', g); audit('grn.excess_amend', g.no, l.material + ' · excess ' + qtyFmt(ex) + ' · ' + v.why);
-    if (!g.lines.some(x => x.excess_status === 'Pending' || x.excess_status === 'Amend')) waSend('grn_final', g.id);
+    if (g.hold) grnRelease(g.group || g.id, false);
+    else if (!g.lines.some(x => x.excess_status === 'Pending' || x.excess_status === 'Amend')) waSend('grn_final', g.id);
     flash(ex > 0 ? 'Excess amended to ' + qtyFmt(ex) + ' — accept or reject it now.' : 'Excess removed.'); VIEWS.excessapproval.render();
   });
 };
@@ -936,7 +1049,7 @@ ACTIONS['ex-fix'] = el => {
     const ex = Math.max(0, num(v.excess)); if (ex > num(l.excess) + 1e-9) return 'Excess can only be reduced here (it was ' + qtyFmt(l.excess) + ').';
     l.rejected = r3(num(l.rejected) + (num(l.excess) - ex)); l.excess = ex;
     l.excess_status = ex > 0 ? 'Pending' : ''; l.amend_log = l.amend_log.concat([{ at: nowIso(), by: ME.name, remark: v.note, stage: 'Corrected' }]);
-    Store.put('grns', g); audit('grn.excess_corrected', g.no, l.material + ' · excess ' + qtyFmt(ex) + ' · ' + v.note);
+    Store.put('grns', g); audit('grn.excess_corrected', g.no, l.material + ' · excess ' + qtyFmt(ex) + ' · ' + v.note); if (g.hold) grnRelease(g.group || g.id, false);
     if (g.lines.some(x => x.excess_status === 'Pending')) waSend('excess_pending', g.id); else if (!g.lines.some(x => x.excess_status === 'Amend')) waSend('grn_final', g.id); flash('Corrected' + (ex > 0 ? ' and sent back for excess approval.' : '.')); VIEWS.grnlist.render();
   });
 };
@@ -946,7 +1059,7 @@ VIEWS.grnlist = {
   mod: 'store', render() {
     const gs = Store.all('grns').slice().sort((a, b) => b.no < a.no ? -1 : 1);
     setMain('<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Inward</th><th>PO No</th><th>Vendor</th><th>Invoice No</th><th class="num">Sr</th><th>Item Code</th><th>Item Name</th><th>Job Card</th><th class="num">Invoice Qty</th><th class="num">Received</th><th class="num">Short</th><th class="num">Reject</th><th class="num">GRN Qty</th><th class="num">Excess</th><th>Excess Status</th><th>Rack</th><th>By</th><th>Report</th></tr>' +
-      (gs.length ? gs.map(g => { const pend = (g.lines || []).some(l => l.excess_status === 'Pending' || l.excess_status === 'Amend'); return g.lines.map((l, i) => '<tr' + (i === 0 ? ' class="bomfirst"' : '') + '><td><b>' + esc(g.no) + '</b></td><td>' + fmtD(g.date) + '</td><td>' + esc(g.inward_no || '') + '</td><td>' + esc(g.po_no) + '</td><td>' + esc(g.vendor) + '</td><td>' + esc(g.invoice || '') + '</td><td class="num">' + (i + 1) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td class="nowrap">' + esc(l.jc_no || '') + '</td><td class="num">' + qtyFmt(l.inv_qty || 0) + '</td><td class="num">' + qtyFmt(l.recv_qty != null ? l.recv_qty : num(l.accepted) + num(l.rejected)) + '</td><td class="num">' + qtyFmt(l.short || 0) + '</td><td class="num">' + qtyFmt(l.rejected || 0) + '</td><td class="num">' + qtyFmt(l.accepted || 0) + '</td><td class="num">' + qtyFmt(l.excess || 0) + '</td><td>' + (num(l.excess) > 0 ? '<span class="st ' + (l.excess_status === 'Approved' ? 'Done' : l.excess_status === 'Rejected' ? 'Late' : 'Pending') + '">' + esc(l.excess_status || 'Pending') + '</span>' : '') + (l.excess_status === 'Amend' && can('store', 'edit') ? ' <button class="btn sm primary" data-act="ex-fix" data-id="' + esc(g.id) + '" data-k="' + i + '">Correct</button>' : '') + '</td><td>' + esc(l.rack || '') + '</td><td>' + esc(g.by) + '</td><td>' + (i === 0 ? (pend ? '<span class="st Pending">Excess approval pending</span>' : '<button class="btn sm ghost" data-act="print-grn" data-id="' + esc(g.id) + '">Print</button>') : '') + '</td></tr>').join(''); }).join('') : '<tr><td colspan="20" class="empty">No GRNs yet</td></tr>') + '</table></div>');
+      (gs.length ? gs.map(g => { const pend = g.hold || (g.lines || []).some(l => l.excess_status === 'Pending' || l.excess_status === 'Amend'); return g.lines.map((l, i) => '<tr' + (i === 0 ? ' class="bomfirst"' : '') + '><td><b>' + esc(g.no) + '</b></td><td>' + fmtD(g.date) + '</td><td>' + esc(g.inward_no || '') + '</td><td>' + esc(g.po_no) + '</td><td>' + esc(g.vendor) + '</td><td>' + esc(g.invoice || '') + '</td><td class="num">' + (i + 1) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td class="nowrap">' + esc(l.jc_no || '') + '</td><td class="num">' + qtyFmt(l.inv_qty || 0) + '</td><td class="num">' + qtyFmt(l.recv_qty != null ? l.recv_qty : num(l.accepted) + num(l.rejected)) + '</td><td class="num">' + qtyFmt(l.short || 0) + '</td><td class="num">' + qtyFmt(l.rejected || 0) + '</td><td class="num">' + qtyFmt(l.accepted || 0) + '</td><td class="num">' + qtyFmt(l.excess || 0) + '</td><td>' + (num(l.excess) > 0 ? '<span class="st ' + (l.excess_status === 'Approved' ? 'Done' : l.excess_status === 'Rejected' ? 'Late' : 'Pending') + '">' + esc(l.excess_status || 'Pending') + '</span>' : '') + (l.excess_status === 'Amend' && can('store', 'edit') ? ' <button class="btn sm primary" data-act="ex-fix" data-id="' + esc(g.id) + '" data-k="' + i + '">Correct</button>' : '') + '</td><td>' + esc(l.rack || '') + '</td><td>' + esc(g.by) + '</td><td>' + (i === 0 ? (pend ? '<span class="st Pending">' + (g.hold ? 'On hold — ' + esc(grnHoldWhy([g])) : 'Excess approval pending') + '</span>' : '<button class="btn sm ghost" data-act="print-grn" data-id="' + esc(g.id) + '">Print</button>') : '') + '</td></tr>').join(''); }).join('') : '<tr><td colspan="20" class="empty">No GRNs yet</td></tr>') + '</table></div>');
   }
 };
 
@@ -1028,8 +1141,10 @@ function grnDocHtml(g) {
 }
 ACTIONS['print-grn'] = el => {
   const g = Store.get('grns', el.dataset.id); if (!g) return;
-  if ((g.lines || []).some(l => l.excess_status === 'Pending' || l.excess_status === 'Amend')) { flash('GRN report is available after the excess approval decision.', 'err'); return; }
+  const parts = grnParts(g.group || g.id);
+  if (parts.some(x => x.hold)) { flash('GRN report is available after the approvals: ' + grnHoldWhy(parts) + '.', 'err'); return; }
+  if (parts.some(x => (x.lines || []).some(l => l.excess_status === 'Pending' || l.excess_status === 'Amend'))) { flash('GRN report is available after the excess approval decision.', 'err'); return; }
   const w = window.open(''); if (!w) { flash('Allow pop-ups for this site to print the GRN.', 'err'); return; }
-  w.document.write('<html><head><title>' + esc(g.no) + '</title><style>@page{size:A4 landscape;margin:8mm}html,body{margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}' + PO_DOC_CSS + '</style></head><body>' + grnDocHtml(g) + '<script>window.onload=function(){window.print()}</' + 'script></body></html>');
+  w.document.write('<html><head><title>' + esc(g.no) + '</title><style>@page{size:A4 landscape;margin:8mm}html,body{margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}' + PO_DOC_CSS + '.grn-pb{page-break-after:always}</style></head><body>' + parts.map((x, n) => '<div' + (n < parts.length - 1 ? ' class="grn-pb"' : '') + '>' + grnDocHtml(x) + '</div>').join('') + '<script>window.onload=function(){window.print()}</' + 'script></body></html>');
   w.document.close();
 };
