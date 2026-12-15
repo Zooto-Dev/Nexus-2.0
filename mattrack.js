@@ -206,6 +206,39 @@ function mtRebookLines(j, lines) {
   });
   return lines;
 }
+/* Stock goes to the job card that needs it first. Every open job card's Reserved is shared out again, item by item,
+   in Needed By order (no plan yet = last; same day = the job card made first). What a job card's own PO brought in
+   (GRN against a PO line naming it) stays with that job card. An item with an open borrow is left as it is, so the
+   loan and its pay-back stay right. Only job cards whose numbers change are written, each with an audit line. */
+function mtRebookByNeed(why) {
+  RES_CACHE.clear();
+  const A = mtAll(); const want = {}; const skip = new Set();
+  if (typeof brwOpenList === 'function') brwOpenList().forEach(b => { if (num(b.qty) - num(b.settled) > 1e-9) skip.add(norm(b.material)); });
+  Object.keys(A.byMat).forEach(k => {
+    if (skip.has(k)) return;
+    const L = A.byMat[k].slice().sort(mtNeedOrder);
+    let pool = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof adjPending === 'function' ? adjPending(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0));
+    L.forEach(r => { r._own = r3(Math.max(0, Math.min(r.needRest, r.poReceived - r.issued, pool))); pool = r3(pool - r._own); });
+    L.forEach(r => { const t = r3(Math.max(0, Math.min(r.needRest - r._own, pool))); pool = r3(pool - t); (want[r.jc] = want[r.jc] || {})[k] = r3(r.issued + r.kit + r._own + t); });
+  });
+  let n = 0;
+  mtOpenJcs().forEach(j => {
+    const w = want[j.no]; if (!w) return;
+    const left = Object.assign({}, w); const moved = [];
+    const lines = (j.lines || []).map(l => {
+      const k = norm((matBy(l.material) || {}).code || l.material); if (left[k] == null) return l;
+      const q = r3(Math.min(num(l.required), Math.max(0, left[k]))); left[k] = r3(left[k] - q);
+      if (Math.abs(q - num(l.reserved)) <= 1e-9 && l.reserved != null) return l;
+      moved.push(((matBy(l.material) || {}).code || l.material) + ' ' + qtyFmt(num(l.reserved)) + ' → ' + qtyFmt(q));
+      return Object.assign({}, l, { reserved: q });
+    });
+    if (!moved.length) return;
+    Store.put('job_cards', Object.assign({}, j, { lines })); n++;
+    audit('jc.rebook', j.no, 'Reserved shared again by Needed By date' + (why ? ' (' + why + ')' : '') + ': ' + moved.join(', '));
+  });
+  if (n) RES_CACHE.clear();
+  return n;
+}
 // One-time booking for job cards made before this existed: in the order they were made, from what is free now.
 function mtBookAll() {
   const A = mtAll(); const todo = A.cards.filter(c => c.noRes).sort((a, b) => String(a.j.at || '').localeCompare(String(b.j.at || '')));
@@ -240,6 +273,7 @@ function mtJcTable(c) {
 }
 VIEWS.mattrack = {
   mod: 'merchant', render() {
+    if (can('merchant', 'edit') || isSuperAdmin()) mtRebookByNeed('Material Tracking opened');
     const A = mtAll(); const bs = brandScope();
     const q = norm(MTK_UI.q);
     let cards = A.cards.filter(c => brandOk(c.j.brand, bs));

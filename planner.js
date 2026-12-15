@@ -141,6 +141,8 @@ function pmStore(col, grid, want, make) {
   });
   const bad = grid.rows().filter(r => want(r) === 'bad').length;
   RES_CACHE.clear(); pmTag(saved, bad);
+  // a plan date moved: the stock goes to whoever needs it first now
+  if (saved && col !== 'plan_actual' && typeof mtRebookByNeed === 'function') mtRebookByNeed('plan changed');
 }
 const pmRange = r => (!PM_UI.from || !r.date || r.date >= PM_UI.from) && (!PM_UI.to || !r.date || r.date <= PM_UI.to);
 const pmFind = (r, extra) => { const q = norm(PM_UI.q); if (!q) return true; return [r.jc_no, pmField(r, 'brand'), pmField(r, 'article'), pmField(r, 'colour'), r.notes].concat(extra || []).some(x => norm(x || '').includes(q)); };
