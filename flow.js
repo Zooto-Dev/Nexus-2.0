@@ -782,10 +782,11 @@ function grnDialog(p, k, done) {
   const d = document.createElement('div'); d.id = 'grnDlg'; d.className = 'dlg-back';
   const draw = () => {
     d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(l.material) + ' — ' + esc(m.name || '') + ' <span class="muted small">· ' + esc(p.no) + '</span></div><table class="jckv"><tr><td class="k">PO Pending</td><td class="v">' + qtyFmt(pen) + ' ' + esc(l.uom || m.uom || '') + '</td></tr>' +
-      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" value="' + esc(il ? il.inv_qty : (d._inv || '')) + '"' + (il ? ' readonly' : '') + '></td></tr><tr><td class="k">Received Qty *</td><td class="v"><input data-gd="recv" type="number" min="0" step="1" value="' + esc(d._recv || '') + '"></td></tr>' +
+      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" placeholder="Qty of this item on the vendor\'s invoice" value="' + esc(il ? il.inv_qty : (d._inv || '')) + '"' + (il ? ' readonly' : '') + '><div class="small muted">Enter the qty of this item exactly as written on the vendor\'s invoice.</div></td></tr>' +
+      '<tr><td class="k">Received Qty *</td><td class="v"><input data-gd="recv" type="number" min="0" step="1" placeholder="Qty physically counted" value="' + esc(d._recv || '') + '"><div class="small muted">Count the material that actually arrived and enter that qty.</div></td></tr>' +
       (qc ? '<tr><td class="k">QC (' + esc(m.group || '') + ') *</td><td class="v"><label class="nowrap"><input type="radio" name="gdq" value="Match"' + (Q.result === 'Match' ? ' checked' : '') + '> Match</label> &nbsp; <label class="nowrap"><input type="radio" name="gdq" value="Mismatch"' + (Q.result === 'Mismatch' ? ' checked' : '') + '> Mismatch</label></td></tr>' +
-        (Q.result === 'Match' ? '<tr><td class="k">Material Photo *</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach the material photo') + '</td></tr>' : '') +
-        (Q.result === 'Mismatch' ? '<tr><td class="k">What is wrong *</td><td class="v"><input data-gd="qcnote" value="' + esc(Q.note) + '" placeholder="Colour / shade / size difference…"></td></tr><tr><td class="k">Photo</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach a photo (optional)') + '</td></tr>' : '') : '') +
+        (Q.result === 'Match' ? '<tr><td class="k">Material Photo *</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach the material photo') + '<div class="small muted">Take one photo of the item placed next to its approved swatch, so both can be seen together, and upload it.</div></td></tr>' : '') +
+        (Q.result === 'Mismatch' ? '<tr><td class="k">What is wrong *</td><td class="v"><input data-gd="qcnote" value="' + esc(Q.note) + '" placeholder="Colour / shade / size difference…"><div class="small muted">No photo needed here — the merchant uploads the item with the approval card.</div></td></tr>' : '') : '') +
       '</table><div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
   };
   const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; };
@@ -805,7 +806,7 @@ function grnDialog(p, k, done) {
     if (qc && !Q.result) return msg('Mark the QC result: Match or Mismatch.');
     if (qc && Q.result === 'Match' && !Q.photo) return msg('Attach the material photo to pass QC.');
     if (qc && Q.result === 'Mismatch' && !String(Q.note || '').trim()) return msg('Write what is wrong with the material.');
-    const q = qc ? { result: Q.result, photo: Q.photo, note: String(Q.note || '').trim(), by: ME.name, at: nowIso() } : null;
+    const q = qc ? { result: Q.result, photo: Q.result === 'Match' ? Q.photo : '', note: Q.result === 'Mismatch' ? String(Q.note || '').trim() : '', by: ME.name, at: nowIso() } : null;
     const key = uid(); const add = () => done(grnSplitRows(p, grp, inv, recv, m.rack || '').map(r => Object.assign(r, { po: p.id, qc: q, _k: key })));
     if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, add); return; }
     d.remove(); add();
@@ -978,7 +979,7 @@ function grnRelease(grp, interactive) {
 // merchant row for a QC mismatch found on a GRN line
 function grnSwRow(g, l, q, k, edit) {
   return '<tr><td><b>' + esc(g.no) + '</b><div class="small muted">GRN on hold</div></td><td>' + esc(g.vendor) + '</td><td>' + esc(g.po_no) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc((q.brands || []).join(', ')) + '</td><td>' + esc((q.merchants || []).join(', ')) + '</td><td>' + esc(q.by || '') + '<div class="small">' + esc(q.note || '') + '</div>' + photoThumb(q.photo) + '</td>' +
-    '<td>' + (edit ? attachBox('accept="image/*" data-swf="' + esc(k) + '"', SW_UI.ph[k], 'Attach approval card') : '') + '</td>' +
+    '<td>' + (edit ? attachBox('accept="image/*" data-swf="' + esc(k) + '"', SW_UI.ph[k], 'Attach approval card') + '<div class="small muted">To approve: take one photo of the item together with its approval card and upload it.</div>' : '') + '</td>' +
     '<td>' + (edit ? '<input data-swn="' + esc(k) + '">' : '') + '</td>' +
     (edit ? '<td class="right"><button class="btn sm primary" data-act="qcg-set" data-k="' + esc(k) + '" data-s="Approved">Approve</button> <button class="btn sm danger" data-act="qcg-set" data-k="' + esc(k) + '" data-s="Rejected">Reject</button></td>' : '') + '</tr>';
 }
@@ -987,7 +988,7 @@ ACTIONS['qcg-set'] = el => {
   const k = el.dataset.k; const [gid, code] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1)];
   const g = Store.get('grns', gid); if (!g || !g.hold) return;
   const ls = (g.lines || []).filter(l => norm(l.material) === norm(code) && grnQcWaiting(l)); if (!ls.length) return;
-  if (el.dataset.s === 'Approved' && !SW_UI.ph[k]) { flash('Attach the approval card with the sample photo.', 'err'); return; }
+  if (el.dataset.s === 'Approved' && !SW_UI.ph[k]) { flash('Upload a photo of the item together with its approval card to approve.', 'err'); return; }
   const note = ($('[data-swn="' + k + '"]') || { value: '' }).value.trim();
   if (el.dataset.s === 'Rejected' && !note) { flash('Write why it is rejected.', 'err'); return; }
   ls.forEach(l => {
