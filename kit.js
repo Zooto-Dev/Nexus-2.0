@@ -283,7 +283,14 @@ ACTIONS['kit-reserve'] = el => {
     if (p.fromFree > 1e-9) L.push({ src: '<b>Free stock</b>', when: '', qty: p.fromFree });
     p.from.forEach(x => { const d = jcBy(x.jc); const pd = d && x.process && typeof mtProcDate === 'function' ? mtProcDate(d, x.process) : x.plan;
       L.push({ src: '<b>' + esc(x.jc) + '</b>' + (d && d.article ? ' <span class="small muted">' + esc(d.article) + '</span>' : ''), when: (x.process ? esc(x.process) + ' · ' : '') + (pd ? fmtD(pd) : '—'), qty: x.qty }); });
-    if (!L.length) L.push({ src: '<span class="muted">' + esc(p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : 'Nothing available') + '</span>', when: '', qty: 0 });
+    if (!L.length) {
+      // the borrower has no PO of its own for this item: nothing can be borrowed until one is raised
+      const noPo = /no approved PO pending/i.test(p.why || '');
+      const jl = (j.lines || []).find(l => norm((matBy(l.material) || {}).code || l.material) === norm(p.code)) || {};
+      const ven = jl.supplier || (matBy(p.code) || {}).vendor || '';
+      L.push({ src: '<span class="muted">' + esc(p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : 'Nothing available') + '</span>' +
+        (noPo ? (window.can('purchase', 'edit') ?   /* window.can: this action has its own local 'can' (the items it locks) */ ' <button class="btn sm primary" data-act="kr-raise-po" data-ven="' + esc(ven) + '" data-code="' + esc(p.code) + '" data-jc="' + esc(j.no) + '">Raise PO</button>' : ' <span class="small pend-txt">Ask Purchase to raise a PO</span>') : ''), when: '', qty: 0 });
+    }
     return L;
   };
   const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th>Taken from</th><th>Its process date</th><th class="num">Qty taken</th><th class="num">Still short</th></tr>' +
@@ -300,6 +307,17 @@ ACTIONS['kit-reserve'] = el => {
     flash(can.length + ' item(s) locked to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : ''));
     VIEWS.kits.render(); return '';
   }, pull.length > 0);
+};
+// from the reserve dialog: open a new PO with this item's vendor picked, so the job card's shortage is on it
+ACTIONS['kr-raise-po'] = el => {
+  const ven = el.dataset.ven, code = el.dataset.code, jc = el.dataset.jc;
+  const d = $('#fxDlg'); if (d) d.remove();
+  PO_UI.form = true; PO_UI.editId = null; go('po');
+  setTimeout(() => {
+    const sel = $('#npVen');
+    if (sel && ven && [...sel.options].some(o => o.value === ven)) { sel.value = ven; sel.dispatchEvent(new Event('change', { bubbles: true })); flash('New PO for ' + esc(ven) + ' — ' + esc(code) + ' for ' + esc(jc) + ' is in the list.'); }
+    else flash('Pick the vendor for ' + esc(code) + (ven ? ' (' + esc(ven) + ' has nothing in the net requirement)' : '') + '.', 'err');
+  }, 350);
 };
 ACTIONS['kit-res-view'] = el => { KIT_UI.view = KIT_UI.view === el.dataset.jc ? '' : el.dataset.jc; VIEWS.kits.render(); };
 ACTIONS['kit-sel-all'] = () => { KIT_UI.sel = kitStatJcs().map(j => j.no); VIEWS.kits.render(); };

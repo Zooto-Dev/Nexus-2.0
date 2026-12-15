@@ -4,7 +4,7 @@
      and never for more than that PO's pending quantity. That incoming PO is the repayment.
    · Only job cards planned AFTER the borrower can lend, the one planned last gives first.
      A job card with no Line Plan date can lend. A job card planned earlier is never touched.
-   · A process whose kit is already more than the Settings percentage complete is not robbed.
+   · A job card lends for a process only while that process's kit is BELOW the Settings percentage (40% by default).
    · A job card lends only its OWN reserve. Material it is itself holding on loan never moves on.
    · When the borrower's PO is received, the loans are repaid FIRST, the earliest-planned lender first,
      and only what is left over stays with the borrower.
@@ -77,7 +77,7 @@ function brwDonorRows(code, borrowerJc) {
     kitProcRows(r.j).filter(x => norm(x.code) === k && num(x.reserved) > 1e-9)
       .forEach(x => {
         if (left <= 1e-9) return;
-        if (kitPctOf(r.j, x.process) > pct) return;                      // that process is already mostly kitted
+        if (kitPctOf(r.j, x.process) >= pct) return;                     // that process's kit is already at the limit or above: it is not robbed
         const t = r3(Math.min(num(x.reserved), left)); if (t <= 1e-9) return;
         left = r3(left - t); out.push({ jc: r.jc, j: r.j, plan: r.plan, need: r.needDate || r.plan || '', process: x.process, qty: t });
       });
