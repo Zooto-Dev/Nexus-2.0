@@ -1206,3 +1206,13 @@ table.sh td.sh-link{color:var(--accent);text-decoration:underline;text-decoratio
 @media (max-width:760px){.dt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-row{grid-template-columns:1fr}.dt-ages{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-form{grid-template-columns:1fr}}
 .dt-tile.dt-warn-t{border-top-color:#b54708}
 .dt-tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+
+/* sheet: headers on two lines, zoom, calendar button */
+table.sh thead tr:nth-child(2) th{white-space:normal;line-height:1.15;height:34px;position:sticky;padding-right:18px;vertical-align:middle;overflow:hidden}
+table.sh thead tr:nth-child(2) th .sh-fbtn{position:absolute;right:2px;top:50%;transform:translateY(-50%);margin:0;float:none}
+.sh-zoom{display:inline-flex;align-items:center;gap:2px;margin-left:10px;border-left:1px solid var(--line);padding-left:10px}
+.sh-zoom button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--panel);border-radius:4px;min-width:22px;height:18px;line-height:14px;cursor:pointer;color:var(--text);padding:0 5px}
+.sh-zoom button:hover{background:var(--accent-bg);color:var(--accent)}
+.sh-zoom b{min-width:40px;text-align:center;font-size:11.5px;cursor:pointer;color:var(--text)}
+.sh-cal{font-size:11px}
+input.sh-calin{font:12px var(--font);border:2px solid var(--accent);border-radius:3px;background:var(--panel)}

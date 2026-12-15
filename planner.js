@@ -28,7 +28,7 @@ function pmInfo(jc) {
   const j = jcBy(jc); if (!j) return null;
   const o = pmOrderOf(jc); const l = (o.lines || []).find(x => norm(x.jc_no) === norm(jc)) || {};
   return {
-    j, brand: j.brand || o.brand || o.customer_name || '', merchant: ((o.extra || {}).merchant || o.merchant || o.created_by || ''),
+    j, brand: j.brand || o.brand || o.customer_name || '', merchant: (typeof brandPeople === 'function' ? brandPeople(j.brand || o.brand || o.customer_name || '').merchant : '') || (o.extra || {}).merchant || o.merchant || '',
     article: j.article || l.article || '', colour: j.colour || l.colour || '', category: j.category || o.category || '', qty: num(l.qty) || 0
   };
 }
@@ -148,7 +148,7 @@ const pmLock = () => pmCanEdit() ? '' : 'This sheet is view-only for you — typ
 const pmJcBad = r => pmHas(r.jc_no) && !jcBy(r.jc_no) && !pmHas(r.brand) && !pmHas(r.article) ? 'bad' : '';
 function pmNameCols() {
   const ov = (key, label, w) => ({ key, label, w, fmt: r => r.jc_no ? pmTxt((pmInfo(r.jc_no) || {})[key]) || (key === 'brand' && !jcBy(r.jc_no) ? 'job card not found' : '') : '' });
-  return [ov('brand', 'Brand', 108), ov('merchant', 'Merchant', 88), ov('article', 'Article', 190), ov('colour', 'Colour', 110), ov('category', 'Catagory', 90)];
+  return [ov('brand', 'Brand', 100), ov('merchant', 'Merchant', 84), ov('article', 'Article', 150), ov('colour', 'Colour', 96), ov('category', 'Category', 84)];
 }
 const pmNameSave = r => ({ brand: pmTxt(r.brand), merchant: pmTxt(r.merchant), article: pmTxt(r.article), colour: pmTxt(r.colour), category: pmTxt(r.category) });
 const pmAutoCol = (label, fn, w, x) => Object.assign({ key: '_' + label, label, ro: true, w: w || 100, fmt: fn }, x || {});
@@ -222,10 +222,10 @@ function masterCols(dept) {
   ].concat(pmNameCols(), [
     pmAutoCol('To Be Plan', r => { const v = tbp(r); return v === '' ? '' : qtyFmt(v); }, 84, { num: true, cls: r => { const v = tbp(r); return v === '' ? '' : v <= 1e-9 ? 'cf-green' : v < num(r.qty) ? 'cf-yellow' : ''; } }),
     { key: 'kit', label: 'Full Kit', w: 96, choices: PM_KIT, fmt: r => r.jc_no ? pmAutoKit(r.jc_no, dept) : '', cls: r => pmKitCls(r, dept) },
-    { key: 'notes', label: 'Material / Planning Notes', w: 210 },
+    { key: 'notes', label: 'Material / Planning Notes', w: 170 },
     { key: 'status', label: 'Plan Status', w: 96, choices: PM_STATUS, fmt: r => { const v = tbp(r); return v === '' ? '' : v <= 1e-9 ? 'Completed' : 'Planned'; },
       cls: r => ({ Completed: 'cf-green', 'On Hold': 'cf-orange', Rescheduled: 'cf-blue', Cancelled: 'cf-grey' })[pmTxt(r.status) || (tbp(r) !== '' && tbp(r) <= 1e-9 ? 'Completed' : '')] || '' },
-    { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 108, num: true }
+    { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 88, num: true }
   ]);
 }
 function masterTab(host, dept) {
@@ -260,9 +260,9 @@ function weeklyCols() {
     pmAutoCol('Qty', r => { const v = pmWeeklyQty(r); return v === '' ? '' : qtyFmt(v); }, 80, { num: true }),
     { key: 'dept', label: 'Department', w: 104, choices: pmDepts },
     { key: 'kit', label: 'Full Kit', w: 96, choices: PM_KIT, fmt: r => r.jc_no && r.dept ? pmAutoKit(r.jc_no, r.dept) : '', cls: r => pmKitCls(r, r.dept) },
-    { key: 'mat_notes', label: 'Material Notes', w: 220, fmt: r => r.jc_no ? pmNotes(r.jc_no) : '' },
-    { key: 'notes', label: 'Plan Notes', w: 160 },
-    { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 108, num: true }
+    { key: 'mat_notes', label: 'Material Notes', w: 170, fmt: r => r.jc_no ? pmNotes(r.jc_no) : '' },
+    { key: 'notes', label: 'Plan Notes', w: 130 },
+    { key: 'qty', label: 'Plan Qty (Entered)', type: 'number', w: 88, num: true }
   ]);
 }
 function weeklyTab(host) {

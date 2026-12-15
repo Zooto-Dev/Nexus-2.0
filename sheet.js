@@ -144,6 +144,40 @@ function sheetGrid(host, o) {
   }
   const frzLeft = c => { let x = 38; for (let i = 0; i < c; i++) x += (cols[i].w || 110); return x; };
 
+  // zoom: per sheet when the sheet keeps its place, else per person on this computer
+  let zoom = (() => { const z = keep && keep.zoom ? keep.zoom : num((() => { try { return localStorage.getItem('nx_sh_zoom'); } catch (e) { return ''; } })()); return z >= 0.4 && z <= 2 ? z : 1; })();
+  function setZoom(how) {
+    const natural = 38 + cols.reduce((a, c) => a + (c.w || 110), 0);
+    if (how === 'fit') zoom = Math.max(0.4, Math.min(1, Math.floor((wrapEl.clientWidth - 4) / natural * 100) / 100));
+    else if (how === '100') zoom = 1;
+    else zoom = Math.max(0.4, Math.min(2, Math.round((zoom + (how === '+' ? 0.1 : -0.1)) * 10) / 10));
+    if (keep) keep.zoom = zoom; try { localStorage.setItem('nx_sh_zoom', String(zoom)); } catch (e) { }
+    draw();
+  }
+  // Excel's double-click on a column edge: as wide as its longest value or header, within reason
+  function autoFit(c) {
+    const cv = autoFit.cv || (autoFit.cv = document.createElement('canvas').getContext('2d')); cv.font = '12px ' + (getComputedStyle(document.body).fontFamily || 'sans-serif');
+    let w = cv.measureText(cols[c].label).width + 30;
+    view.forEach(ri => { const t = disp(rows[ri], c); if (t) w = Math.max(w, cv.measureText(t).width + 16); });
+    cols[c].w = Math.max(48, Math.min(420, Math.ceil(w))); draw();
+  }
+  // a real calendar for a date cell: the browser's own date picker, written back as a normal edit
+  function openCal() {
+    const col = cols[cur.c]; if (col.type !== 'date' || o.locked) return;
+    if (roAt(cur.r, cur.c)) { if (lockedAt(cur.r) && o.rowLockMsg) flash(o.rowLockMsg, 'err'); else if (col.roMsg) flash(col.roMsg, 'err'); return; }
+    const td = tdMap[cur.r] && tdMap[cur.r][cur.c]; if (!td) return;
+    const rc = td.getBoundingClientRect(); const r0 = cur.r, c0 = cur.c;
+    const inp = document.createElement('input'); inp.type = 'date'; inp.className = 'sh-calin';
+    inp.value = String(raw(rows[view[r0]] || {}, c0) || '').slice(0, 10);
+    inp.style.cssText = 'position:fixed;left:' + rc.left + 'px;top:' + rc.top + 'px;width:' + Math.max(rc.width, 140) + 'px;height:' + rc.height + 'px;z-index:70';
+    document.body.appendChild(inp);
+    let done = false;
+    const finish = save => { if (done) return; done = true; const v = inp.value; inp.remove(); if (save && v) { op(() => setVal(r0, c0, v)); draw(); } focusWrap(); };
+    inp.addEventListener('change', () => finish(true));
+    inp.addEventListener('keydown', e => { if (e.key === 'Escape') finish(false); if (e.key === 'Enter') finish(true); });
+    inp.addEventListener('blur', () => setTimeout(() => finish(false), 150));
+    inp.focus(); try { inp.showPicker(); } catch (e) { }
+  }
   function draw() {
     drawing = true; buildView(); pad();
     const had = host.contains(document.activeElement);
@@ -167,12 +201,15 @@ function sheetGrid(host, o) {
           const ro = c.ro || (lk && !c.btn) || (c.roIf && c.roIf(row));
           const mc = c.merge && prev;
           const cls = (c.btn ? 'sh-btnc ' : '') + (c.onClick && !c.btn && !mc ? 'sh-link ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.merge && next ? 'mg-nb ' : '') + (mc ? 'mg-c ' : (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || ''));
-          return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + '>' + (mc ? '' : shEsc(disp(row, i))) + '</td>';
+          const txt = mc ? '' : disp(row, i);
+          return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + (txt.length * 7 > (c.w || 110) - 10 ? ' title="' + shEsc(txt) + '"' : '') + '>' + shEsc(txt) + '</td>';
         }).join('') + '</tr>';
     });
-    h += '</tbody></table></div><div class="sh-stat"><span class="sh-stat-l"></span><span class="grow"></span><span class="sh-stat-r"></span></div>';
+    h += '</tbody></table></div><div class="sh-stat"><span class="sh-stat-l"></span><span class="grow"></span><span class="sh-stat-r"></span>' +
+      '<span class="sh-zoom" title="Zoom (Fit puts every column on the screen)"><button data-z="-" title="Zoom out">−</button><b data-z="100">' + Math.round(zoom * 100) + '%</b><button data-z="+" title="Zoom in">+</button><button data-z="fit" class="sh-zfit">Fit</button></span></div>';
     host.innerHTML = h;
     wrapEl = host.firstElementChild;
+    wrapEl.firstElementChild.style.zoom = zoom;
     if (at) { wrapEl.scrollTop = at.t; wrapEl.scrollLeft = at.l; }
     if (keep) wrapEl.addEventListener('scroll', () => { keep.scroll = { t: wrapEl.scrollTop, l: wrapEl.scrollLeft }; }, { passive: true });
     tdMap = []; numMap = [];
@@ -199,6 +236,7 @@ function sheetGrid(host, o) {
       if (!editing) {
         act.insertAdjacentHTML('beforeend', '<span class="sh-fill"></span>');
         if (cols[cur.c].choices && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb" title="Open the list (Alt+↓)">▾</span>');
+        else if (cols[cur.c].type === 'date' && !roAt(cur.r, cur.c) && !o.locked) act.insertAdjacentHTML('beforeend', '<span class="sh-ddb sh-cal" title="Pick a date (Alt+↓)">&#128197;</span>');
       }
       if (scroll && !(keep && keep.quiet)) scrollTo(act);
     }
@@ -208,7 +246,7 @@ function sheetGrid(host, o) {
   }
   function scrollTo(td) {
     const w = wrapEl, b = w.getBoundingClientRect(), t = td.getBoundingClientRect();
-    const head = 44, left = cur.c < frz ? 0 : frzLeft(frz);
+    const head = Math.round(58 * zoom), left = cur.c < frz ? 0 : frzLeft(frz) * zoom;
     if (t.top < b.top + head) w.scrollTop -= (b.top + head - t.top);
     else if (t.bottom > b.bottom - 14) w.scrollTop += (t.bottom - b.bottom + 14);
     if (cur.c >= frz) {
@@ -446,7 +484,7 @@ function sheetGrid(host, o) {
     const tick = setInterval(() => {
       if (lx < 0 || !wrapEl) return;
       const b = wrapEl.getBoundingClientRect(); let dy = 0, dx = 0;
-      if (ly > b.bottom - 18) dy = Math.min(60, ly - b.bottom + 18); else if (ly < b.top + 46) dy = -Math.min(60, b.top + 46 - ly);
+      if (ly > b.bottom - 18) dy = Math.min(60, ly - b.bottom + 18); else if (ly < b.top + 58 * zoom) dy = -Math.min(60, b.top + 58 * zoom - ly);
       if (lx > b.right - 18) dx = Math.min(80, lx - b.right + 18); else if (lx < b.left + frzLeft(frz) && cur.c >= frz) dx = -Math.min(80, b.left + frzLeft(frz) - lx);
       if (!dy && !dx) return;
       wrapEl.scrollTop += dy; wrapEl.scrollLeft += dx;
@@ -463,12 +501,16 @@ function sheetGrid(host, o) {
       if (td) { const r = +td.dataset.r, c = +td.dataset.c, s = sel(); if (!(r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1)) { if (editing) { commit(); cur = { r, c }; anchor = { r, c }; draw(); } else { cur = { r, c }; anchor = { r, c }; paint(false); } } }
       return;
     }
+    if (ev.target.closest('.sh-cal')) { ev.preventDefault(); openCal(); return; }
     if (ev.target.closest('.sh-ddb')) { ev.preventDefault(); openList(); return; }
+    const zb = ev.target.closest('[data-z]');
+    if (zb) { ev.preventDefault(); setZoom(zb.dataset.z); return; }
     const btd = ev.target.closest('td[data-r]');
     if (btd && cols[+btd.dataset.c] && cols[+btd.dataset.c].btn) { ev.preventDefault(); if (editing) { commit(); draw(); } const col = cols[+btd.dataset.c]; if (col.onClick) col.onClick(rows[view[+btd.dataset.r]], +btd.dataset.r); return; }
     const fb = ev.target.closest('.sh-fbtn');
     if (fb) { ev.preventDefault(); ev.stopPropagation(); openFilter(+fb.dataset.fc, fb.closest('th')); return; }
     const grip = ev.target.closest('[data-grip]');
+    if (grip && ev.detail === 2) { ev.preventDefault(); autoFit(+grip.dataset.grip); return; }   // double-click a column edge: fit it to its content
     if (grip) { shResize(ev, host, cols, +grip.dataset.grip, draw); return; }
     const rn = ev.target.closest('th[data-vr]');
     if (rn) {   // the row number takes the whole row; dragging takes more rows
@@ -538,7 +580,7 @@ function sheetGrid(host, o) {
     if (mod && k === 'End') { ev.preventDefault(); goTo(lastUsed(), cols.length - 1, ev.shiftKey, true); return; }
     if (k === ' ' && ev.shiftKey && !mod) { ev.preventDefault(); anchor = { r: cur.r, c: 0 }; cur = { r: cur.r, c: cols.length - 1 }; paint(false); return; }
     if (k === ' ' && mod) { ev.preventDefault(); anchor = { r: 0, c: cur.c }; cur = { r: view.length - 1, c: cur.c }; paint(false); return; }
-    if (ev.altKey && k === 'ArrowDown') { ev.preventDefault(); openList(); return; }
+    if (ev.altKey && k === 'ArrowDown') { ev.preventDefault(); if (cols[cur.c].type === 'date') openCal(); else openList(); return; }
     if (k === 'ArrowDown') { ev.preventDefault(); (mod ? edgeMove : move)(1, 0, ev.shiftKey); return; }
     if (k === 'ArrowUp') { ev.preventDefault(); (mod ? edgeMove : move)(-1, 0, ev.shiftKey); return; }
     if (k === 'ArrowLeft') { ev.preventDefault(); (mod ? edgeMove : move)(0, -1, ev.shiftKey); return; }
