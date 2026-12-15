@@ -274,7 +274,9 @@ function kitResApply(j, plan, reason) {
 ACTIONS['kit-reserve'] = el => {
   if (!kitCanPlan()) return; const j = jcBy(el.dataset.jc); if (!j) return;
   const plan = kitResPlan(j); const can = plan.filter(p => p.add > 1e-9);
-  if (!can.length) { flash('Nothing more can be locked for ' + esc(j.no) + ' — no stock anywhere.'); return; }
+  if (!plan.length) { flash(esc(j.no) + ' has everything it needs — nothing is short.'); return; }
+  // nothing can be locked: the dialog still opens, so the reasons (and Raise PO) can be seen
+  const none = !can.length;
   const pull = can.filter(p => p.from.length);
   // one row per source: free stock, or each job card that lends (with the date its process for this item runs);
   // the item's own figures are merged across its rows
@@ -302,7 +304,9 @@ ACTIONS['kit-reserve'] = el => {
   const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '') }, { k: 't', l: '', type: 'html', value: tbl }];
   if (pull.length && !brwCanDo()) { flash('This needs material from other job cards — only the Planning Head or a Super Admin can do it.', 'err'); return; }
   if (pull.length) f.push({ k: 'why', l: 'Reason', type: 'textarea', req: true });
-  formDialog('Reserve material for ' + j.no, f, 'Reserve', v => {
+  if (none) f.push({ k: 'n', l: '', type: 'html', value: '<div class="pend-txt" style="margin-top:6px">Nothing can be locked now — no free stock, and no job card can lend these items.</div>' });
+  formDialog((none ? 'Material for ' : 'Reserve material for ') + j.no, f, none ? 'Close' : 'Reserve', v => {
+    if (none) return '';
     kitResApply(j, plan, (v || {}).why || ''); KIT_UI.view = j.no;
     flash(can.length + ' item(s) locked to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : ''));
     VIEWS.kits.render(); return '';
