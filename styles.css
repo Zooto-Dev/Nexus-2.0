@@ -1235,3 +1235,13 @@ table.sh thead tr:nth-child(2) th .sh-fbtn{position:absolute;right:2px;top:50%;t
 .nxdoc-h{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line,#ddd)}
 .nxdoc-t{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nxdoc-f{flex:1;border:0;width:100%;background:#fff}
+
+.fx-html{padding-top:6px}
+.jckv td.fx-html{max-width:0;width:100%;border:0;padding:6px 0 0}
+.fx-html .tbl-wrap{max-width:100%;overflow:auto}
+.dlg.hx-dlg:has(.fx-html){width:min(1120px,96vw)}
+.kr-tbl{width:100%;border-collapse:collapse}
+.jckv .kr-tbl th,.jckv .kr-tbl td,.kr-tbl th,.kr-tbl td{padding:7px 10px!important;border:0;border-bottom:1px solid var(--line,#e3e6ea);vertical-align:top;white-space:nowrap;width:auto;background:none}
+.jckv .kr-tbl th{background:var(--bg2,#f4f6f8);font-size:11.5px}
+.jckv .kr-tbl td.kr-from,.kr-tbl td.kr-from{white-space:normal;min-width:220px}
+.kr-tbl td.kr-from div+div{margin-top:3px}

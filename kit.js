@@ -276,12 +276,12 @@ ACTIONS['kit-reserve'] = el => {
   const plan = kitResPlan(j); const can = plan.filter(p => p.add > 1e-9);
   if (!can.length) { flash('Nothing more can be locked for ' + esc(j.no) + ' — no stock anywhere.'); return; }
   const pull = can.filter(p => p.from.length);
-  const few = (L, n) => L.slice(0, n).join(', ') + (L.length > n ? ' + ' + (L.length - n) + ' more' : '');
-  const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') },
-    { k: 'b', l: 'Locking', type: 'static', value: few(can.map(p => p.code + ' ' + qtyFmt(p.add) + ' ' + p.uom), 8) }];
-  if (pull.length) f.push({ k: 'c', l: 'Taken from', type: 'static', value: few(pull.map(p => p.code + ': ' + p.from.map(x => x.jc + ' ' + qtyFmt(x.qty)).join(', ')), 8) });
-  const st = plan.filter(p => p.short > 1e-9);
-  if (st.length) f.push({ k: 'd', l: 'Still short', type: 'static', value: few(st.map(p => p.code + ' ' + qtyFmt(p.short) + ' ' + p.uom), 6) });
+  // one row per item: what it needs, what comes from free stock, which job card lends how much, what is locked and what stays short
+  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th class="num">From free stock</th><th>Taken from job card</th><th class="num">Locking now</th><th class="num">Still short</th></tr>' +
+    plan.map(p => '<tr><td><b>' + esc(p.code) + '</b></td><td>' + esc((matBy(p.code) || {}).name || '') + '</td><td>' + esc(p.uom || '') + '</td><td class="num">' + qtyFmt(p.required) + '</td><td class="num">' + qtyFmt(p.reserved) + '</td><td class="num">' + qtyFmt(p.want) + '</td><td class="num">' + (p.fromFree > 1e-9 ? qtyFmt(p.fromFree) : '') + '</td>' +
+      '<td class="kr-from">' + (p.from.length ? p.from.map(x => '<div class="nowrap"><b>' + esc(x.jc) + '</b> · ' + qtyFmt(x.qty) + (x.plan ? ' <span class="small muted">(plan ' + fmtD(x.plan) + ')</span>' : '') + '</div>').join('') : '<span class="muted">' + esc(p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : '—') + '</span>') + '</td>' +
+      '<td class="num"><b>' + (p.add > 1e-9 ? qtyFmt(p.add) : '') + '</b></td><td class="num ' + (p.short > 1e-9 ? 'late-txt' : '') + '">' + (p.short > 1e-9 ? '<b>' + qtyFmt(p.short) + '</b>' : '<span class="ok-txt">✓</span>') + '</td></tr>').join('') + '</table></div>';
+  const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '') }, { k: 't', l: '', type: 'html', value: tbl }];
   if (pull.length && !brwCanDo()) { flash('This needs material from other job cards — only the Planning Head or a Super Admin can do it.', 'err'); return; }
   if (pull.length) f.push({ k: 'why', l: 'Reason', type: 'textarea', req: true });
   formDialog('Reserve material for ' + j.no, f, 'Reserve', v => {
