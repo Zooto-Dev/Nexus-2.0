@@ -321,7 +321,7 @@ function lpClosingReport(j) {
     (acts.length ? acts.map(a => '<tr><td class="nowrap">' + fmtD(a.date) + '</td><td>' + esc(a.line) + (a.sub ? ' <span class="muted small">(not planned)</span>' : '') + '</td><td class="num">' + (a.sub ? '—' : qtyFmt(a.planned)) + '</td><td class="num">' + qtyFmt(a.qty) + '</td><td class="num ' + (num(a.rej) ? 'late-txt' : '') + '">' + qtyFmt(a.rej) + '</td><td>' + esc(a.reason || '') + '</td><td>' + esc(a.saved_by || a.by || '') + '</td></tr>').join('') : '<tr><td colspan="7" class="empty">Nothing yet</td></tr>') + '</table></div></div>';
   return h;
 }
-ACTIONS['lp-print-report'] = () => { const r = $('#lpReport'); if (!r) return; const w = window.open(''); if (!w) { flash('Allow pop-ups to print.', 'err'); return; } w.document.write('<html><head><title>Order Closing Report</title><link rel="stylesheet" href="styles.css"><style>body{padding:16px;background:#fff}.noprint{display:none}</style></head><body>' + r.outerHTML + '</body></html>'); w.document.close(); setTimeout(() => w.print(), 400); };
+ACTIONS['lp-print-report'] = () => { const r = $('#lpReport'); if (!r) return; const w = nxDocWin(); if (!w) { flash('Allow pop-ups to print.', 'err'); return; } w.document.write('<html><head><title>Order Closing Report</title><link rel="stylesheet" href="styles.css"><style>body{padding:16px;background:#fff}.noprint{display:none}</style></head><body>' + r.outerHTML + '</body></html>'); w.document.close(); setTimeout(() => w.print(), 400); };
 function lpTabClosing() {
   const rows = lpTrackerJcs().map(j => ({ j, F: lpFlow(j) })).filter(r => r.F.stages.length);
   const closed = rows.filter(r => r.F.closed), open = rows.filter(r => !r.F.closed);

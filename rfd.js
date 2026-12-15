@@ -423,7 +423,7 @@ async function dtReportPdf(r) {
   } finally { box.remove(); }
 }
 function dtPrintReport(r) {
-  const w = window.open(''); if (!w) { flash('Allow pop-ups to print the report.', 'err'); return; }
+  const w = nxDocWin(); if (!w) { flash('Allow pop-ups to print the report.', 'err'); return; }
   w.document.write('<html><head><title>' + esc(r.no) + '</title><style>@media print{body{margin:0}}</style></head><body style="margin:0;background:#fff">' + dtReportHtml(r) + '<script>setTimeout(function(){window.print()},300)</' + 'script></body></html>');
   w.document.close();
 }

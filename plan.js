@@ -221,7 +221,7 @@ ACTIONS['pl-revise'] = el => {
 };
 ACTIONS['pl-print'] = () => {
   const plans = Store.all('prod_plans').filter(p => !p.cancelled && jcBy(p.jc_no)).map(p => ({ p, s: planStatus(p) })).filter(x => planFilter(x, PL_UI.f)).sort((a, b) => (a.p.dispatch_date || '') < (b.p.dispatch_date || '') ? -1 : 1);
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>DPR ' + fmtD(todayYmd()) + '</title><style>body{font:11px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:18px}h1{font-size:16px;margin:0}small{color:#555}table{border-collapse:collapse;width:100%;margin-top:10px}th,td{border:1px solid #c9d1dc;padding:4px 6px;text-align:left;vertical-align:middle}th{background:#eef3fb;font-size:10.5px}.num{text-align:right}.c{text-align:center}.pa-bar,.pa-h{display:none}.pa-v i{margin:0 2px;font-style:normal;color:#888}.st{font-weight:600}.st.Late,.late-txt{color:#b42318}.st.Pending,.warn-txt{color:#a35d00}.st.Done{color:#13795b}.muted{color:#777}.small{font-size:10px}.pr-cnt{font-size:9px;color:#1a56c8}@page{size:A4 landscape;margin:10mm}</style></head><body>' +
     '<h1>' + esc(settings().company || 'Nexus 2.0') + ' — Daily Production Report</h1><small>' + fmtDT(nowIso()) + ' · ' + plans.length + ' job card(s)</small>' + dprTable(plans, false) + '</body></html>');
   w.document.close(); setTimeout(() => w.print(), 300);

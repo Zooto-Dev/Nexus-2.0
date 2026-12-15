@@ -41,6 +41,33 @@ function nxView(srcs) {
   document.body.appendChild(d); d.focus();
 }
 ACTIONS['img-view'] = el => nxView(el.dataset.src);
+/* Documents (GRN, PO, reports) open in a popup over the screen you are on, never in a new tab. nxDocWin() stands in
+   for nxDocWin(): the page writes its HTML into it as before; it shows in a frame with Print and ×. The
+   document's own "print on load" script is dropped — printing is the Print button. */
+function nxDocWin() {
+  let buf = '', fr = null, d = null, t = null, title = 'Document';
+  const clean = h => h.replace(/<script>[^<]*window\.print\(\)[^<]*<\/script>/g, '');
+  const show = () => {
+    const m = buf.match(/<title>([^<]*)<\/title>/i); if (m) title = m[1];
+    if (!d) {
+      const old = $('#nxDoc'); if (old) old.remove();
+      d = document.createElement('div'); d.id = 'nxDoc'; d.className = 'nxdoc'; d.tabIndex = -1;
+      d.innerHTML = '<div class="nxdoc-in"><div class="nxdoc-h"><b class="nxdoc-t"></b><span class="grow"></span><button class="btn primary sm" data-nxd="p">Print</button><button class="btn sm" data-nxd="x" aria-label="Close">×</button></div><iframe class="nxdoc-f"></iframe></div>';
+      d.addEventListener('click', ev => { if (ev.target === d || ev.target.dataset.nxd === 'x') d.remove(); if (ev.target.dataset.nxd === 'p') w.print(); });
+      d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); });
+      document.body.appendChild(d); fr = $('.nxdoc-f', d);
+      fr.addEventListener('load', () => { try { fr.contentDocument.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); }); } catch (e) { } });
+      d.focus();
+    }
+    $('.nxdoc-t', d).textContent = title; fr.srcdoc = clean(buf);
+  };
+  const w = {
+    document: { write(h) { buf += h; clearTimeout(t); t = setTimeout(show, 0); }, close() { clearTimeout(t); show(); } },
+    print() { if (!fr) { setTimeout(() => w.print(), 80); return; } try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { } },
+    focus() { }, close() { if (d) d.remove(); }
+  };
+  return w;
+}
 /* Item photos are not part of the bulk load (13 MB that every user pulled on every open). A material
    arrives with has_photo; the picture is fetched for that one item when its icon is tapped, kept in
    memory for the session, and never written back by the browser unless the user changes it. */
@@ -225,7 +252,7 @@ function autoTask(title, doer, dueDays, extra, from) {
 }
 // Standard letterhead document printer used by every report
 function printDoc(o) {
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>' + esc(o.ref || o.title) + '</title><style>' +
     'body{font:12.5px/1.5 "Segoe UI",system-ui,sans-serif;color:#111;margin:34px}' +
     '.hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2.5px solid #16202b;padding-bottom:10px;margin-bottom:14px}' +
@@ -332,7 +359,7 @@ function excelGrid(tbl, opts) {
 }
 ACTIONS['print-jc'] = el => {
   const j = Store.get('job_cards', el.dataset.id); if (!j) return;
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>' + esc(j.no) + '</title><style>' +
     '@page{size:A4 landscape;margin:8mm}' +
     'html,body{margin:0;font-family:Helvetica,Arial,sans-serif;color:#000}' +
@@ -358,7 +385,7 @@ function bomDocHtml(b) {
 }
 ACTIONS['print-bom'] = el => {
   const b = Store.get('boms', el.dataset.id); if (!b) return;
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>BOM ' + esc(b.article) + ' v' + b.version + '</title><style>' +
     '@page{size:A4 landscape;margin:8mm}html,body{margin:0;font-family:Helvetica,Arial,sans-serif;color:#000}' +
     JC_DOC_CSS + JC_EXTRA_CSS + '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
@@ -376,7 +403,7 @@ function barcodeSvg(text, h) {
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + (x + 10) * 1.4 + '" height="' + (h * 1.4) + '" viewBox="0 0 ' + (x + 10) + ' ' + h + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">' + bars + '</g></svg>';
 }
 function slipWin(title, html) {
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>' + esc(title) + '</title><style>' +
     'body{font:12px/1.45 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}' +
     '.band{background:#0e6a73;color:#fff;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.band b{font-size:15px;letter-spacing:.06em}' +
@@ -1588,7 +1615,7 @@ ACTIONS['nrgp-print'] = el => {
   const r = Store.get('rtvs', el.dataset.id); if (!r) return;
   const sib = Store.all('rtvs').filter(x => x.vendor === r.vendor && x.date === r.date && x.reason === r.reason && x.vehicle === r.vehicle);
   const v = vendorBy(r.vendor) || {};
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>' + esc(r.no) + '</title><style>body{font:13px/1.5 system-ui;margin:30px;color:#111}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #999;padding:5px 8px;text-align:left}h2{margin:0}small{color:#555}</style></head><body>' +
     '<div style="display:flex;justify-content:space-between"><div><h2>' + esc(settings().company || '') + '</h2><small>' + esc(settings().address || '') + (settings().gstin ? ' · GSTIN ' + esc(settings().gstin) : '') + '</small></div>' +
     '<div style="text-align:right"><h2>Non-Returnable Gate Pass (NRGP)</h2><small>Ref: ' + esc(r.no) + ' · ' + fmtD(r.date) + '</small></div></div>' +

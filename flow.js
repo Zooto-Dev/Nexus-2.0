@@ -81,7 +81,7 @@ const PO_DOC_CSS = '.po2 table{width:auto;border:0;background:none;border-collap
 ACTIONS['po-print'] = async el => {
   const p = Store.get('purchase_orders', el.dataset.id); if (!p) return;
   await matPhotoLoad((p.lines || []).map(l => (matBy(l.material) || {}).id));
-  const w = window.open('');
+  const w = nxDocWin();
   w.document.write('<html><head><title>' + esc(p.no) + '</title><style>@page{size:A4 landscape;margin:8mm}html,body{margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}' + PO_DOC_CSS + '</style></head><body>' + poDocHtml(p) + '<script>window.onload=function(){window.print()}</' + 'script></body></html>');
   w.document.close();
 };
@@ -1148,7 +1148,7 @@ ACTIONS['print-grn'] = el => {
   const parts = grnParts(g.group || g.id);
   if (parts.some(x => x.hold)) { flash('GRN report is available after the approvals: ' + grnHoldWhy(parts) + '.', 'err'); return; }
   if (parts.some(x => (x.lines || []).some(l => l.excess_status === 'Pending' || l.excess_status === 'Amend'))) { flash('GRN report is available after the excess approval decision.', 'err'); return; }
-  const w = window.open(''); if (!w) { flash('Allow pop-ups for this site to print the GRN.', 'err'); return; }
+  const w = nxDocWin(); if (!w) { flash('Allow pop-ups for this site to print the GRN.', 'err'); return; }
   w.document.write('<html><head><title>' + esc(g.no) + '</title><style>@page{size:A4 landscape;margin:8mm}html,body{margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}' + PO_DOC_CSS + '.grn-pb{page-break-after:always}</style></head><body>' + parts.map((x, n) => '<div' + (n < parts.length - 1 ? ' class="grn-pb"' : '') + '>' + grnDocHtml(x) + '</div>').join('') + '<script>window.onload=function(){window.print()}</' + 'script></body></html>');
   w.document.close();
 };
