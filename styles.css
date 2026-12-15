@@ -1248,3 +1248,7 @@ table.sh thead tr:nth-child(2) th .sh-fbtn{position:absolute;right:2px;top:50%;t
 .jckv .kr-tbl td.kr-from,.kr-tbl td.kr-from{white-space:normal;min-width:190px}
 .jckv .kr-tbl td.kr-name{white-space:normal;min-width:140px;max-width:220px}
 .kr-tbl td.kr-from div+div{margin-top:3px}
+
+.jckv .kr-tbl tr.kr-more td{border-top:1px dashed var(--line,#e3e6ea)}
+.jckv .kr-tbl tr.kr-first td{border-top:2px solid var(--line,#d5dade)}
+.jckv .kr-tbl td[rowspan]{background:var(--panel,#fff)}

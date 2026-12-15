@@ -276,11 +276,22 @@ ACTIONS['kit-reserve'] = el => {
   const plan = kitResPlan(j); const can = plan.filter(p => p.add > 1e-9);
   if (!can.length) { flash('Nothing more can be locked for ' + esc(j.no) + ' — no stock anywhere.'); return; }
   const pull = can.filter(p => p.from.length);
-  // one row per item: what it needs, what comes from free stock, which job card lends how much, what is locked and what stays short
-  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th class="num">From free stock</th><th>Taken from job card</th><th class="num">Locking now</th><th class="num">Still short</th></tr>' +
-    plan.slice().sort((a, b) => (b.add > 1e-9) - (a.add > 1e-9)).map(p => '<tr><td><b>' + esc(p.code) + '</b></td><td class="kr-name">' + esc((matBy(p.code) || {}).name || '') + '</td><td>' + esc(p.uom || '') + '</td><td class="num">' + qtyFmt(p.required) + '</td><td class="num">' + qtyFmt(p.reserved) + '</td><td class="num">' + qtyFmt(p.want) + '</td><td class="num">' + (p.fromFree > 1e-9 ? qtyFmt(p.fromFree) : '') + '</td>' +
-      '<td class="kr-from">' + (p.from.length ? p.from.map(x => '<div class="nowrap"><b>' + esc(x.jc) + '</b> · ' + qtyFmt(x.qty) + (x.plan ? ' <span class="small muted">(plan ' + fmtD(x.plan) + ')</span>' : '') + '</div>').join('') : '<span class="muted">' + esc(p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : '—') + '</span>') + '</td>' +
-      '<td class="num"><b>' + (p.add > 1e-9 ? qtyFmt(p.add) : '') + '</b></td><td class="num ' + (p.short > 1e-9 ? 'late-txt' : '') + '">' + (p.short > 1e-9 ? '<b>' + qtyFmt(p.short) + '</b>' : '<span class="ok-txt">✓</span>') + '</td></tr>').join('') + '</table></div>';
+  // one row per source: free stock, or each job card that lends (with the date its process for this item runs);
+  // the item's own figures are merged across its rows
+  const srcRows = p => {
+    const L = [];
+    if (p.fromFree > 1e-9) L.push({ src: '<b>Free stock</b>', when: '', qty: p.fromFree });
+    p.from.forEach(x => { const d = jcBy(x.jc); const pd = d && x.process && typeof mtProcDate === 'function' ? mtProcDate(d, x.process) : x.plan;
+      L.push({ src: '<b>' + esc(x.jc) + '</b>' + (d && d.article ? ' <span class="small muted">' + esc(d.article) + '</span>' : ''), when: (x.process ? esc(x.process) + ' · ' : '') + (pd ? fmtD(pd) : '—'), qty: x.qty }); });
+    if (!L.length) L.push({ src: '<span class="muted">' + esc(p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : 'Nothing available') + '</span>', when: '', qty: 0 });
+    return L;
+  };
+  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th>Taken from</th><th>Its process date</th><th class="num">Qty taken</th><th class="num">Still short</th></tr>' +
+    plan.slice().sort((a, b) => (b.add > 1e-9) - (a.add > 1e-9)).map(p => { const L = srcRows(p); const rs = L.length > 1 ? ' rowspan="' + L.length + '"' : '';
+      return L.map((x, n) => '<tr class="' + (n === 0 ? 'kr-first' : 'kr-more') + '">' +
+        (n === 0 ? '<td' + rs + '><b>' + esc(p.code) + '</b></td><td class="kr-name"' + rs + '>' + esc((matBy(p.code) || {}).name || '') + '</td><td' + rs + '>' + esc(p.uom || '') + '</td><td class="num"' + rs + '>' + qtyFmt(p.required) + '</td><td class="num"' + rs + '>' + qtyFmt(p.reserved) + '</td><td class="num"' + rs + '><b>' + qtyFmt(p.want) + '</b></td>' : '') +
+        '<td class="kr-from">' + x.src + '</td><td class="nowrap">' + x.when + '</td><td class="num">' + (x.qty > 1e-9 ? '<b>' + qtyFmt(x.qty) + '</b>' : '') + '</td>' +
+        (n === 0 ? '<td class="num ' + (p.short > 1e-9 ? 'late-txt' : 'ok-txt') + '"' + rs + '>' + (p.short > 1e-9 ? '<b>' + qtyFmt(p.short) + '</b>' : '✓') + '</td>' : '') + '</tr>').join(''); }).join('') + '</table></div>';
   const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '') }, { k: 't', l: '', type: 'html', value: tbl }];
   if (pull.length && !brwCanDo()) { flash('This needs material from other job cards — only the Planning Head or a Super Admin can do it.', 'err'); return; }
   if (pull.length) f.push({ k: 'why', l: 'Reason', type: 'textarea', req: true });
