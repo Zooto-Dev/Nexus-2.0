@@ -164,7 +164,7 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
 function mtFreeNow(code) {
   const k = norm(code); const A = mtAll();
   const held = (A.byMat[k] || []).reduce((a, r) => a + r.resEff, 0);
-  return Math.max(0, r3(stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - held));
+  return Math.max(0, r3(stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0) - held));
 }
 /* GRN against a PO line that names a job card: the accepted quantity is reserved for THAT job card at once,
    up to what the line still needs. So material bought for ZF-0001 never becomes free stock for a later job card. */
@@ -187,7 +187,7 @@ function mtBookLines(lines) {
   lines.forEach(l => {
     const k = norm(l.material);
     const held = (A.byMat[k] || []).reduce((a, r) => a + r.resEff, 0);
-    const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - held - (used[k] || 0));
+    const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0) - held - (used[k] || 0));
     l.reserved = r3(Math.min(num(l.required), freeNow));
     used[k] = (used[k] || 0) + l.reserved;
   });
@@ -200,7 +200,7 @@ function mtRebookLines(j, lines) {
     const k = norm(l.material);
     const keep = Math.min(num(l.required), l.reserved != null ? num(l.reserved) : 0);
     const held = (A.byMat[k] || []).filter(r => r.jc !== j.no).reduce((a, r) => a + r.resEff, 0);
-    const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof adjPending === 'function' ? adjPending(k) : 0) - held - (used[k] || 0));
+    const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof adjPending === 'function' ? adjPending(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0) - held - (used[k] || 0));
     const extra = Math.min(Math.max(0, num(l.required) - keep), freeNow);
     l.reserved = r3(keep + extra); used[k] = (used[k] || 0) + keep + extra;
   });
@@ -248,7 +248,7 @@ function mtBookAll() {
       if (l.reserved != null) return;
       const k = norm(l.material); const issued = issuedToJc(c.j.no, l.material);
       const held = (A.byMat[k] || []).reduce((a, r) => a + r.resEff, 0);
-      const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - held - (used[k] || 0));
+      const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0) - held - (used[k] || 0));
       const take = r3(Math.min(Math.max(0, num(l.required) - issued), freeNow));
       l.reserved = r3(Math.min(num(l.required), issued + take)); used[k] = (used[k] || 0) + take;
     });

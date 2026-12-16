@@ -18,9 +18,38 @@ function kitCanBreak() {
   const d = String(ME.department || '').toUpperCase(), g = String(ME.designation || '').toUpperCase();
   return /PLANNING|PPC/.test(d) && /HEAD|MANAGER|INCHARGE/.test(g);
 }
-// approved, not yet issued: held out of free stock for its job card
-function kitHeld(code) { return kitAll().filter(k => k.status === 'Approved').reduce((s, k) => s + (k.lines || []).filter(l => norm(l.material) === norm(code)).reduce((a, l) => a + num(l.qty), 0), 0); }
-function kitHeldFor(jc, code) { return kitAll().filter(k => k.status === 'Approved' && norm(k.jc_no) === norm(jc)).reduce((s, k) => s + (k.lines || []).filter(l => norm(l.material) === norm(code)).reduce((a, l) => a + num(l.qty), 0), 0); }
+/* Held for one job card, out of everyone else's reach: an approved kit not yet issued, or stock LOCKED with the
+   Reserve button. A reservation made when the job card was made or at GRN is only in its name (it keeps the stock
+   out of the next job card's requirement) — that one may still be borrowed under the borrow rules; a lock may not. */
+function kitApprQty(jc, code) { return kitAll().filter(k => k.status === 'Approved' && norm(k.jc_no) === norm(jc)).reduce((s, k) => s + (k.lines || []).filter(l => norm(l.material) === norm(code)).reduce((a, l) => a + num(l.qty), 0), 0); }
+// locked with the Reserve button, never more than what is still reserved and not yet issued
+function lockedFor(jc, code) {
+  const j = jcBy(jc); if (!j || j.status === 'Closed' || j.status === 'Cancelled') return 0;
+  const L = (j.lines || []).filter(l => norm((matBy(l.material) || {}).code || l.material) === norm(code)); if (!L.length) return 0;
+  const lk = L.reduce((a, l) => a + num(l.locked), 0); if (lk <= 1e-9) return 0;
+  const left = Math.max(0, L.reduce((a, l) => a + num(l.reserved), 0) - (typeof issuedToJc === 'function' ? issuedToJc(j.no, code) : 0));
+  return r3(Math.min(lk, left));
+}
+function kitHeldFor(jc, code) { return r3(Math.max(kitApprQty(jc, code), lockedFor(jc, code))); }
+function kitHeld(code) {
+  const jcs = new Set(kitAll().filter(k => k.status === 'Approved').map(k => norm(k.jc_no)));
+  Store.all('job_cards').forEach(j => { if ((j.lines || []).some(l => num(l.locked) > 0)) jcs.add(norm(j.no)); });
+  return r3([...jcs].reduce((s, n) => { const j = jcBy(n); return s + kitHeldFor(j ? j.no : n, code); }, 0));
+}
+// what the store holds that no job card has locked (stock only reserved in a job card's name counts as free here)
+const kitFreeNotLocked = code => r3(Math.max(0, stockOf(code) - kitHeld(code)));
+// lock everything this job card has reserved and not yet issued
+function kitLockAll(j) {
+  const out = []; const by = {};
+  (j.lines || []).forEach(l => { const c = (matBy(l.material) || {}).code || l.material; (by[norm(c)] = by[norm(c)] || { c, L: [] }).L.push(l); });
+  Object.values(by).forEach(({ c, L }) => {
+    let left = r3(Math.max(0, L.reduce((a, l) => a + num(l.reserved), 0) - (typeof issuedToJc === 'function' ? issuedToJc(j.no, c) : 0)));
+    const was = r3(L.reduce((a, l) => a + num(l.locked), 0));
+    L.forEach(l => { const t = r3(Math.min(num(l.reserved), left)); l.locked = t; left = r3(left - t); });
+    const now = r3(L.reduce((a, l) => a + num(l.locked), 0)); if (Math.abs(now - was) > 1e-9) out.push(c + ' ' + qtyFmt(was) + ' → ' + qtyFmt(now));
+  });
+  return out;
+}
 // kitted already (any live kit), so the next kit of the same process does not take it twice
 function kitTaken(jc, proc, code) { return kitAll().filter(k => KIT_OPEN.concat(['Issued']).includes(k.status) && norm(k.jc_no) === norm(jc) && norm(k.process) === norm(proc)).reduce((s, k) => s + (k.lines || []).filter(l => norm(l.material) === norm(code)).reduce((a, l) => a + num(l.qty), 0), 0); }
 
@@ -266,15 +295,27 @@ function kitResApply(j, plan, reason) {
     });
     log.push(p.code + ' +' + qtyFmt(p.add) + (p.from.length ? ' (borrowed from ' + p.from.map(f => f.jc + ' ' + qtyFmt(f.qty)).join(', ') + ')' : ''));
   });
+  const lk = kitLockAll(j);   // the Reserve button locks: nobody may borrow this stock any more
   j.kit_res_at = nowIso(); j.kit_res_by = ME.name; Store.put('job_cards', j);
-  audit('kit.reserve', j.no, log.join(' · ') || 'nothing to lock');
+  audit('kit.reserve', j.no, (log.join(' · ') || 'nothing more taken') + (lk.length ? ' · locked: ' + lk.join(', ') : ''));
   RES_CACHE.clear(); return log;
 }
 
 ACTIONS['kit-reserve'] = el => {
   if (!kitCanPlan()) return; const j = jcBy(el.dataset.jc); if (!j) return;
   const plan = kitResPlan(j); const can = plan.filter(p => p.add > 1e-9);
-  if (!plan.length) { flash(esc(j.no) + ' has everything it needs — nothing is short.'); return; }
+  if (!plan.length) {   // nothing short: the button only locks what is reserved
+    const rows = kitProcRows(j).filter(r => r.reserved - r.issued > 1e-9);
+    const unl = rows.filter(r => lockedFor(j.no, r.code) + 1e-9 < r.reserved - r.issued);
+    if (!unl.length) { flash(esc(j.no) + ' has everything it needs and all of it is locked.'); return; }
+    const t = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Reserved</th><th class="num">Locked now</th><th class="num">Will be locked</th></tr>' +
+      rows.map(r => '<tr><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td class="kr-name">' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.reserved - r.issued) + '</td><td class="num">' + qtyFmt(lockedFor(j.no, r.code)) + '</td><td class="num"><b>' + qtyFmt(r.reserved - r.issued) + '</b></td></tr>').join('') + '</table></div>';
+    formDialog('Lock material for ' + j.no, [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') }, { k: 't', l: 'Nothing is short. Locking keeps this stock for ' + j.no + ' — no other job card can borrow it.', type: 'html', value: t }], 'Lock', () => {
+      const lk = kitLockAll(j); j.kit_res_at = nowIso(); j.kit_res_by = ME.name; Store.put('job_cards', j); audit('kit.lock', j.no, lk.join(', ') || 'nothing new'); RES_CACHE.clear();
+      flash(esc(j.no) + ' locked — ' + lk.length + ' item(s).'); KIT_UI.view = j.no; VIEWS.kits.render(); return '';
+    });
+    return;
+  }
   // nothing can be locked: the dialog still opens, so the reasons (and Raise PO) can be seen
   const none = !can.length;
   const pull = can.filter(p => p.from.length);
@@ -295,18 +336,17 @@ ACTIONS['kit-reserve'] = el => {
     }
     return L;
   };
-  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th class="num" title="In the store and not reserved for any job card">Free stock</th><th>Taken from</th><th>Its process date</th><th class="num">Qty taken</th><th class="num">Still short</th></tr>' +
+  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th class="num" title="In the store and not locked by any job card — stock only reserved in a job card name still counts as free">Free stock</th><th>Taken from</th><th>Its process date</th><th class="num">Qty taken</th><th class="num">Still short</th></tr>' +
     plan.slice().sort((a, b) => (b.add > 1e-9) - (a.add > 1e-9)).map(p => { const L = srcRows(p); const rs = L.length > 1 ? ' rowspan="' + L.length + '"' : '';
       return L.map((x, n) => '<tr class="' + (n === 0 ? 'kr-first' : 'kr-more') + '">' +
-        (n === 0 ? '<td' + rs + '><b>' + esc(p.code) + '</b></td><td class="kr-name"' + rs + '>' + esc((matBy(p.code) || {}).name || '') + '</td><td' + rs + '>' + esc(p.uom || '') + '</td><td class="num"' + rs + '>' + qtyFmt(p.required) + '</td><td class="num"' + rs + '>' + qtyFmt(p.reserved) + '</td><td class="num"' + rs + '><b>' + qtyFmt(p.want) + '</b></td><td class="num"' + rs + '>' + qtyFmt(mtFreeNow(p.code)) + '</td>' : '') +
+        (n === 0 ? '<td' + rs + '><b>' + esc(p.code) + '</b></td><td class="kr-name"' + rs + '>' + esc((matBy(p.code) || {}).name || '') + '</td><td' + rs + '>' + esc(p.uom || '') + '</td><td class="num"' + rs + '>' + qtyFmt(p.required) + '</td><td class="num"' + rs + '>' + qtyFmt(p.reserved) + '</td><td class="num"' + rs + '><b>' + qtyFmt(p.want) + '</b></td><td class="num"' + rs + '>' + qtyFmt(kitFreeNotLocked(p.code)) + '</td>' : '') +
         '<td class="kr-from">' + x.src + '</td><td class="nowrap">' + x.when + '</td><td class="num">' + (x.qty > 1e-9 ? '<b>' + qtyFmt(x.qty) + '</b>' : '') + '</td>' +
         (n === 0 ? '<td class="num ' + (p.short > 1e-9 ? 'late-txt' : 'ok-txt') + '"' + rs + '>' + (p.short > 1e-9 ? '<b>' + qtyFmt(p.short) + '</b>' : '✓') + '</td>' : '') + '</tr>').join(''); }).join('') + '</table></div>';
   const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '') }, { k: 't', l: '', type: 'html', value: tbl }];
   if (pull.length && !brwCanDo()) { flash('This needs material from other job cards — only the Planning Head or a Super Admin can do it.', 'err'); return; }
   if (pull.length) f.push({ k: 'why', l: 'Reason', type: 'textarea', req: true });
-  if (none) f.push({ k: 'n', l: '', type: 'html', value: '<div class="pend-txt" style="margin-top:6px">Nothing can be locked now — no free stock, and no job card can lend these items.</div>' });
-  formDialog((none ? 'Material for ' : 'Reserve material for ') + j.no, f, none ? 'Close' : 'Reserve', v => {
-    if (none) return '';
+  if (none) f.push({ k: 'n', l: '', type: 'html', value: '<div class="pend-txt" style="margin-top:6px">Nothing more can be taken now — no free stock, and no job card can lend these items. Reserve still locks what ' + esc(j.no) + ' already has.</div>' });
+  formDialog('Reserve material for ' + j.no, f, 'Reserve', v => {
     kitResApply(j, plan, (v || {}).why || ''); KIT_UI.view = j.no;
     flash(can.length + ' item(s) locked to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : ''));
     VIEWS.kits.render(); return '';
@@ -358,9 +398,9 @@ function kitViewHtml(j) {
   const rows = kitProcRows(j).sort((a, b) => String(a.process).localeCompare(String(b.process)) || String(a.code).localeCompare(String(b.code)));
   return '<div class="card" style="margin-top:12px"><div class="card-b"><h2 style="margin:0 0 4px">' + esc(j.no) + ' · ' + esc(j.article || '') + (j.colour ? ' · ' + esc(j.colour) : '') + '</h2>' +
     '<div class="small muted">Plan date ' + (mtPlanDate(j) ? fmtD(mtPlanDate(j)) : '—') + (j.kit_res_at ? ' · last reserved by ' + esc(j.kit_res_by || '') + ' ' + fmtDT(j.kit_res_at) : '') + '</div>' +
-    '<div class="tbl-wrap" style="margin-top:8px"><table class="nofilter nopage"><tr><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num" title="In the store and not reserved for any job card">Free stock</th><th class="num">Lent out</th><th>Back on</th><th class="num">Borrowed in</th><th class="num">Short</th><th>Status</th></tr>' +
-    (rows.length ? rows.map(r => '<tr><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num"><b>' + qtyFmt(r.reserved) + '</b></td><td class="num">' + qtyFmt(mtFreeNow(r.code)) + '</td><td class="num">' + (r.lent ? qtyFmt(r.lent) + ' <span class="small muted">' + esc(r.lentTo) + '</span>' : '') + '</td><td class="small">' + (r.lent ? esc(r.lentPo || '') + (r.lentDue ? ' · ' + fmtD(r.lentDue) : '') : '') + '</td><td class="num">' + (r.borrowed ? qtyFmt(r.borrowed) : '') + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('')
-      : '<tr><td colspan="13" class="empty">No BOM line</td></tr>') + '</table></div></div></div>';
+    '<div class="tbl-wrap" style="margin-top:8px"><table class="nofilter nopage"><tr><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num" title="Locked for this job card with the Reserve button">Locked</th><th class="num" title="In the store and not locked by any job card">Free stock</th><th class="num">Lent out</th><th>Back on</th><th class="num">Borrowed in</th><th class="num">Short</th><th>Status</th></tr>' +
+    (rows.length ? rows.map(r => '<tr><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num"><b>' + qtyFmt(r.reserved) + '</b></td><td class="num">' + qtyFmt(lockedFor(j.no, r.code)) + '</td><td class="num">' + qtyFmt(kitFreeNotLocked(r.code)) + '</td><td class="num">' + (r.lent ? qtyFmt(r.lent) + ' <span class="small muted">' + esc(r.lentTo) + '</span>' : '') + '</td><td class="small">' + (r.lent ? esc(r.lentPo || '') + (r.lentDue ? ' · ' + fmtD(r.lentDue) : '') : '') + '</td><td class="num">' + (r.borrowed ? qtyFmt(r.borrowed) : '') + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('')
+      : '<tr><td colspan="14" class="empty">No BOM line</td></tr>') + '</table></div></div></div>';
 }
 
 /* ---- Kit status tab: tick any number of job cards, see every process and item, green or red ---- */
@@ -377,8 +417,8 @@ function kitStatHtml() {
   out.sort((a, b) => String(a.jc).localeCompare(String(b.jc)) || String(a.process).localeCompare(String(b.process)) || String(a.code).localeCompare(String(b.code)));
   const full = out.filter(r => r.short <= 1e-9).length; const lentOut = out.filter(r => num(r.lent) > 1e-9).length;
   h += '<div class="small" style="margin:12px 0 6px"><b>' + picked.length + '</b> job card(s) · <b>' + out.length + '</b> process-item line(s) · <span class="ok-txt">' + full + ' full</span> · <span class="late-txt">' + (out.length - full) + ' short</span>' + (lentOut ? ' · <span class="pend-txt">' + lentOut + ' lent out</span>' : '') + '</div>';
-  h += '<div class="tbl-wrap"><table><tr><th>Job Card</th><th>Article</th><th>Plan Date</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num" title="In the store and not reserved for any job card">Free stock</th><th class="num">Lent out</th><th>Back on</th><th class="num">Borrowed in</th><th class="num">Short</th><th>Status</th></tr>' +
-    out.map(r => '<tr><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + (r.plan ? fmtD(r.plan) : '—') + '</td><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num">' + qtyFmt(r.reserved) + '</td><td class="num">' + qtyFmt(mtFreeNow(r.code)) + '</td><td class="num">' + (r.lent ? qtyFmt(r.lent) + ' <span class="small muted">' + esc(r.lentTo) + '</span>' : '') + '</td><td class="small">' + (r.lent ? esc(r.lentPo || '') + (r.lentDue ? ' · ' + fmtD(r.lentDue) : '') : '') + '</td><td class="num">' + (r.borrowed ? qtyFmt(r.borrowed) : '') + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('') + '</table></div>';
+  h += '<div class="tbl-wrap"><table><tr><th>Job Card</th><th>Article</th><th>Plan Date</th><th>Process</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Issued</th><th class="num">Reserved</th><th class="num" title="Locked for this job card with the Reserve button">Locked</th><th class="num" title="In the store and not locked by any job card">Free stock</th><th class="num">Lent out</th><th>Back on</th><th class="num">Borrowed in</th><th class="num">Short</th><th>Status</th></tr>' +
+    out.map(r => '<tr><td><b>' + esc(r.jc) + '</b></td><td>' + esc(r.article) + '</td><td>' + (r.plan ? fmtD(r.plan) : '—') + '</td><td>' + esc(r.process) + '</td><td><b>' + esc(r.code) + '</b></td><td>' + esc(r.name) + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + (r.issued ? qtyFmt(r.issued) : '') + '</td><td class="num">' + qtyFmt(r.reserved) + '</td><td class="num">' + qtyFmt(lockedFor(r.jc, r.code)) + '</td><td class="num">' + qtyFmt(kitFreeNotLocked(r.code)) + '</td><td class="num">' + (r.lent ? qtyFmt(r.lent) + ' <span class="small muted">' + esc(r.lentTo) + '</span>' : '') + '</td><td class="small">' + (r.lent ? esc(r.lentPo || '') + (r.lentDue ? ' · ' + fmtD(r.lentDue) : '') : '') + '</td><td class="num">' + (r.borrowed ? qtyFmt(r.borrowed) : '') + '</td><td class="num ' + (r.short ? 'late-txt' : '') + '">' + (r.short ? qtyFmt(r.short) : '') + '</td><td>' + kitDot(r) + '</td></tr>').join('') + '</table></div>';
   return h;
 }
 
