@@ -271,6 +271,8 @@ function kitProcRows(j) {
 function kitSum(j) { const rows = kitProcRows(j); return { rows, items: rows.length, full: rows.filter(r => r.short <= 1e-9).length, short: rows.filter(r => r.short > 1e-9).length }; }
 
 // what one Reserve click would lock: free stock first, then job cards planned after this one
+// what Reserve can take straight away: in the store and in no job card's name (reserve or lock)
+function kitOpenFree(code) { const A = mtAll(); const k = norm(code); return r3(Math.max(0, A.byMat[k] ? (A.free[k] || 0) : mtFreeNow(code))); }
 function kitResPlan(j) {
   const A = mtAll(); const g = {};
   (j.lines || []).forEach((l, li) => {
@@ -343,19 +345,25 @@ ACTIONS['kit-reserve'] = el => {
     }
     return L;
   };
-  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th class="num" title="Open stock plus stock reserved only in another job card name and not locked. This job card own reserve shows under Reserved">Free stock</th><th>Taken from</th><th>Its process date</th><th class="num">Qty taken</th><th class="num">Still short</th></tr>' +
+  const tbl = '<div class="tbl-wrap"><table class="kr-tbl nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Already reserved</th><th class="num">Need now</th><th class="num" title="In the store and in no job card name — this can be taken straight away">Free stock</th><th>Taken from</th><th>Its process date</th><th class="num">Qty taken</th><th class="num">Still short</th></tr>' +
     plan.slice().sort((a, b) => (b.add > 1e-9) - (a.add > 1e-9)).map(p => { const L = srcRows(p); const rs = L.length > 1 ? ' rowspan="' + L.length + '"' : '';
       return L.map((x, n) => '<tr class="' + (n === 0 ? 'kr-first' : 'kr-more') + '">' +
-        (n === 0 ? '<td' + rs + '><b>' + esc(p.code) + '</b></td><td class="kr-name"' + rs + '>' + esc((matBy(p.code) || {}).name || '') + '</td><td' + rs + '>' + esc(p.uom || '') + '</td><td class="num"' + rs + '>' + qtyFmt(p.required) + '</td><td class="num"' + rs + '>' + qtyFmt(p.reserved) + '</td><td class="num"' + rs + '><b>' + qtyFmt(p.want) + '</b></td><td class="num"' + rs + '>' + qtyFmt(kitFreeFor(j.no, p.code)) + '</td>' : '') +
+        (n === 0 ? '<td' + rs + '><b>' + esc(p.code) + '</b></td><td class="kr-name"' + rs + '>' + esc((matBy(p.code) || {}).name || '') + '</td><td' + rs + '>' + esc(p.uom || '') + '</td><td class="num"' + rs + '>' + qtyFmt(p.required) + '</td><td class="num"' + rs + '>' + qtyFmt(p.reserved) + '</td><td class="num"' + rs + '><b>' + qtyFmt(p.want) + '</b></td><td class="num"' + rs + '>' + qtyFmt(kitOpenFree(p.code)) + '</td>' : '') +
         '<td class="kr-from">' + x.src + '</td><td class="nowrap">' + x.when + '</td><td class="num">' + (x.qty > 1e-9 ? '<b>' + qtyFmt(x.qty) + '</b>' : '') + '</td>' +
         (n === 0 ? '<td class="num ' + (p.short > 1e-9 ? 'late-txt' : 'ok-txt') + '"' + rs + '>' + (p.short > 1e-9 ? '<b>' + qtyFmt(p.short) + '</b>' : '✓') + '</td>' : '') + '</tr>').join(''); }).join('') + '</table></div>';
   const f = [{ k: 'a', l: 'Job card', type: 'static', value: j.no + ' · ' + (j.article || '') + (j.colour ? ' · ' + j.colour : '') }, { k: 't', l: '', type: 'html', value: tbl }];
   if (pull.length && !brwCanDo()) { flash('This needs material from other job cards — only the Planning Head or a Super Admin can do it.', 'err'); return; }
   if (pull.length) f.push({ k: 'why', l: 'Reason', type: 'textarea', req: true });
-  if (none) f.push({ k: 'n', l: '', type: 'html', value: '<div class="pend-txt" style="margin-top:6px">Nothing more can be taken now — no free stock, and no job card can lend these items. Reserve still locks what ' + esc(j.no) + ' already has.</div>' });
-  formDialog('Reserve material for ' + j.no, f, 'Reserve', v => {
+  // items it already holds that are not locked yet (the Reserve button locks them)
+  const toLock = kitProcRows(j).filter(r => r.reserved - r.issued > 1e-9 && lockedFor(j.no, r.code) + 1e-9 < r.reserved - r.issued);
+  const waitPo = plan.filter(p => p.short > 1e-9).map(p => esc(p.code) + ' ' + qtyFmt(p.short) + (p.po ? ' (waiting for ' + esc(p.po) + ')' : ' (no PO — raise one)')).join(', ');
+  if (none) f.push({ k: 'n', l: '', type: 'html', value: '<div class="pend-txt" style="margin-top:6px">Nothing more can be taken now — no free stock, and no job card planned after ' + esc(j.no) + ' can lend these items.' +
+    (toLock.length ? ' Reserve will lock the ' + toLock.length + ' item(s) ' + esc(j.no) + ' already has.' : ' Everything ' + esc(j.no) + ' already has is locked.') + (waitPo ? '<br>Still short: ' + waitPo + '.' : '') + '</div>' });
+  if (none && !toLock.length) { formDialog('Reserve material for ' + j.no, f, 'Close', () => ''); return; }   // nothing to do: no button that does nothing
+  formDialog('Reserve material for ' + j.no, f, none ? 'Lock' : 'Reserve', v => {
     kitResApply(j, plan, (v || {}).why || ''); KIT_UI.view = j.no;
-    flash(can.length + ' item(s) locked to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : ''));
+    flash(none ? toLock.length + ' item(s) locked to ' + esc(j.no) + ' — nothing more could be taken' + (waitPo ? '. Still short: ' + waitPo : '') + '.'
+      : can.length + ' item(s) reserved to ' + esc(j.no) + (pull.length ? ' · taken from ' + pull.reduce((a, p) => a + p.from.length, 0) + ' later job card(s)' : '') + (toLock.length ? ' · ' + toLock.length + ' item(s) locked' : '') + '. Everything it has is now locked.');
     VIEWS.kits.render(); return '';
   }, pull.length > 0);
 };
