@@ -409,7 +409,7 @@ VIEWS.inward = {
           ['Sample of item *', selKV('inwItem', smpItems, U.item, 'Select the item…')]] : []);
       const right = [[U.bt + ' Qty *', inp('qty', 'number')]]
         .concat(qc ? [['QC No *', inp('qc_no')], ['QC Report *', attachBox('id="inwQc" accept="image/*,application/pdf"', U.qcDoc, 'Attach QC report')]] : [])
-        .concat([[U.bt + ' Photo *', attachBox('id="inwPhoto" accept="image/*"', U.photo, 'Attach the ' + U.bt.toLowerCase() + ' photo')], ['Remark', inp('remark')]]);
+        .concat([[U.bt + ' Photo *', attachBox('id="inwPhoto" accept="image/*,application/pdf"', U.photo, 'Attach the ' + U.bt.toLowerCase() + ' photo or PDF')], ['Remark', inp('remark')]]);
       h += '<div class="card"><div class="card-b"><div class="inwform">' + kvTable(left) + kvTable(right) + '</div>' +
         '</div><div class="card-f"><button class="btn primary" data-act="inw-save">Save</button><span id="niMsg" class="small"></span></div></div>';
     }
@@ -418,7 +418,7 @@ VIEWS.inward = {
       am.map(i => { const a = (i.amend_log || []).slice(-1)[0] || {}; return '<tr><td><b>' + esc(i.no) + '</b></td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no) + '</td><td>' + esc(i.bill_no) + '</td><td>' + fmtD(i.bill_date) + '</td><td class="num">' + qtyFmt(i.qty) + '</td><td>' + esc(a.remark || '') + '</td><td>' + esc(a.by || '') + '</td><td class="nowrap">' + fmtDT(a.at) + '</td><td class="right">' + (edit ? '<button class="btn sm primary" data-act="inw-fix" data-id="' + esc(i.id) + '">Correct &amp; resend</button>' : '') + '</td></tr>'; }).join('') + '</table></div>';
     const rows = Store.all('inwards').slice().sort((a, b) => (b.at || b.date || '') < (a.at || a.date || '') ? -1 : 1);
     h += '<h2>Previous gate entry logs</h2><div class="tbl-wrap"><table><tr><th>Timestamp</th><th>Bill Type</th><th>Vendor</th><th>PO Number</th><th>Invoice No</th><th>Invoice Date</th><th class="num">Aging (Days)</th><th class="num">Invoice Qty</th><th>Asked for by</th><th>Sample item</th><th>Photo</th><th>Remark</th><th>GRN No</th><th>Stage</th></tr>' +
-      (rows.length ? rows.map(i => { const ts = i.at || i.date; return '<tr><td>' + fmtDT(ts) + '</td><td>' + esc(i.bill_type || 'Invoice') + '</td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no || '') + '</td><td>' + esc(i.bill_no || '') + '</td><td>' + fmtD(i.bill_date) + '</td><td class="num">' + Math.max(0, Math.floor((Date.now() - new Date(ts)) / 86400000)) + '</td><td class="num">' + qtyFmt(i.qty) + '</td><td>' + esc(i.req_by || '') + '</td><td>' + esc(i.sample_item || '') + '</td><td>' + photoThumb(i.photo) + '</td><td>' + esc(i.remark || '') + '</td><td>' + esc(i.grn_no || '') + '</td><td>' + esc(inwardStage(i)) + '</td></tr>'; }).join('')
+      (rows.length ? rows.map(i => { const ts = i.at || i.date; return '<tr><td>' + fmtDT(ts) + '</td><td>' + esc(i.bill_type || 'Invoice') + '</td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no || '') + '</td><td>' + esc(i.bill_no || '') + '</td><td>' + fmtD(i.bill_date) + '</td><td class="num">' + Math.max(0, Math.floor((Date.now() - new Date(ts)) / 86400000)) + '</td><td class="num">' + qtyFmt(i.qty) + '</td><td>' + esc(i.req_by || '') + '</td><td>' + esc(i.sample_item || '') + '</td><td>' + docThumb(i.photo) + '</td><td>' + esc(i.remark || '') + '</td><td>' + esc(i.grn_no || '') + '</td><td>' + esc(inwardStage(i)) + '</td></tr>'; }).join('')
         : '<tr><td colspan="14" class="empty">No gate entries</td></tr>') + '</table></div>';
     const m = setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'inwBt') { U.bt = e.detail; Object.assign(U, { ven: '', po: '', req: '', item: '' }); VIEWS.inward.render(); } });
@@ -428,7 +428,7 @@ VIEWS.inward = {
       if (t.id === 'inwPo') { U.po = t.value; U.item = ''; VIEWS.inward.render(); }
       if (t.id === 'inwReq') U.req = t.value;
       if (t.id === 'inwItem') U.item = t.value;
-      if (t.id === 'inwPhoto') readImg(t.files[0], src => { U.photo = src; VIEWS.inward.render(); });
+      if (t.id === 'inwPhoto') readDoc(t.files[0], src => { U.photo = src; VIEWS.inward.render(); });   // a photo or a PDF of the bill
       if (t.id === 'inwQc') readDoc(t.files[0], src => { U.qcDoc = src; VIEWS.inward.render(); });
     });
     m.addEventListener('input', e => {
@@ -483,7 +483,7 @@ ACTIONS['inw-save'] = () => {
   const smp = U.bt === 'Sample';
   let err = !U.ven ? 'Select the vendor.' : !billNo ? U.bt + ' No is required.' : !F.bill_date ? U.bt + ' Date is required.'
     : (qc && !String(F.qc_no || '').trim()) ? 'QC No is required for this vendor.' : (qc && !U.qcDoc) ? 'Attach the QC report.'
-      : !U.photo ? 'Attach the invoice photo.' : '';
+      : !U.photo ? 'Attach the invoice photo or PDF.' : '';
   if (!err && !(num(F.qty) > 0)) err = U.bt + ' Qty is required.';
   if (!err && U.bt === 'Sample') err = !U.req ? 'Select who asked for the sample.' : !U.item ? 'Select which item the sample is of.' : '';
   if (!err && num(F.qty) !== Math.floor(num(F.qty))) err = 'Qty must be a whole number — no decimals.';
@@ -528,7 +528,7 @@ VIEWS.invapproval = {
     h += '<div class="grid2"><div>' + kvTable([['Gate Entry', esc(i.no)], ['GRN No', esc(i.grn_no || '')], ['Bill Type', esc(i.bill_type || 'Invoice')], ['Vendor', '<b>' + esc(i.vendor) + '</b>'], ['PO Number', esc(i.po_no)], ['Invoice No', esc(i.bill_no)], ['Invoice Date', fmtD(i.bill_date)], ['Invoice Qty', qtyFmt(i.qty)], ['Inwarding', fmtDT(i.at)], ['Remark', esc(i.remark || '')]]
       .concat(inwIsSample(i) ? [['Sample asked for by', '<b>' + esc(i.req_by || '') + '</b>'], ['Sample of item', esc(i.sample_item || '') + (matBy(i.sample_item) ? ' · ' + esc((matBy(i.sample_item) || {}).name || '') : '')]] : [])
       .concat(i.inv_status === 'Hold' ? [['Hold Reason', esc(i.inv_hold_reason || '')]] : [])) + '</div>' +
-      '<div class="ia-photo">' + (i.photo ? '<img src="' + i.photo + '" data-act="img-view" data-src="' + esc(i.photo) + '">' : '') + '</div></div>';
+      '<div class="ia-photo">' + (!i.photo ? '' : /^data:application\/pdf/.test(i.photo) ? '<button class="btn" data-act="doc-view" data-src="' + esc(i.photo) + '">&#128196; Open invoice PDF</button>' : '<img src="' + i.photo + '" data-act="img-view" data-src="' + esc(i.photo) + '">') + '</div></div>';
     h += '<h2>Open PO items of ' + esc(i.vendor) + '</h2><div class="tbl-wrap"><table><tr><th class="num">Sr</th><th>PO No</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">PO Qty</th><th class="num">Received</th><th class="num">Pending</th></tr>' +
       iaPos.flatMap(p => poItemGroups(p).map(grp => ({ p, grp }))).map(({ p, grp }, k) => { const l = grp.lines[0]; return '<tr><td class="num">' + (k + 1) + '</td><td>' + esc(p.no) + '</td><td>' + esc(l.material) + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + qtyFmt(grp.qty) + '</td><td class="num">' + qtyFmt(grp.received) + '</td><td class="num">' + qtyFmt(grp.pen) + '</td></tr>'; }).join('') + '</table></div>';
     h += '<h2>GRN notes</h2><div class="tbl-wrap"><table id="iaNotes"><tr><th class="num">Sr</th><th>Item name on invoice</th><th>Item Code</th><th>Item Name</th><th>Note</th><th></th></tr>' +
@@ -837,7 +837,7 @@ VIEWS.grn = {
         ['PO Number *', smp ? '<input value="Sample — no PO" readonly>' : '<select id="grPo"' + (iw ? '' : ' disabled') + '>' + opt(pos.map(x => [x.id, x.no + ' · ' + fmtD(x.date || x.at) + ' · pending ' + qtyFmt(poPending(x))]), U.po, iw ? (pos.length ? 'Select PO…' : 'No open PO') : '—') + '</select>'],
         ['Item *', '<select id="grItem"' + (p ? '' : ' disabled') + '>' + opt(items.map(x => [String(x.k), x.l.material + ' — ' + ((matBy(x.l.material) || {}).name || '') + (grnIsQc(x.l.material) ? ' · QC' : '')]), '', p ? (items.length ? 'Select item…' : 'All items of this PO added') : '—') + '</select>']
       ];
-      const right = iw ? [['Gate Entry', esc(iw.no)], ['Invoice Qty', '<b>' + qtyFmt(iw.qty) + '</b>'], ['Invoice Date', fmtD(iw.bill_date)], ['Invoice Photo', photoThumb(iw.photo)], ['Invoice Approved By', esc(iw.inv_by || '')]] : [];
+      const right = iw ? [['Gate Entry', esc(iw.no)], ['Invoice Qty', '<b>' + qtyFmt(iw.qty) + '</b>'], ['Invoice Date', fmtD(iw.bill_date)], ['Invoice Photo', docThumb(iw.photo)], ['Invoice Approved By', esc(iw.inv_by || '')]] : [];
       h += '<div class="card"><div class="card-b"><div class="inwform">' + kvTable(left) + (iw ? kvTable(right) : '<div></div>') + '</div>';
       if (iw) {
         const tot = { inv: 0, rec: 0, rej: 0, short: 0, excess: 0, over: 0, grn: 0, total: 0 };
