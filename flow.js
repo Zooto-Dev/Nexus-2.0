@@ -19,7 +19,8 @@ function isMyMerchant(name) { if (!ME || !name) return false; const n = norm(nam
 // invoice numbers compare without punctuation/spaces: INV-001, INV001 and INV/001 are the same bill
 const billKey = s => norm(s).replace(/[^a-z0-9]/g, '');
 // an invoice number is entered once, full stop: any vendor, any status (a rejected entry is corrected, not re-entered)
-function sameBill(vendor, billNo, exceptId) { return Store.all('inwards').find(x => x.id !== exceptId && billKey(x.bill_no) === billKey(billNo)) || null; }
+// the same bill number again is a duplicate, except for the same vendor on another PO: one invoice carrying several POs is entered once per PO
+function sameBill(vendor, billNo, exceptId, poNo) { return Store.all('inwards').find(x => x.id !== exceptId && billKey(x.bill_no) === billKey(billNo) && x.inv_status !== 'Rejected' && !(poNo && norm(x.vendor) === norm(vendor) && String(x.po_no || '').trim() && norm(x.po_no) !== norm(poNo))) || null; }
 function sameBillMsg(d, billNo) { return billNo + ' is already entered as ' + d.no + ' (' + d.vendor + ', ' + fmtD(d.bill_date || d.date) + (d.inv_status ? ', ' + d.inv_status : '') + ').'; }
 // invoice value of the invoiced lines at PO rates (with GST) — compared with the invoice value entered at the gate
 function pendingInwardOf(poNo) { return Store.all('inwards').find(i => i.status === 'Pending GRN' && norm(i.po_no) === norm(poNo)); }
@@ -387,7 +388,8 @@ VIEWS.inward = {
     const edit = can('store', 'edit'); const U = INW_UI; const F = U.f;
     let h = '<div class="toolbar"><span class="grow"></span>' + (edit ? '<button class="btn ' + (U.form ? '' : 'primary') + '" data-act="inw-new">' + (U.form ? 'Close' : '+ Gate Entry') + '</button>' : '') + '</div>';
     if (U.form && edit) {
-      const vendors = Array.from(new Set(openPOs().map(p => p.vendor))).sort();   // any vendor with an open PO; the PO is picked at GRN
+      const vendors = Array.from(new Set(inwardPOs().map(p => p.vendor))).sort();   // vendors with an open approved PO that has no gate entry waiting
+      const pos = U.ven ? inwardPOs(U.ven) : [];
       const qc = !!(vendorBy(U.ven) || {}).qc_required;
       const sel = (id, opts, val, ph, dis) => '<select id="' + id + '"' + (dis ? ' disabled' : '') + '><option value="">' + ph + '</option>' + opts.map(o => '<option' + (o === val ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
       const inp = (k, type) => '<input data-f="' + k + '"' + (type ? ' type="' + type + '"' + (type === 'number' ? ' min="0" step="any"' : '') : '') + ' value="' + esc(F[k] || '') + '" autocomplete="off">';
@@ -401,7 +403,7 @@ VIEWS.inward = {
         ['Bill Type', seg('inwBt', ['Invoice', 'Sample'], U.bt)],
         ['Vendor *', smp ? sel('inwVen', smpVendors, U.ven, 'Select vendor…')
           : sel('inwVen', vendors, U.ven, vendors.length ? 'Select vendor…' : 'No open PO')]
-      ].concat([
+      ].concat(smp ? [] : [['PO Number *', sel('inwPo', pos.map(p => p.no), U.po, U.ven ? (pos.length ? 'Select PO…' : 'No PO available') : '—', !U.ven)]]).concat([
           [U.bt + ' No *', inp('bill_no')],
           [U.bt + ' Date *', inp('bill_date', 'date')],
           ['Inwarding Date', '<input value="' + fmtD(todayYmd()) + '" readonly>']
@@ -459,7 +461,7 @@ function inwEditDialog(i, title, okLabel, noteLabel, onSave) {
     const v = { bill_no: g('bill_no'), bill_date: g('bill_date'), remark: g('remark'), note: g('note') };
     const msg = t => { $('#ieMsg', d).textContent = t; };
     if (!v.bill_no) return msg(bt + ' No is required.'); if (!v.bill_date) return msg(bt + ' Date is required.'); if (!v.note) return msg(noteLabel + ' is required.');
-    const dupe = sameBill(i.vendor, v.bill_no, i.id); if (dupe) return msg(sameBillMsg(dupe, v.bill_no));
+    const dupe = sameBill(i.vendor, v.bill_no, i.id, i.po_no); if (dupe) return msg(sameBillMsg(dupe, v.bill_no));
     v.qty = num(g('qty')); if (v.qty <= 0) return msg(bt + ' Qty is required.');
     if ((i.lines || []).length) v.lines = [];   // an older item-wise entry becomes a plain one
     const r = onSave(v); if (r) return msg(r);
@@ -481,7 +483,7 @@ ACTIONS['inw-save'] = () => {
   const U = INW_UI, F = U.f; const vm = vendorBy(U.ven) || {}; const qc = !!vm.qc_required;
   const billNo = String(F.bill_no || '').trim();
   const smp = U.bt === 'Sample';
-  let err = !U.ven ? 'Select the vendor.' : !billNo ? U.bt + ' No is required.' : !F.bill_date ? U.bt + ' Date is required.'
+  let err = !U.ven ? 'Select the vendor.' : (!smp && !U.po) ? 'Select the PO number.' : !billNo ? U.bt + ' No is required.' : !F.bill_date ? U.bt + ' Date is required.'
     : (qc && !String(F.qc_no || '').trim()) ? 'QC No is required for this vendor.' : (qc && !U.qcDoc) ? 'Attach the QC report.'
       : !U.photo ? 'Attach the invoice photo or PDF.' : '';
   if (!err && !(num(F.qty) > 0)) err = U.bt + ' Qty is required.';
@@ -489,15 +491,16 @@ ACTIONS['inw-save'] = () => {
   if (!err && num(F.qty) !== Math.floor(num(F.qty))) err = 'Qty must be a whole number — no decimals.';
   F.qty = qWhole(F.qty);
   if (err) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(err) + '</span>'; return; }
-  const dupe = sameBill(U.ven, billNo); if (dupe) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(sameBillMsg(dupe, billNo)) + '</span>'; return; }
-  if (!smp && !openPOs().some(x => norm(x.vendor) === norm(U.ven))) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(U.ven) + ' has no open approved PO.</span>'; return; }
+  const dupe = sameBill(U.ven, billNo, null, smp ? '' : U.po); if (dupe) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(sameBillMsg(dupe, billNo)) + '</span>'; return; }
+  if (!smp && pendingInwardOf(U.po)) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(U.po) + ' already has a gate entry waiting for GRN.</span>'; return; }
+  if (!smp && !openPOs().some(x => norm(x.no) === norm(U.po) && norm(x.vendor) === norm(U.ven))) { $('#niMsg').innerHTML = '<span class="late-txt">' + esc(U.po) + ' is not an open approved PO of ' + esc(U.ven) + '.</span>'; return; }
   const qcl = [];   // QC is done item by item on the GRN line now
   const grnNo = reserveGrnNo();
-  const i = Store.put('inwards', { id: uid(), no: nextNo('inwards', 'INW'), grn_no: grnNo, at: nowIso(), date: todayYmd(), bill_type: U.bt, vendor: U.ven, po_no: '', bill_no: billNo, bill_date: F.bill_date, qty: num(F.qty),
+  const i = Store.put('inwards', { id: uid(), no: nextNo('inwards', 'INW'), grn_no: grnNo, at: nowIso(), date: todayYmd(), bill_type: U.bt, vendor: U.ven, po_no: smp ? '' : U.po, bill_no: billNo, bill_date: F.bill_date, qty: num(F.qty),
     qc_no: String(F.qc_no || '').trim(), qc_report: U.qcDoc || '', photo: U.photo, remark: String(F.remark || '').trim(), status: 'Pending GRN', inv_status: '', qc: qcl, by: ME.name,
     req_by: U.bt === 'Sample' ? U.req : '', sample_item: U.bt === 'Sample' ? U.item : '' });
   if (smp && typeof autoTask === 'function') { try { const ru = Store.all('users').find(u => norm(u.name) === norm(U.req)); if (ru && ru.doer) autoTask('Approve sample — ' + U.ven + ' · ' + billNo + ' (' + ((matBy(U.item) || {}).name || U.item) + ')', ru.doer, 0, { kind: 'sample_approve', inward_id: i.id, party: U.ven, ref: billNo }, 'Gate entry'); } catch (e) { console.error(e); } }
-  audit('inward.create', i.no, U.bt + ' · ' + U.ven + ' · ' + billNo + ' · ' + grnNo + (U.bt === 'Sample' ? ' · asked by ' + U.req + ' · ' + U.item : '')); waSend('gate_entry', i.id);
+  audit('inward.create', i.no, U.bt + ' · ' + U.ven + (smp ? '' : ' · ' + U.po) + ' · ' + billNo + ' · ' + grnNo + (U.bt === 'Sample' ? ' · asked by ' + U.req + ' · ' + U.item : '')); waSend('gate_entry', i.id);
   Object.assign(U, { form: false, ven: '', po: '', f: {}, photo: '', qcDoc: '', req: '', item: '' });
   flash(esc(i.no) + ' saved — GRN No ' + esc(grnNo) + '. ' + (U.bt === 'Sample' ? 'Waiting for ' + esc(U.req) + ' to approve it.' : 'Invoice approval pending.')); VIEWS.inward.render();
 };
@@ -833,7 +836,7 @@ VIEWS.grn = {
       const items = p ? poItemGroups(p).map(g => ({ l: g.lines[0], k: g.first, pen: g.pen })).filter(x => x.pen > 0 && (!(iw.lines || []).length || norm(iw.po_no) !== norm(p.no) || inwLineOf(iw, x.k, x.l.material)) && !U.rows.some(r => r.po === p.id && norm(p.lines[r.i].material) === norm(x.l.material))) : [];
       const left = [
         ['Vendor Name *', '<select id="grVen">' + opt(vendors.map(v => [v, v]), U.ven, vendors.length ? 'Select vendor…' : 'Nothing ready for GRN') + '</select>'],
-        ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
+        ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + (i.po_no ? ' · ' + i.po_no : '') + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
         ['PO Number *', smp ? '<input value="Sample — no PO" readonly>' : '<select id="grPo"' + (iw ? '' : ' disabled') + '>' + opt(pos.map(x => [x.id, x.no + ' · ' + fmtD(x.date || x.at) + ' · pending ' + qtyFmt(poPending(x))]), U.po, iw ? (pos.length ? 'Select PO…' : 'No open PO') : '—') + '</select>'],
         ['Item *', '<select id="grItem"' + (p ? '' : ' disabled') + '>' + opt(items.map(x => [String(x.k), x.l.material + ' — ' + ((matBy(x.l.material) || {}).name || '') + (grnIsQc(x.l.material) ? ' · QC' : '')]), '', p ? (items.length ? 'Select item…' : 'All items of this PO added') : '—') + '</select>']
       ];
