@@ -86,6 +86,36 @@ function brwDonorRows(code, borrowerJc) {
   return out.sort((a, b) => String(b.need || '0').localeCompare(String(a.need || '0')) || mtOrder({ j: b.j, plan: b.plan }, { j: a.j, plan: a.plan }));
 }
 
+// every other job card that holds this item but cannot lend it (or not all of it), with the rule that stops it —
+// the same checks brwDonorRows makes, in the same order, so the screen says exactly why
+function brwWhyNot(code, borrowerJc) {
+  const A = mtAll(); const k = norm(code); const pct = brwPct(); const out = [];
+  const me = (A.byMat[k] || []).find(r => norm(r.jc) === norm(borrowerJc));
+  const dMe = me ? (me.needDate || me.plan || '') : '';
+  const given = {}; brwDonorRows(code, borrowerJc).forEach(d => { given[norm(d.jc)] = (given[norm(d.jc)] || 0) + d.qty; });
+  (A.byMat[k] || []).forEach(r => {
+    if (norm(r.jc) === norm(borrowerJc)) return;
+    const locked = num(r.kit), free = num(r.resEff), owes = brwOwes(r.jc, code);
+    const held = r3(locked + free); if (held <= 1e-9) return;
+    const can = r3(given[norm(r.jc)] || 0); const left = r3(held - can); if (left <= 1e-9) return;
+    const when = (r.procDate || r.plan) ? (r.procs && r.procs[0] ? r.procs[0] + ' · ' : '') + fmtD(r.procDate || r.plan) : 'not planned';
+    const dIt = r.needDate || r.plan || '';
+    let why;
+    if (me && !((dIt || '9999-99-99') > (dMe || '9999-99-99') || (dIt === dMe && mtOrder(r, me) > 0)))
+      why = 'needs it first — planned ' + ((r.procDate || r.plan) ? 'on ' + fmtD(r.procDate || r.plan) : '') + ', before ' + borrowerJc + ((me.procDate || me.plan) ? ' (' + fmtD(me.procDate || me.plan) + ')' : '');
+    else if (free - owes <= 1e-9 && locked > 1e-9) why = 'locked with the Reserve button';
+    else if (free - owes <= 1e-9) why = 'what it holds is itself borrowed';
+    else {
+      const procs = kitProcRows(r.j).filter(x => norm(x.code) === k && num(x.reserved) > 1e-9);
+      const hi = procs.map(x => ({ p: x.process, pct: kitPctOf(r.j, x.process) })).filter(x => x.pct >= pct);
+      why = hi.length ? 'its ' + hi.map(x => x.p + ' kit is ' + Math.round(x.pct) + '%').join(', ') + ' — borrowing only below ' + pct + '%'
+        : (locked > 1e-9 ? 'the rest is locked with the Reserve button' : 'not needed — enough came from others');
+    }
+    out.push({ jc: r.jc, j: r.j, held: left, when, why });
+  });
+  return out;
+}
+
 // how much of `want` can be borrowed for this job card, and from where
 function brwPlanFor(j, code, want) {
   const cap = brwPoCap(j.no, code); const po = brwPoLines(j.no, code)[0] || null;

@@ -335,12 +335,18 @@ ACTIONS['kit-reserve'] = el => {
     if (p.fromFree > 1e-9) L.push({ src: '<b>Free stock</b>', when: '', qty: p.fromFree });
     p.from.forEach(x => { const d = jcBy(x.jc); const pd = d && x.process && typeof mtProcDate === 'function' ? mtProcDate(d, x.process) : x.plan;
       L.push({ src: '<b>' + esc(x.jc) + '</b>' + (d && d.article ? ' <span class="small muted">' + esc(d.article) + '</span>' : ''), when: (x.process ? esc(x.process) + ' · ' : '') + (pd ? fmtD(pd) : '—'), qty: x.qty }); });
-    if (!L.length) {
+    // job cards that hold the item but cannot lend it: one row each, with the rule that stops it
+    const noPoMe = /no approved PO pending|already borrowed/i.test(p.why || '');
+    if (p.short > 1e-9 && !noPoMe && typeof brwWhyNot === 'function') brwWhyNot(p.code, j.no).forEach(x => L.push({
+      src: '<b>' + esc(x.jc) + '</b>' + (x.j && x.j.article ? ' <span class="small muted">' + esc(x.j.article) + '</span>' : '') + ' <span class="small muted">holds ' + qtyFmt(x.held) + '</span><div class="small late-txt">Cannot lend: ' + esc(x.why) + '</div>',
+      when: esc(x.when), qty: 0 }));
+    if (!L.length || (noPoMe && !L.some(x => x.qty > 1e-9))) {
       // the borrower has no PO of its own for this item: nothing can be borrowed until one is raised
       const noPo = /no approved PO pending/i.test(p.why || '');
       const jl = (j.lines || []).find(l => norm((matBy(l.material) || {}).code || l.material) === norm(p.code)) || {};
       const ven = jl.supplier || (matBy(p.code) || {}).vendor || '';
-      L.push({ src: '<span class="muted">' + esc(p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : 'Nothing available') + '</span>' +
+      const whyTxt = /planned later can spare/i.test(p.why || '') ? 'No other job card holds this item' : (p.why ? p.why.charAt(0).toUpperCase() + p.why.slice(1) : 'Nothing available');
+      L.push({ src: '<span class="muted">' + esc(whyTxt) + '</span>' +
         (noPo ? (window.can('purchase', 'edit') ?   /* window.can: this action has its own local 'can' (the items it locks) */ ' <button class="btn sm primary" data-act="kr-raise-po" data-ven="' + esc(ven) + '" data-code="' + esc(p.code) + '" data-jc="' + esc(j.no) + '">Raise PO</button>' : ' <span class="small pend-txt">Ask Purchase to raise a PO</span>') : ''), when: '', qty: 0 });
     }
     return L;
