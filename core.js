@@ -160,7 +160,7 @@ const Store = {
     DB[col] = (DB[col] || []).filter(d => d.id !== id);
     this.persist(col, { id }, true); RES_CACHE.clear();
   },
-  setSettings(s) { s.id = 'main'; changeLog('settings', s, false); DB.settings = s; s.updated_at = nowIso(); s.updated_by = ME ? ME.name : 'System'; this.persist('settings', s); RES_CACHE.clear(); },
+  setSettings(s) { s.id = 'main'; changeLog('settings', s, false); DB.settings = s; s.updated_at = nowIso(); s.updated_by = ME ? ME.name : 'System'; s.rev = (typeof s.rev === 'number' && isFinite(s.rev) ? s.rev : 0) + 1; /* the database refuses a save without a version */ this.persist('settings', s); RES_CACHE.clear(); },
   persist(col, doc, isDelete) {
     saveLocal();
     // cloud: write only after the full cloud data has loaded in this session — never push the built-in demo data
