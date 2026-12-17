@@ -704,7 +704,8 @@ const GRN_UI = { ven: '', po: '', inw: '', rows: [], why: '' };   // po = the PO
 function qcBlocked(i, code) { const q = (i.qc || []).find(x => norm(x.material) === norm(code)); return q && q.result === 'Mismatch' && q.m_status === 'Rejected'; }
 function grnReady() { return Store.all('inwards').filter(i => invApproved(i) && inwardQcState(i).ok).filter(i => { if (inwNoPo(i)) return !Store.all('grns').some(g => g.inward_id === i.id); return grnPosFor(i).length > 0; }); }
 // the open POs a GRN of this gate entry may take items from: the one named at the gate (older entries), else every open PO of the vendor
-function grnPosFor(i) { return openPOs().filter(p => norm(p.vendor) === norm(i.vendor) && (!String(i.po_no || '').trim() || norm(p.no) === norm(i.po_no))); }
+// every open approved PO of the invoice's vendor — one invoice can carry items of several POs; the gate entry's PO first
+function grnPosFor(i) { const own = String(i.po_no || '').trim(); return openPOs().filter(p => norm(p.vendor) === norm(i.vendor)).sort((a, b) => (own && norm(b.no) === norm(own)) - (own && norm(a.no) === norm(own)) || String(a.no).localeCompare(String(b.no))); }
 // inv = invoice qty, rec = physically received, rej = rejected at GRN (all >= 0)
 // short = invoiced but not received; over = received above the invoice; excess = above PO pending + over (both need approval)
 // grn = good qty into stock; total = what the invoice must add up to (grn + rej + short + excess above PO)
@@ -868,7 +869,7 @@ VIEWS.grn = {
     const iw = invs.find(i => i.id === U.inw) || null;
     const smp = !!(iw && inwNoPo(iw));
     const pos = iw && !smp ? grnPosFor(iw) : [];
-    const p = smp ? samplePo(iw) : (pos.find(x => x.id === U.po || (U.po && norm(x.no) === norm(U.po))) || (pos.length === 1 && iw.po_no ? pos[0] : null));
+    const p = smp ? samplePo(iw) : (pos.find(x => x.id === U.po || (U.po && norm(x.no) === norm(U.po))) || (!U.po && iw && iw.po_no ? pos.find(x => norm(x.no) === norm(iw.po_no)) : null) || (pos.length === 1 ? pos[0] : null));
     if (smp) U.po = p.id;
     const opt = (list, val, ph) => '<option value="">' + ph + '</option>' + list.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === val ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
     let h = '';
@@ -877,7 +878,7 @@ VIEWS.grn = {
       const left = [
         ['Vendor Name *', '<select id="grVen">' + opt(vendors.map(v => [v, v]), U.ven, vendors.length ? 'Select vendor…' : 'Nothing ready for GRN') + '</select>'],
         ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + (i.po_no ? ' · ' + i.po_no : '') + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
-        ['PO Number *', smp ? '<input value="Sample — no PO" readonly>' : '<select id="grPo"' + (iw ? '' : ' disabled') + '>' + opt(pos.map(x => [x.id, x.no + ' · ' + fmtD(x.date || x.at) + ' · pending ' + qtyFmt(poPending(x))]), U.po, iw ? (pos.length ? 'Select PO…' : 'No open PO') : '—') + '</select>'],
+        ['PO Number *', smp ? '<input value="Sample — no PO" readonly>' : '<select id="grPo"' + (iw ? '' : ' disabled') + '>' + opt(pos.map(x => [x.id, x.no + ' · ' + fmtD(x.date || x.at) + ' · pending ' + qtyFmt(poPending(x)) + (iw.po_no && norm(x.no) === norm(iw.po_no) ? ' · on invoice' : '')]), U.po, iw ? (pos.length ? 'Select PO…' : 'No open PO') : '—') + '</select>'],
         ['Item *', '<select id="grItem"' + (p ? '' : ' disabled') + '>' + opt(items.map(x => [String(x.k), x.l.material + ' — ' + ((matBy(x.l.material) || {}).name || '') + (grnIsQc(x.l.material) ? ' · QC' : '')]), '', p ? (items.length ? 'Select item…' : 'All items of this PO added') : '—') + '</select>']
       ];
       const right = iw ? [['Gate Entry', esc(iw.no)], ['Invoice Qty', '<b>' + qtyFmt(iw.qty) + '</b>'], ['Invoice Date', fmtD(iw.bill_date)], ['Invoice Photo', docThumb(iw.photo)], ['Invoice Approved By', esc(iw.inv_by || '')]] : [];
