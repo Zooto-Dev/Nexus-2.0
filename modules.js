@@ -1186,7 +1186,7 @@ ACTIONS['jc-save'] = () => {
     status: 'Open', corrections: [], by: ME.name, at: nowIso()
   });
   audit('jc.create', j.no, o.no + ' · ' + l.article + ' × ' + act + ' · ' + lines.length + ' materials');
-  if (typeof mtRebookByNeed === 'function') mtRebookByNeed('job card ' + j.no + ' made');
+  // reserve stays where it was booked: only open stock is taken (no re-share by Needed By)
   const bomNote = jcSyncBom(j, o, l);
   // WhatsApp: job card PDF to the merchandiser, reservation to Store, short items to Purchase
   const shortTxt = lines.map(x => ({ x, s: num(x.required) - stockOf(x.material) })).filter(y => y.s > 1e-9).map(y => ((matBy(y.x.material) || {}).name || y.x.material) + ' short ' + qtyFmt(y.s) + ' ' + (y.x.uom || '')).join('; ');
@@ -1318,7 +1318,7 @@ ACTIONS['jcc-save'] = el => {
   j.lines = lines; j.remarks = rem;
   j.corrections = (j.corrections || []).concat([{ at: nowIso(), by: ME.name, note: why, changes, resolved: true }]);
   Store.put('job_cards', j); audit('jc.correction', j.no, why + ' — ' + changes.join('; '));
-  if (typeof mtRebookByNeed === 'function') mtRebookByNeed('job card ' + j.no + ' corrected');
+  // reserve stays where it was booked: only open stock is taken (no re-share by Needed By)
   flash(esc(j.no) + ' corrected — ' + changes.length + ' change(s) saved.'); VIEWS.jccorrection.render();
 };
 

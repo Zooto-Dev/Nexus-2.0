@@ -749,8 +749,13 @@ function overInvConfirm(l, inv, recv, ok) {
   document.body.appendChild(d);
   d.addEventListener('click', ev => { if (ev.target.closest('[data-oi-x]')) { d.remove(); return; } if (ev.target.closest('[data-oi-ok]')) { d.remove(); ok(); } });
 }
+// the PO lines of one item, the job card that runs first (current plan date) first; lines without a job card last
+function grnPlanOrder(p, idxs) {
+  const d = k => { const jc = p.lines[k] && p.lines[k].jc_no; const j = jc && jcBy(jc); return (j && typeof mtPlanDate === 'function' && mtPlanDate(j)) || (jc ? '9999-99-98' : '9999-99-99'); };
+  return idxs.slice().sort((x, y) => d(x).localeCompare(d(y)) || x - y);
+}
 function grnSplitRows(p, grp, inv, recv, rack) {
-  const idxs = grp.idxs || [grp.first]; let rLeft = r3(recv); const out = [];
+  const idxs = grnPlanOrder(p, grp.idxs || [grp.first]); let rLeft = r3(recv); const out = [];
   idxs.forEach(k => {
     const pen = poLinePending(p, p.lines[k], k); const tr = r3(Math.min(pen, rLeft)); rLeft = r3(rLeft - tr);
     if (tr > 1e-9) out.push({ i: k, idxs: [k], inv: tr, recv: tr, rej: 0, rack: rack || '' });
@@ -777,6 +782,19 @@ function grnHoldWhy(parts) {
   const ex = ls.filter(l => l.excess_status === 'Pending' || l.excess_status === 'Amend').length;
   return [qc ? qc + ' item(s) with merchant (QC mismatch)' : '', ex ? ex + ' excess line(s) with the approver' : ''].filter(Boolean).join(', ') || 'approval';
 }
+// other open approved POs of the same vendor that still wait for this item (excess of one PO can be received on them);
+// the PO whose job card needs it first comes first
+function grnOtherPos(p, material, taken) {
+  return openPOs().filter(q => q.id !== p.id && q.approval === 'Approved' && !q.cancelled && norm(q.vendor) === norm(p.vendor)).map(q => {
+    const g = poItemGroups(q).find(x => norm(x.lines[0].material) === norm(material)); if (!g) return null;
+    const pen = r3(Math.max(0, g.pen - (taken[q.id] || 0))); if (pen <= 1e-9) return null;
+    const jcs = g.idxs.map(i => q.lines[i]).filter(l => l.jc_no && poLinePending(q, l, q.lines.indexOf(l)) > 1e-9).map(l => {
+      const j = jcBy(l.jc_no); const nd = j && typeof mtPlanDate === 'function' ? mtPlanDate(j) : ''; return { jc: l.jc_no, plan: nd };
+    });
+    const first = jcs.map(x => x.plan).filter(Boolean).sort()[0] || '9999-99-99';
+    return { q, g, pen, jcs, first };
+  }).filter(Boolean).sort((a, b) => a.first.localeCompare(b.first) || String(a.q.no).localeCompare(String(b.q.no)));
+}
 function grnDialog(p, k, done) {
   const l = p.lines[k]; const m = matBy(l.material) || {}; const grp = grnGroupOf(p, k); const pen = grp.pen;
   const iw = Store.get('inwards', GRN_UI.inw); const il = iw && norm(iw.po_no) === norm(p.no) ? inwLineOf(iw, k, l.material) : null;   // item-wise qty fixed at the gate (older entries)
@@ -790,9 +808,13 @@ function grnDialog(p, k, done) {
       (qc ? '<tr><td class="k">QC (' + esc(m.group || '') + ') *</td><td class="v"><label class="nowrap"><input type="radio" name="gdq" value="Match"' + (Q.result === 'Match' ? ' checked' : '') + '> Match</label> &nbsp; <label class="nowrap"><input type="radio" name="gdq" value="Mismatch"' + (Q.result === 'Mismatch' ? ' checked' : '') + '> Mismatch</label></td></tr>' +
         (Q.result === 'Match' ? '<tr><td class="k">Material Photo *</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach the material photo') + '<div class="small muted">Take one photo of the item placed next to its approved swatch, so both can be seen together, and upload it.</div></td></tr>' : '') +
         (Q.result === 'Mismatch' ? '<tr><td class="k">What is wrong *</td><td class="v"><input data-gd="qcnote" value="' + esc(Q.note) + '" placeholder="Colour / shade / size difference…"><div class="small muted">No photo needed here — the merchant uploads the item with the approval card.</div></td></tr>' : '') : '') +
-      '</table><div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
+      '</table>' + (d._oth ? '<div class="gd-oth"><div class="pend-txt" style="margin:10px 0 6px"><b>' + qtyFmt(d._exc) + '</b> more than PO ' + esc(p.no) + ' needs. The same item is pending on other POs of ' + esc(p.vendor) + ' — put it there, or leave it empty to send it for excess approval.</div>' +
+        '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>PO No</th><th>Job cards (in plan order)</th><th class="num">Pending</th><th class="num">Put here</th></tr>' +
+        d._oth.map((o, n) => '<tr><td><b>' + esc(o.q.no) + '</b><div class="small muted">' + fmtD(o.q.date || o.q.at) + '</div></td><td>' + (o.jcs.length ? o.jcs.map(x => esc(x.jc) + (x.plan ? ' <span class="small muted">' + fmtD(x.plan) + '</span>' : '')).join(', ') : '<span class="muted">no job card</span>') + '</td><td class="num">' + qtyFmt(o.pen) + '</td><td class="num"><input class="qty" type="number" min="0" step="1" data-gdmv="' + n + '" value="' + esc(d._mv && d._mv[n] != null ? d._mv[n] : '') + '"></td></tr>').join('') +
+        '</table></div></div>' : '') +
+      '<div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
   };
-  const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; };
+  const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; $$('[data-gdmv]', d).forEach(x => { (d._mv = d._mv || {})[+x.dataset.gdmv] = x.value; }); };
   draw(); document.body.appendChild(d); $('[data-gd="' + (il ? 'recv' : 'inv') + '"]', d).focus();
   d.addEventListener('change', ev => {
     if (ev.target.name === 'gdq') { keep(); Q.result = ev.target.value; draw(); return; }
@@ -810,7 +832,25 @@ function grnDialog(p, k, done) {
     if (qc && Q.result === 'Match' && !Q.photo) return msg('Attach the material photo to pass QC.');
     if (qc && Q.result === 'Mismatch' && !String(Q.note || '').trim()) return msg('Write what is wrong with the material.');
     const q = qc ? { result: Q.result, photo: Q.result === 'Match' ? Q.photo : '', note: Q.result === 'Mismatch' ? String(Q.note || '').trim() : '', by: ME.name, at: nowIso() } : null;
-    const key = uid(); const add = () => done(grnSplitRows(p, grp, inv, recv, m.rack || '').map(r => Object.assign(r, { po: p.id, qc: q, _k: key })));
+    // more than this PO waits for: offer the other open POs of the vendor for the same item (once)
+    const exc = r3(Math.max(0, Math.min(inv, recv) - pen));
+    if (exc > 1e-9 && !d._oth && !d._othDone) {
+      const taken = {}; (GRN_UI.rows || []).forEach(r => { if (r.po && r.po !== p.id) { const rp = Store.get('purchase_orders', r.po); if (rp && norm(rp.lines[r.i].material) === norm(l.material)) taken[r.po] = (taken[r.po] || 0) + num(r.recv); } });
+      const oth = grnOtherPos(p, l.material, taken); d._othDone = true;
+      if (oth.length) { d._oth = oth; d._exc = exc; draw(); return; }
+    }
+    let moved = 0; const mv = [];
+    if (d._oth) {
+      for (let n = 0; n < d._oth.length; n++) {
+        const v = String((d._mv || {})[n] || '').trim(); if (v === '') continue; const qn = num(v);
+        if (qn < 0 || qn !== Math.floor(qn)) return msg('Put-here qty must be a whole number, 0 or more.');
+        if (qn > d._oth[n].pen + 1e-9) return msg(d._oth[n].q.no + ' waits for only ' + qtyFmt(d._oth[n].pen) + '.');
+        if (qn > 0) { mv.push({ o: d._oth[n], qty: qn }); moved = r3(moved + qn); }
+      }
+      if (moved > exc + 1e-9) return msg('Only ' + qtyFmt(exc) + ' is more than PO ' + p.no + ' needs — put no more than that on other POs.');
+    }
+    const key = uid(); const add = () => done(grnSplitRows(p, grp, r3(inv - moved), r3(recv - moved), m.rack || '').map(r => Object.assign(r, { po: p.id, qc: q, _k: key }))
+      .concat(...mv.map(x => grnSplitRows(x.o.q, x.o.g, x.qty, x.qty, m.rack || '').map(r => Object.assign(r, { po: x.o.q.id, qc: q, _k: key, moved_from: p.no })))));
     if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, add); return; }
     d.remove(); add();
   });
@@ -973,7 +1013,7 @@ function grnRelease(grp, interactive) {
   if (totRej > 0) autoTask('RTV — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.rejected)).map(l => l.material + ' × ' + qtyFmt(l.rejected)).join(', '), autoDoer('rtv', 'STORE'), 1, null, 'GRN');
   autoTask('Tally Entry — GRN ' + g0.no + ' (' + ven + ', inv ' + inv + ')', autoDoer('tally_entry', 'ACCOUNTS'), 1, null, 'GRN');
   audit('grn.final', g0.no, 'stock updated · GRN ' + qtyFmt(sum(l => num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0))) + (totRej ? ' / rej ' + qtyFmt(totRej) : '') + (totShort ? ' / short ' + qtyFmt(totShort) : ''));
-  if (typeof mtRebookByNeed === 'function') mtRebookByNeed('GRN ' + g0.no);
+  // reserves stay with the job card they were made for (no re-share by Needed By)
   waSend('grn_final', g0.id);
   if (interactive) { flash(esc(g0.no) + ' saved — stock updated.' + (resv.length ? ' Reserved: ' + resv.map(x => x.jc + ' ' + qtyFmt(x.add)).join(', ') + '.' : '')); ACTIONS['print-grn']({ dataset: { id: g0.id } }); }
   else flash('GRN ' + esc(g0.no) + ' is complete — stock updated, report ready in the GRN Register.');

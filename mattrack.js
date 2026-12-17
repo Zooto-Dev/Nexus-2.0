@@ -273,7 +273,7 @@ function mtJcTable(c) {
 }
 VIEWS.mattrack = {
   mod: 'merchant', render() {
-    if (can('merchant', 'edit') || isSuperAdmin()) mtRebookByNeed('Material Tracking opened');
+    // opening this screen no longer moves reserves between job cards
     const A = mtAll(); const bs = brandScope();
     const q = norm(MTK_UI.q);
     let cards = A.cards.filter(c => brandOk(c.j.brand, bs));
