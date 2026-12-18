@@ -199,7 +199,8 @@ async function reauth(why) {
   };
   $('#reGo', d).onclick = go; $('#rePw', d).addEventListener('keydown', ev => { if (ev.key === 'Enter') go(); });
 }
-const RETRY_Q = new Map();   // failed writes: key col|id -> {col, id, isDelete}
+const RETRY_Q = new Map();   // failed writes: key col|id -> {col, id, isDelete, since}
+let NET_WARN_AT = 0;          // last time the 'no connection' message was shown
 function syncBadge() { const s = $('#syncState'); if (s) s.textContent = SANDBOX ? 'SANDBOX · nothing is saved' : DEMO_SHARED ? 'DEMO' : CLOUD ? (pendingWrites ? 'Saving…' : RETRY_Q.size ? RETRY_Q.size + ' change(s) retrying…' : 'Synced') : DEMO ? 'DEMO' : 'Local mode'; }
 // cloud writes go one after the other, in the order the app made them (a GRN is saved before the gate entry it closes)
 // writes to DIFFERENT documents go out together; writes to the same document stay in order
@@ -243,9 +244,19 @@ async function cloudWriteNow(col, doc, isDelete) {
       else console.warn('log row refused', col, doc.id);
       return;
     }
-    RETRY_Q.set(col + '|' + doc.id, { col, id: doc.id, isDelete: !!isDelete });
+    const was = RETRY_Q.get(col + '|' + doc.id);
+    RETRY_Q.set(col + '|' + doc.id, { col, id: doc.id, isDelete: !!isDelete, since: (was && was.since) || Date.now() });
     // "JWT expired" / not authenticated = the login has ended (signed out elsewhere / expired): renew it or ask for the password
     if (/JWT|not authenticated|permission denied/i.test(String(e.message || e)) || e.code === 'PGRST301' || e.code === '42501') reauth(String(e.message || e));
+    else if (/failed to fetch|networkerror|load failed|network request failed/i.test(String(e.message || e))) {
+      // the browser could not reach the server (internet / Wi-Fi blip, laptop asleep): retry quietly; tell the user only when it lasts
+      const it = RETRY_Q.get(col + '|' + doc.id); const kb = Math.round(JSON.stringify(doc).length / 1024);
+      console.warn('cloud save: no connection', col, doc.no || doc.id, kb + ' KB');
+      if (Date.now() - it.since > 60000 && Date.now() - NET_WARN_AT > 60000) {
+        NET_WARN_AT = Date.now();
+        flash('No connection to the server for over a minute — ' + RETRY_Q.size + ' change(s) are kept on this page and will save when the internet is back. Check your internet; keep this page open.', 'err');
+      }
+    }
     else flash('Cloud save failed: ' + esc(e.message || e) + ' — will retry automatically; keep this page open.', 'err');
   }
   pendingWrites--; syncBadge();
@@ -269,6 +280,7 @@ function retryNow() {
   });
 }
 setInterval(retryNow, 20000);
+window.addEventListener('online', () => setTimeout(retryNow, 1000));   // internet back: save at once
 window.addEventListener('beforeunload', ev => { if (CLOUD && (pendingWrites > 0 || RETRY_Q.size)) { ev.preventDefault(); ev.returnValue = ''; } });
 // what this browser holds from the cloud: collection|id -> updated_at
 const CL_VER = new Map();
