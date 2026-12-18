@@ -700,7 +700,7 @@ ACTIONS['qcm-amend'] = el => {
 // Per item: Short = Invoice − Received; Excess = received beyond PO pending; GRN = Received − Excess − Reject;
 // Total = GRN + Reject + Short + Excess, which always equals the item's invoice qty.
 // Save is allowed only when the grand total equals the gate-entry invoice qty.
-const GRN_UI = { ven: '', po: '', inw: '', rows: [], why: '' };   // po = the PO id picked for the next item; rows may come from several POs
+const GRN_UI = { ven: '', po: '', inw: '', rows: [], why: '' };   // rows may come from several POs (item-wise GRN)
 function qcBlocked(i, code) { const q = (i.qc || []).find(x => norm(x.material) === norm(code)); return q && q.result === 'Mismatch' && q.m_status === 'Rejected'; }
 function grnReady() { return Store.all('inwards').filter(i => invApproved(i) && inwardQcState(i).ok).filter(i => { if (inwNoPo(i)) return !Store.all('grns').some(g => g.inward_id === i.id); return grnPosFor(i).length > 0; }); }
 // the open POs a GRN of this gate entry may take items from: the one named at the gate (older entries), else every open PO of the vendor
@@ -750,26 +750,7 @@ function overInvConfirm(l, inv, recv, ok) {
   document.body.appendChild(d);
   d.addEventListener('click', ev => { if (ev.target.closest('[data-oi-x]')) { d.remove(); return; } if (ev.target.closest('[data-oi-ok]')) { d.remove(); ok(); } });
 }
-// the PO lines of one item, the job card that runs first (current plan date) first; lines without a job card last
-function grnPlanOrder(p, idxs) {
-  const d = k => { const jc = p.lines[k] && p.lines[k].jc_no; const j = jc && jcBy(jc); return (j && typeof mtPlanDate === 'function' && mtPlanDate(j)) || (jc ? '9999-99-98' : '9999-99-99'); };
-  return idxs.slice().sort((x, y) => d(x).localeCompare(d(y)) || x - y);
-}
-function grnSplitRows(p, grp, inv, recv, rack) {
-  const idxs = grnPlanOrder(p, grp.idxs || [grp.first]); let rLeft = r3(recv); const out = [];
-  idxs.forEach(k => {
-    const pen = poLinePending(p, p.lines[k], k); const tr = r3(Math.min(pen, rLeft)); rLeft = r3(rLeft - tr);
-    if (tr > 1e-9) out.push({ i: k, idxs: [k], inv: tr, recv: tr, rej: 0, rack: rack || '' });
-  });
-  if (!out.length) out.push({ i: idxs[0], idxs: [idxs[0]], inv: 0, recv: 0, rej: 0, rack: rack || '' });   // nothing received: one row carries the short
-  const last = out[out.length - 1]; last.recv = r3(last.recv + rLeft);   // received above all pending: excess on the last row
-  last.inv = r3(last.inv + Math.max(0, r3(inv - out.reduce((a, r) => a + r.inv, 0))));   // invoiced but not received: short on the last row
-  if (r3(out.reduce((a, r) => a + r.inv, 0)) > r3(inv)) {   // received more than invoiced: the invoice is shared out the same way, the rest is 'no invoice'
-    let iLeft = r3(inv); out.forEach(r => { r.inv = r3(Math.min(r.recv, iLeft)); iLeft = r3(iLeft - r.inv); }); last.inv = r3(last.inv + iLeft);
-  }
-  return out;
-}
-/* One invoice can carry items of several POs of the same vendor: Store picks the PO, then its item, line by line.
+/* One invoice can carry items of several POs of the same vendor: Store picks the item; its qty is shared over the POs.
    An item of a QC category is checked on its own line: Match needs the material photo, Mismatch goes to the merchant.
    Submit makes one GRN number for the invoice (one GRN part per PO). A mismatch or an excess puts the whole GRN on
    hold: nothing reaches stock until the merchant (first) and then the excess approver have decided. */
@@ -783,40 +764,76 @@ function grnHoldWhy(parts) {
   const ex = ls.filter(l => l.excess_status === 'Pending' || l.excess_status === 'Amend').length;
   return [qc ? qc + ' item(s) with merchant (QC mismatch)' : '', ex ? ex + ' excess line(s) with the approver' : ''].filter(Boolean).join(', ') || 'approval';
 }
-// other open approved POs of the same vendor that still wait for this item (excess of one PO can be received on them);
-// the PO whose job card needs it first comes first
-function grnOtherPos(p, material, taken) {
-  return openPOs().filter(q => q.id !== p.id && q.approval === 'Approved' && !q.cancelled && norm(q.vendor) === norm(p.vendor)).map(q => {
-    const g = poItemGroups(q).find(x => norm(x.lines[0].material) === norm(material)); if (!g) return null;
-    const pen = r3(Math.max(0, g.pen - (taken[q.id] || 0))); if (pen <= 1e-9) return null;
-    const jcs = g.idxs.map(i => q.lines[i]).filter(l => l.jc_no && poLinePending(q, l, q.lines.indexOf(l)) > 1e-9).map(l => {
-      const j = jcBy(l.jc_no); const nd = j && typeof mtPlanDate === 'function' ? mtPlanDate(j) : ''; return { jc: l.jc_no, plan: nd };
-    });
-    const first = jcs.map(x => x.plan).filter(Boolean).sort()[0] || '9999-99-99';
-    return { q, g, pen, jcs, first };
-  }).filter(Boolean).sort((a, b) => a.first.localeCompare(b.first) || String(a.q.no).localeCompare(String(b.q.no)));
+/* Item-wise GRN: Store picks the item, not the PO. The qty is shared out over every open PO line of the vendor that
+   waits for the item: first the PO that has to pay a borrow back for this item (the lender gets its material back),
+   then the job card that runs first (Line Plan date), then the PO on the gate entry, then the older PO.
+   Short and "no invoice" sit on the last line that got qty; qty above every PO's pending is excess on that line. */
+function grnItemCands(pos, material) {
+  const gateNo = norm(String((Store.get('inwards', GRN_UI.inw) || {}).po_no || ''));
+  const out = [];
+  pos.forEach(p => (p.lines || []).forEach((l, k) => {
+    if (norm(l.material) !== norm(material) || l.closed) return;
+    const pen = poLinePending(p, l, k); if (pen <= 1e-9) return;
+    const j = l.jc_no && jcBy(l.jc_no); const plan = (j && typeof mtPlanDate === 'function' && mtPlanDate(j)) || '';
+    const brw = !p.sample && typeof brwOnPo === 'function' && brwOnPo(p.no).some(b => norm(b.material) === norm(material) && brwLeft(b) > 1e-9);
+    out.push({ p, k, l, pen, plan, brw, gate: !!gateNo && norm(p.no) === gateNo });
+  }));
+  return out.sort((a, b) => (b.brw - a.brw) || (a.plan || '9999-99-99').localeCompare(b.plan || '9999-99-99') || (b.gate - a.gate) ||
+    String(a.p.date || a.p.at || '').localeCompare(String(b.p.date || b.p.at || '')) || String(a.p.no).localeCompare(String(b.p.no)) || a.k - b.k);
 }
-function grnDialog(p, k, done) {
-  const l = p.lines[k]; const m = matBy(l.material) || {}; const grp = grnGroupOf(p, k); const pen = grp.pen;
-  const iw = Store.get('inwards', GRN_UI.inw); const il = iw && norm(iw.po_no) === norm(p.no) ? inwLineOf(iw, k, l.material) : null;   // item-wise qty fixed at the gate (older entries)
-  const qc = grnIsQc(l.material); const Q = { result: '', photo: '', note: '' };
+function grnItemSplit(cands, inv, recv, rack) {
+  let rLeft = r3(recv); const out = [];
+  cands.forEach(c => {
+    const tr = r3(Math.min(c.pen, rLeft)); rLeft = r3(rLeft - tr);
+    if (tr > 1e-9) out.push({ po: c.p.id, i: c.k, idxs: [c.k], inv: tr, recv: tr, rej: 0, rack: rack || '' });
+  });
+  if (!out.length) out.push({ po: cands[0].p.id, i: cands[0].k, idxs: [cands[0].k], inv: 0, recv: 0, rej: 0, rack: rack || '' });   // nothing received: one line carries the short
+  const last = out[out.length - 1]; last.recv = r3(last.recv + rLeft);   // above every PO's pending: excess on the last line
+  last.inv = r3(last.inv + Math.max(0, r3(inv - out.reduce((a, r) => a + r.inv, 0))));   // invoiced but not received: short on the last line
+  if (r3(out.reduce((a, r) => a + r.inv, 0)) > r3(inv)) {   // received more than invoiced: the invoice is shared out the same way, the rest is 'no invoice'
+    let iLeft = r3(inv); out.forEach(r => { r.inv = r3(Math.min(r.recv, iLeft)); iLeft = r3(iLeft - r.inv); }); last.inv = r3(last.inv + iLeft);
+  }
+  return out;
+}
+// the items still waiting on the vendor's open POs (one row per item, pending added up), minus items already in the GRN
+function grnItemList(pos, rows) {
+  const done = new Set(rows.map(r => { const p = pos.find(x => x.id === r.po); return p ? norm(p.lines[r.i].material) : ''; }));
+  const m = new Map();
+  pos.forEach(p => (p.lines || []).forEach((l, k) => {
+    if (l.closed || done.has(norm(l.material))) return; const pen = poLinePending(p, l, k); if (pen <= 1e-9) return;
+    const x = m.get(norm(l.material)) || { code: l.material, pen: 0, pos: new Set() }; x.pen = r3(x.pen + pen); x.pos.add(p.no || 'Sample'); m.set(norm(l.material), x);
+  }));
+  return Array.from(m.values()).sort((a, b) => String(a.code).localeCompare(String(b.code)));
+}
+function grnItemDialog(pos, material, done) {
+  const m = matBy(material) || {}; const cands = grnItemCands(pos, material); if (!cands.length) { flash('Nothing is pending for ' + esc(material) + '.', 'err'); return; }
+  const pen = r3(cands.reduce((a, c) => a + c.pen, 0)); const uom = cands[0].l.uom || m.uom || '';
+  const qc = grnIsQc(material); const Q = { result: '', photo: '', note: '' };
   const old = $('#grnDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'grnDlg'; d.className = 'dlg-back';
+  const split = () => {
+    const inv = num(d._inv), recv = num(d._recv); const rows = String(d._recv || '') === '' ? [] : grnItemSplit(cands, inv, recv, '');
+    const got = (c) => { const r = rows.find(x => x.po === c.p.id && x.i === c.k); return r ? Math.min(r.recv, c.pen) : 0; };
+    const exc = r3(Math.max(0, Math.min(inv, recv) - pen));
+    return '<div class="tbl-wrap" style="margin-top:10px"><table class="nofilter nopage"><tr><th>PO No</th><th>Job Card</th><th>Plan Date</th><th class="num">Pending</th><th class="num">Goes here</th></tr>' +
+      cands.map(c => '<tr><td><b>' + esc(c.p.no || 'Sample') + '</b>' + (c.gate ? ' <span class="small muted">· on invoice</span>' : '') + (c.brw ? ' <span class="st Pending">borrow</span>' : '') + '</td><td>' + (c.l.jc_no ? esc(c.l.jc_no) : '<span class="muted">No job card</span>') + '</td><td>' + (c.plan ? fmtD(c.plan) : '') + '</td><td class="num">' + qtyFmt(c.pen) + '</td><td class="num"><b>' + (rows.length ? qtyFmt(got(c)) : '') + '</b></td></tr>').join('') +
+      '<tr class="tt"><td colspan="3"><b>Total</b></td><td class="num"><b>' + qtyFmt(pen) + '</b></td><td class="num"><b>' + (rows.length ? qtyFmt(Math.min(recv, pen)) : '') + '</b></td></tr></table></div>' +
+      (exc > 1e-9 ? '<div class="small late-txt" style="margin-top:6px">' + qtyFmt(exc) + ' is more than all open POs need — it goes for excess approval.</div>' : '') +
+      '<div class="small muted" style="margin-top:6px">Order: PO with a borrow to pay back first, then the job card that runs first.</div>';
+  };
   const draw = () => {
-    d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(l.material) + ' — ' + esc(m.name || '') + ' <span class="muted small">· ' + esc(p.no) + '</span></div><table class="jckv"><tr><td class="k">PO Pending</td><td class="v">' + qtyFmt(pen) + ' ' + esc(l.uom || m.uom || '') + '</td></tr>' +
-      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" placeholder="Qty of this item on the vendor\'s invoice" value="' + esc(il ? il.inv_qty : (d._inv || '')) + '"' + (il ? ' readonly' : '') + '><div class="small muted">Enter the qty of this item exactly as written on the vendor\'s invoice.</div></td></tr>' +
+    d.innerHTML = '<div class="dlg" style="max-width:760px"><div class="dlg-h">' + esc(material) + ' — ' + esc(m.name || '') + '</div><table class="jckv"><tr><td class="k">Pending on POs</td><td class="v">' + qtyFmt(pen) + ' ' + esc(uom) + ' <span class="small muted">· ' + new Set(cands.map(c => c.p.id)).size + ' PO(s)</span></td></tr>' +
+      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" placeholder="Qty of this item on the vendor\'s invoice" value="' + esc(d._inv || '') + '"><div class="small muted">Enter the qty of this item exactly as written on the vendor\'s invoice.</div></td></tr>' +
       '<tr><td class="k">Received Qty *</td><td class="v"><input data-gd="recv" type="number" min="0" step="1" placeholder="Qty physically counted" value="' + esc(d._recv || '') + '"><div class="small muted">Count the material that actually arrived and enter that qty.</div></td></tr>' +
       (qc ? '<tr><td class="k">QC (' + esc(m.group || '') + ') *</td><td class="v"><label class="nowrap"><input type="radio" name="gdq" value="Match"' + (Q.result === 'Match' ? ' checked' : '') + '> Match</label> &nbsp; <label class="nowrap"><input type="radio" name="gdq" value="Mismatch"' + (Q.result === 'Mismatch' ? ' checked' : '') + '> Mismatch</label></td></tr>' +
         (Q.result === 'Match' ? '<tr><td class="k">Material Photo *</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach the material photo') + '<div class="small muted">Take one photo of the item placed next to its approved swatch, so both can be seen together, and upload it.</div></td></tr>' : '') +
         (Q.result === 'Mismatch' ? '<tr><td class="k">What is wrong *</td><td class="v"><input data-gd="qcnote" value="' + esc(Q.note) + '" placeholder="Colour / shade / size difference…"><div class="small muted">No photo needed here — the merchant uploads the item with the approval card.</div></td></tr>' : '') : '') +
-      '</table>' + (d._oth ? '<div class="gd-oth"><div class="pend-txt" style="margin:10px 0 6px"><b>' + qtyFmt(d._exc) + '</b> more than PO ' + esc(p.no) + ' needs. The same item is pending on other POs of ' + esc(p.vendor) + ' — put it there, or leave it empty to send it for excess approval.</div>' +
-        '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>PO No</th><th>Job cards (in plan order)</th><th class="num">Pending</th><th class="num">Put here</th></tr>' +
-        d._oth.map((o, n) => '<tr><td><b>' + esc(o.q.no) + '</b><div class="small muted">' + fmtD(o.q.date || o.q.at) + '</div></td><td>' + (o.jcs.length ? o.jcs.map(x => esc(x.jc) + (x.plan ? ' <span class="small muted">' + fmtD(x.plan) + '</span>' : '')).join(', ') : '<span class="muted">no job card</span>') + '</td><td class="num">' + qtyFmt(o.pen) + '</td><td class="num"><input class="qty" type="number" min="0" step="1" data-gdmv="' + n + '" value="' + esc(d._mv && d._mv[n] != null ? d._mv[n] : '') + '"></td></tr>').join('') +
-        '</table></div></div>' : '') +
+      '</table><div id="gdSplit">' + split() + '</div>' +
       '<div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
   };
-  const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; $$('[data-gdmv]', d).forEach(x => { (d._mv = d._mv || {})[+x.dataset.gdmv] = x.value; }); };
-  draw(); document.body.appendChild(d); $('[data-gd="' + (il ? 'recv' : 'inv') + '"]', d).focus();
+  const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; };
+  draw(); document.body.appendChild(d); $('[data-gd="inv"]', d).focus();
+  d.addEventListener('input', ev => { if (ev.target.dataset.gd === 'inv' || ev.target.dataset.gd === 'recv') { keep(); $('#gdSplit', d).innerHTML = split(); } });
   d.addEventListener('change', ev => {
     if (ev.target.name === 'gdq') { keep(); Q.result = ev.target.value; draw(); return; }
     if (ev.target.dataset.gdph != null) { keep(); readImg(ev.target.files[0], src => { Q.photo = src; draw(); }); }
@@ -825,34 +842,17 @@ function grnDialog(p, k, done) {
     if (ev.target.closest('[data-gd-cancel]')) { d.remove(); return; }
     if (!ev.target.closest('[data-gd-ok]')) return;
     keep();
-    const inv = il ? num(il.inv_qty) : num(d._inv), recv = num(d._recv);
+    const inv = num(d._inv), recv = num(d._recv);
     const msg = t => { $('#gdMsg', d).textContent = t; };
     if (inv <= 0) return msg('Enter the invoice qty.');
     if (String(d._recv || '') === '' || recv < 0) return msg('Enter the received qty (0 or more).');
+    if (inv !== Math.floor(inv) || recv !== Math.floor(recv)) return msg('Quantities must be whole numbers.');
     if (qc && !Q.result) return msg('Mark the QC result: Match or Mismatch.');
     if (qc && Q.result === 'Match' && !Q.photo) return msg('Attach the material photo to pass QC.');
     if (qc && Q.result === 'Mismatch' && !String(Q.note || '').trim()) return msg('Write what is wrong with the material.');
     const q = qc ? { result: Q.result, photo: Q.result === 'Match' ? Q.photo : '', note: Q.result === 'Mismatch' ? String(Q.note || '').trim() : '', by: ME.name, at: nowIso() } : null;
-    // more than this PO waits for: offer the other open POs of the vendor for the same item (once)
-    const exc = r3(Math.max(0, Math.min(inv, recv) - pen));
-    if (exc > 1e-9 && !d._oth && !d._othDone) {
-      const taken = {}; (GRN_UI.rows || []).forEach(r => { if (r.po && r.po !== p.id) { const rp = Store.get('purchase_orders', r.po); if (rp && norm(rp.lines[r.i].material) === norm(l.material)) taken[r.po] = (taken[r.po] || 0) + num(r.recv); } });
-      const oth = grnOtherPos(p, l.material, taken); d._othDone = true;
-      if (oth.length) { d._oth = oth; d._exc = exc; draw(); return; }
-    }
-    let moved = 0; const mv = [];
-    if (d._oth) {
-      for (let n = 0; n < d._oth.length; n++) {
-        const v = String((d._mv || {})[n] || '').trim(); if (v === '') continue; const qn = num(v);
-        if (qn < 0 || qn !== Math.floor(qn)) return msg('Put-here qty must be a whole number, 0 or more.');
-        if (qn > d._oth[n].pen + 1e-9) return msg(d._oth[n].q.no + ' waits for only ' + qtyFmt(d._oth[n].pen) + '.');
-        if (qn > 0) { mv.push({ o: d._oth[n], qty: qn }); moved = r3(moved + qn); }
-      }
-      if (moved > exc + 1e-9) return msg('Only ' + qtyFmt(exc) + ' is more than PO ' + p.no + ' needs — put no more than that on other POs.');
-    }
-    const key = uid(); const add = () => done(grnSplitRows(p, grp, r3(inv - moved), r3(recv - moved), m.rack || '').map(r => Object.assign(r, { po: p.id, qc: q, _k: key }))
-      .concat(...mv.map(x => grnSplitRows(x.o.q, x.o.g, x.qty, x.qty, m.rack || '').map(r => Object.assign(r, { po: x.o.q.id, qc: q, _k: key, moved_from: p.no })))));
-    if (recv > inv + 1e-9) { d.remove(); overInvConfirm(l, inv, recv, add); return; }
+    const key = uid(); const add = () => done(grnItemSplit(cands, inv, recv, m.rack || '').map(r => Object.assign(r, { qc: q, _k: key })));
+    if (recv > inv + 1e-9) { d.remove(); overInvConfirm({ material }, inv, recv, add); return; }
     d.remove(); add();
   });
   d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'file') { ev.preventDefault(); $('[data-gd-ok]', d).click(); } });
@@ -869,17 +869,16 @@ VIEWS.grn = {
     const iw = invs.find(i => i.id === U.inw) || null;
     const smp = !!(iw && inwNoPo(iw));
     const pos = iw && !smp ? grnPosFor(iw) : [];
-    const p = smp ? samplePo(iw) : (pos.find(x => x.id === U.po || (U.po && norm(x.no) === norm(U.po))) || (!U.po && iw && iw.po_no ? pos.find(x => norm(x.no) === norm(iw.po_no)) : null) || (pos.length === 1 ? pos[0] : null));
-    if (smp) U.po = p.id;
+    const p = smp ? samplePo(iw) : null;
+    const ipos = smp ? [p] : pos;   // the item's qty is shared over every open PO of the vendor
     const opt = (list, val, ph) => '<option value="">' + ph + '</option>' + list.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === val ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
     let h = '';
     if (edit) {
-      const items = p ? poItemGroups(p).map(g => ({ l: g.lines[0], k: g.first, pen: g.pen })).filter(x => x.pen > 0 && (!(iw.lines || []).length || norm(iw.po_no) !== norm(p.no) || inwLineOf(iw, x.k, x.l.material)) && !U.rows.some(r => r.po === p.id && norm(p.lines[r.i].material) === norm(x.l.material))) : [];
+      const items = iw ? grnItemList(ipos, U.rows) : [];
       const left = [
         ['Vendor Name *', '<select id="grVen">' + opt(vendors.map(v => [v, v]), U.ven, vendors.length ? 'Select vendor…' : 'Nothing ready for GRN') + '</select>'],
         ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + (i.po_no ? ' · ' + i.po_no : '') + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
-        ['PO Number *', smp ? '<input value="Sample — no PO" readonly>' : '<select id="grPo"' + (iw ? '' : ' disabled') + '>' + opt(pos.map(x => [x.id, x.no + ' · ' + fmtD(x.date || x.at) + ' · pending ' + qtyFmt(poPending(x)) + (iw.po_no && norm(x.no) === norm(iw.po_no) ? ' · on invoice' : '')]), U.po, iw ? (pos.length ? 'Select PO…' : 'No open PO') : '—') + '</select>'],
-        ['Item *', '<select id="grItem"' + (p ? '' : ' disabled') + '>' + opt(items.map(x => [String(x.k), x.l.material + ' — ' + ((matBy(x.l.material) || {}).name || '') + (grnIsQc(x.l.material) ? ' · QC' : '')]), '', p ? (items.length ? 'Select item…' : 'All items of this PO added') : '—') + '</select>']
+        ['Item *', '<select id="grItem"' + (iw ? '' : ' disabled') + '>' + opt(items.map(x => [x.code, x.code + ' — ' + ((matBy(x.code) || {}).name || '') + ' · pending ' + qtyFmt(x.pen) + (x.pos.size > 1 ? ' on ' + x.pos.size + ' POs' : '') + (grnIsQc(x.code) ? ' · QC' : '')]), '', iw ? (items.length ? 'Select item…' : (U.rows.length ? 'All pending items added' : 'Nothing pending on open POs')) : '—') + '</select>']
       ];
       const right = iw ? [['Gate Entry', esc(iw.no)], ['Invoice Qty', '<b>' + qtyFmt(iw.qty) + '</b>'], ['Invoice Date', fmtD(iw.bill_date)], ['Invoice Photo', docThumb(iw.photo)], ['Invoice Approved By', esc(iw.inv_by || '')]] : [];
       h += '<div class="card"><div class="card-b"><div class="inwform">' + kvTable(left) + (iw ? kvTable(right) : '<div></div>') + '</div>';
@@ -894,7 +893,7 @@ VIEWS.grn = {
         const match = U.rows.length && Math.abs(tot.total - num(iw.qty)) < 1e-6;
         const badRej = U.rows.some(r => { const rp = smp ? p : grnRowPo(r); if (!rp) return true; const c = grnCalc(r, grnPen(rp, r)); return c.rej > c.avail + 1e-9; });
         h += '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th class="num">Sr</th><th>PO No</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th>Job Card</th><th class="num">PO Pending</th><th class="num">Invoice Qty</th><th class="num">Received Qty</th><th class="num">Short</th><th class="num">Reject</th><th class="num">GRN Qty</th><th class="num">Excess</th><th class="num">No invoice</th><th class="num">Total</th><th>QC</th><th>Rack</th><th></th></tr>' +
-          (body || '<tr><td colspan="18" class="empty">Select a PO and an item</td></tr>') +
+          (body || '<tr><td colspan="18" class="empty">Select an item</td></tr>') +
           '<tr class="tt"><td></td><td colspan="6"><b>Grand Total</b></td><td class="num"><b>' + qtyFmt(tot.inv) + '</b></td><td class="num"><b>' + qtyFmt(tot.rec) + '</b></td><td class="num"><b>' + qtyFmt(tot.short) + '</b></td><td class="num"><b>' + qtyFmt(tot.rej) + '</b></td><td class="num"><b>' + qtyFmt(tot.grn) + '</b></td><td class="num"><b>' + qtyFmt(tot.excess) + '</b></td><td class="num"><b>' + qtyFmt(tot.over) + '</b></td><td class="num"><b>' + qtyFmt(tot.total) + '</b></td><td></td><td></td><td></td></tr></table></div>' +
           (tot.rej > 0 ? '<div class="row" style="margin-top:8px"><label style="flex:1">Reject Reason *<input id="grWhy" value="' + esc(U.why || '') + '"></label></div>' : '') +
           (hold ? '<div class="small pend-txt" style="margin-top:8px">' + hold + ' line(s) need approval (QC mismatch → merchant first, then excess → approver). The whole GRN stays on hold — no stock is added until they are decided.</div>' : '');
@@ -915,8 +914,7 @@ VIEWS.grn = {
       const t = e.target;
       if (t.id === 'grVen') { Object.assign(U, { ven: t.value, po: '', inw: '', rows: [], why: '' }); VIEWS.grn.render(); }
       if (t.id === 'grInv') { Object.assign(U, { inw: t.value, po: '', rows: [], why: '' }); VIEWS.grn.render(); }
-      if (t.id === 'grPo') { U.po = t.value; VIEWS.grn.render(); }
-      if (t.id === 'grItem' && t.value !== '') { const k = +t.value; t.value = ''; grnDialog(p, k, rows => { U.rows.push(...rows); VIEWS.grn.render(); }); }
+      if (t.id === 'grItem' && t.value !== '') { const code = t.value; t.value = ''; grnItemDialog(ipos, code, rows => { U.rows.push(...rows); VIEWS.grn.render(); }); }
       const tr = t.closest && t.closest('tr[data-gr]');
       if (tr && t.dataset.grrej != null) { U.rows[+tr.dataset.gr].rej = Math.max(0, num(t.value)); VIEWS.grn.render(); }
     });
