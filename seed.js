@@ -42,7 +42,7 @@ function seedData(cloud) {
       { id: 'r_adm', name: 'Admin', admin: true },
       { id: 'r_user', name: 'User' }
     ],
-    users: [], customers: [], items: [], materials: [], vendors: [], rsjw: [], processes: [], orders: [], dispatches: [], purchase_orders: [], sourcing: [], grns: [], inwards: [], issues: [], rtvs: [], boms: [], job_cards: [], requisitions: [], tickets: [], checklist: [], audit: []
+    users: [], customers: [], items: [], materials: [], vendors: [], rsjw: [], rgps: [], processes: [], orders: [], dispatches: [], purchase_orders: [], sourcing: [], grns: [], inwards: [], issues: [], rtvs: [], boms: [], job_cards: [], requisitions: [], tickets: [], checklist: [], audit: []
   };
   const U = (name, email, role_id, doer, department, designation) => ({ id: 'u_' + doer.toLowerCase(), name, email, role_id, doer, department: department || '', designation: designation || '', active: true, pin_seed: '1234', seed: !!cloud });
   base.users = cloud ? [U('Super Admin', 'admin@nexus.local', 'r_admin', 'ADMIN')] : [

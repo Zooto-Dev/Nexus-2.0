@@ -370,8 +370,11 @@ function samplePo(iw) {
   return { id: 'SMP-' + iw.id, no: '', vendor: iw.vendor, approval: 'Approved', sample: true,
     lines: [{ material: iw.sample_item, uom: m.uom || '', qty: num(iw.qty), received: 0, rejected: 0, jc_no: '', brand: '' }] };
 }
-const inwNoPo = i => inwIsSample(i) && !String(i.po_no || '').trim();
-const grnPoOf = iw => !iw ? null : inwNoPo(iw) ? samplePo(iw) : (Store.all('purchase_orders').find(x => norm(x.no) === norm(iw.po_no)) || null);
+const inwIsRgp = i => (i.bill_type || '') === 'RGP';
+const inwNoPo = i => inwIsRgp(i) || (inwIsSample(i) && !String(i.po_no || '').trim());
+// the made-up PO of a gate entry without one: the RGP's items, or the sample's item
+const noPoOf = iw => inwIsRgp(iw) ? rgpPo(iw) : samplePo(iw);
+const grnPoOf = iw => !iw ? null : inwNoPo(iw) ? noPoOf(iw) :  (Store.all('purchase_orders').find(x => norm(x.no) === norm(iw.po_no)) || null);
 const grnPoKey = i => String(i.po_no || '').trim() || 'SAMPLE';
 function inwApprover(i) { return inwIsSample(i) ? (i.req_by || '') : ''; }
 function canApproveInward(i) { const who = inwApprover(i); return who ? (isSuperAdmin() || norm(who) === norm(ME.name) || (ME.doer && norm(who) === norm(ME.doer))) : canApproveInvoice(); }
@@ -387,7 +390,8 @@ VIEWS.inward = {
   mod: 'store', render() {
     const edit = can('store', 'edit'); const U = INW_UI; const F = U.f;
     let h = '<div class="toolbar"><span class="grow"></span>' + (edit ? '<button class="btn ' + (U.form ? '' : 'primary') + '" data-act="inw-new">' + (U.form ? 'Close' : '+ Gate Entry') + '</button>' : '') + '</div>';
-    if (U.form && edit) {
+    if (U.form && edit && U.bt === 'RGP') h += rgpGateHtml(seg('inwBt', ['Invoice', 'Sample', 'RGP'], U.bt));
+    else if (U.form && edit) {
       const vendors = Array.from(new Set(inwardPOs().map(p => p.vendor))).sort();   // vendors with an open approved PO that has no gate entry waiting
       const pos = U.ven ? inwardPOs(U.ven) : [];
       const qc = !!(vendorBy(U.ven) || {}).qc_required;
@@ -400,7 +404,7 @@ VIEWS.inward = {
       const smpVendors = Array.from(new Set(Store.all('vendors').map(v => String(v.name || '').trim()).filter(Boolean))).sort();
       const smpItems = Store.all('materials').map(m => [m.code, m.name || m.code]).sort((a, b) => String(a[1]).localeCompare(String(b[1])));
       const left = [
-        ['Bill Type', seg('inwBt', ['Invoice', 'Sample'], U.bt)],
+        ['Bill Type', seg('inwBt', ['Invoice', 'Sample', 'RGP'], U.bt)],
         ['Vendor *', smp ? sel('inwVen', smpVendors, U.ven, 'Select vendor…')
           : sel('inwVen', vendors, U.ven, vendors.length ? 'Select vendor…' : 'No open PO')]
       ].concat(smp ? [] : [['PO Number *', sel('inwPo', pos.map(p => p.no), U.po, U.ven ? (pos.length ? 'Select PO…' : 'No PO available') : '—', !U.ven)]]).concat([
@@ -420,9 +424,10 @@ VIEWS.inward = {
       am.map(i => { const a = (i.amend_log || []).slice(-1)[0] || {}; return '<tr><td><b>' + esc(i.no) + '</b></td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no) + '</td><td>' + esc(i.bill_no) + '</td><td>' + fmtD(i.bill_date) + '</td><td class="num">' + qtyFmt(i.qty) + '</td><td>' + esc(a.remark || '') + '</td><td>' + esc(a.by || '') + '</td><td class="nowrap">' + fmtDT(a.at) + '</td><td class="right">' + (edit ? '<button class="btn sm primary" data-act="inw-fix" data-id="' + esc(i.id) + '">Correct &amp; resend</button>' : '') + '</td></tr>'; }).join('') + '</table></div>';
     const rows = Store.all('inwards').slice().sort((a, b) => (b.at || b.date || '') < (a.at || a.date || '') ? -1 : 1);
     h += '<h2>Previous gate entry logs</h2><div class="tbl-wrap"><table><tr><th>Timestamp</th><th>Bill Type</th><th>Vendor</th><th>PO Number</th><th>Invoice No</th><th>Invoice Date</th><th class="num">Aging (Days)</th><th class="num">Invoice Qty</th><th>Asked for by</th><th>Sample item</th><th>Photo</th><th>Remark</th><th>GRN No</th><th>Stage</th></tr>' +
-      (rows.length ? rows.map(i => { const ts = i.at || i.date; return '<tr><td>' + fmtDT(ts) + '</td><td>' + esc(i.bill_type || 'Invoice') + '</td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no || '') + '</td><td>' + esc(i.bill_no || '') + '</td><td>' + fmtD(i.bill_date) + '</td><td class="num">' + Math.max(0, Math.floor((Date.now() - new Date(ts)) / 86400000)) + '</td><td class="num">' + qtyFmt(i.qty) + '</td><td>' + esc(i.req_by || '') + '</td><td>' + esc(i.sample_item || '') + '</td><td>' + docThumb(i.photo) + '</td><td>' + esc(i.remark || '') + '</td><td>' + esc(i.grn_no || '') + '</td><td>' + esc(inwardStage(i)) + '</td></tr>'; }).join('')
+      (rows.length ? rows.map(i => { const ts = i.at || i.date; return '<tr><td>' + fmtDT(ts) + '</td><td>' + esc(i.bill_type || 'Invoice') + '</td><td>' + esc(i.vendor) + '</td><td>' + esc(i.po_no || i.rgp_no || '') + '</td><td>' + esc(i.bill_no || '') + '</td><td>' + fmtD(i.bill_date) + '</td><td class="num">' + Math.max(0, Math.floor((Date.now() - new Date(ts)) / 86400000)) + '</td><td class="num">' + qtyFmt(i.qty) + '</td><td>' + esc(i.req_by || '') + '</td><td>' + esc(i.sample_item || '') + '</td><td>' + docThumb(i.photo) + '</td><td>' + esc(i.remark || '') + '</td><td>' + esc(i.grn_no || '') + '</td><td>' + esc(inwardStage(i)) + '</td></tr>'; }).join('')
         : '<tr><td colspan="14" class="empty">No gate entries</td></tr>') + '</table></div>';
     const m = setMain(h);
+    if (U.form && edit && U.bt === 'RGP') rgpGateBind(m);
     onSeg(e => { if (e.target.dataset.seg === 'inwBt') { U.bt = e.detail; Object.assign(U, { ven: '', po: '', req: '', item: '' }); VIEWS.inward.render(); } });
     m.addEventListener('change', e => {
       const t = e.target;
@@ -775,7 +780,7 @@ function grnItemCands(pos, material) {
     if (norm(l.material) !== norm(material) || l.closed) return;
     const pen = poLinePending(p, l, k); if (pen <= 1e-9) return;
     const j = l.jc_no && jcBy(l.jc_no); const plan = (j && typeof mtPlanDate === 'function' && mtPlanDate(j)) || '';
-    const brw = !p.sample && typeof brwOnPo === 'function' && brwOnPo(p.no).some(b => norm(b.material) === norm(material) && brwLeft(b) > 1e-9);
+    const brw = !p.sample && !p.rgp && typeof brwOnPo === 'function' && brwOnPo(p.no).some(b => norm(b.material) === norm(material) && brwLeft(b) > 1e-9);
     out.push({ p, k, l, pen, plan, brw, gate: !!gateNo && norm(p.no) === gateNo });
   }));
   return out.sort((a, b) => (b.brw - a.brw) || (a.plan || '9999-99-99').localeCompare(b.plan || '9999-99-99') || (b.gate - a.gate) ||
@@ -805,12 +810,13 @@ function grnItemList(pos, rows) {
   }));
   return Array.from(m.values()).sort((a, b) => String(a.code).localeCompare(String(b.code)));
 }
-function grnItemDialog(pos, material, done) {
+function grnItemDialog(pos, material, done, fixInv) {
   const m = matBy(material) || {}; const cands = grnItemCands(pos, material); if (!cands.length) { flash('Nothing is pending for ' + esc(material) + '.', 'err'); return; }
   const pen = r3(cands.reduce((a, c) => a + c.pen, 0)); const uom = cands[0].l.uom || m.uom || '';
   const qc = grnIsQc(material); const Q = { result: '', photo: '', note: '' };
   const old = $('#grnDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'grnDlg'; d.className = 'dlg-back';
+  const fixed = fixInv != null; if (fixed) d._inv = String(fixInv);
   const split = () => {
     const inv = num(d._inv), recv = num(d._recv); const rows = String(d._recv || '') === '' ? [] : grnItemSplit(cands, inv, recv, '');
     const got = (c) => { const r = rows.find(x => x.po === c.p.id && x.i === c.k); return r ? Math.min(r.recv, c.pen) : 0; };
@@ -823,7 +829,7 @@ function grnItemDialog(pos, material, done) {
   };
   const draw = () => {
     d.innerHTML = '<div class="dlg" style="max-width:760px"><div class="dlg-h">' + esc(material) + ' — ' + esc(m.name || '') + '</div><table class="jckv"><tr><td class="k">Pending on POs</td><td class="v">' + qtyFmt(pen) + ' ' + esc(uom) + ' <span class="small muted">· ' + new Set(cands.map(c => c.p.id)).size + ' PO(s)</span></td></tr>' +
-      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" placeholder="Qty of this item on the vendor\'s invoice" value="' + esc(d._inv || '') + '"><div class="small muted">Enter the qty of this item exactly as written on the vendor\'s invoice.</div></td></tr>' +
+      '<tr><td class="k">Invoice Qty *</td><td class="v"><input data-gd="inv" type="number" min="0" step="1" placeholder="Qty of this item on the vendor\'s invoice" value="' + esc(d._inv || '') + '"' + (fixed ? ' readonly' : '') + '><div class="small muted">' + (fixed ? 'Qty entered at the gate for this RGP.' : 'Enter the qty of this item exactly as written on the vendor\'s invoice.') + '</div></td></tr>' +
       '<tr><td class="k">Received Qty *</td><td class="v"><input data-gd="recv" type="number" min="0" step="1" placeholder="Qty physically counted" value="' + esc(d._recv || '') + '"><div class="small muted">Count the material that actually arrived and enter that qty.</div></td></tr>' +
       (qc ? '<tr><td class="k">QC (' + esc(m.group || '') + ') *</td><td class="v"><label class="nowrap"><input type="radio" name="gdq" value="Match"' + (Q.result === 'Match' ? ' checked' : '') + '> Match</label> &nbsp; <label class="nowrap"><input type="radio" name="gdq" value="Mismatch"' + (Q.result === 'Mismatch' ? ' checked' : '') + '> Mismatch</label></td></tr>' +
         (Q.result === 'Match' ? '<tr><td class="k">Material Photo *</td><td class="v">' + attachBox('accept="image/*" data-gdph', Q.photo, 'Attach the material photo') + '<div class="small muted">Take one photo of the item placed next to its approved swatch, so both can be seen together, and upload it.</div></td></tr>' : '') +
@@ -832,7 +838,7 @@ function grnItemDialog(pos, material, done) {
       '<div class="dlg-f"><span id="gdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-gd-cancel>Cancel</button><button class="btn primary" data-gd-ok>Add</button></div></div>';
   };
   const keep = () => { const a = $('[data-gd="inv"]', d), b = $('[data-gd="recv"]', d), c = $('[data-gd="qcnote"]', d); if (a) d._inv = a.value; if (b) d._recv = b.value; if (c) Q.note = c.value; };
-  draw(); document.body.appendChild(d); $('[data-gd="inv"]', d).focus();
+  draw(); document.body.appendChild(d); $('[data-gd="' + (fixed ? 'recv' : 'inv') + '"]', d).focus();
   d.addEventListener('input', ev => { if (ev.target.dataset.gd === 'inv' || ev.target.dataset.gd === 'recv') { keep(); $('#gdSplit', d).innerHTML = split(); } });
   d.addEventListener('change', ev => {
     if (ev.target.name === 'gdq') { keep(); Q.result = ev.target.value; draw(); return; }
@@ -869,15 +875,15 @@ VIEWS.grn = {
     const iw = invs.find(i => i.id === U.inw) || null;
     const smp = !!(iw && inwNoPo(iw));
     const pos = iw && !smp ? grnPosFor(iw) : [];
-    const p = smp ? samplePo(iw) : null;
+    const p = smp ? noPoOf(iw) : null;
     const ipos = smp ? [p] : pos;   // the item's qty is shared over every open PO of the vendor
     const opt = (list, val, ph) => '<option value="">' + ph + '</option>' + list.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === val ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
     let h = '';
     if (edit) {
-      const items = iw ? grnItemList(ipos, U.rows) : [];
+      const items = iw ? grnItemList(ipos, U.rows).filter(x => !inwIsRgp(iw) || (iw.lines || []).some(l => norm(l.material) === norm(x.code))) : [];   // RGP: only what came back at the gate
       const left = [
         ['Vendor Name *', '<select id="grVen">' + opt(vendors.map(v => [v, v]), U.ven, vendors.length ? 'Select vendor…' : 'Nothing ready for GRN') + '</select>'],
-        ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + (i.po_no ? ' · ' + i.po_no : '') + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
+        ['Invoice No *', '<select id="grInv"' + (U.ven ? '' : ' disabled') + '>' + opt(invs.map(i => [i.id, i.bill_no + (i.po_no ? ' · ' + i.po_no : '') + ' · ' + fmtD(i.bill_date) + ' · Qty ' + qtyFmt(i.qty) + (inwIsRgp(i) ? ' · RGP ' + (i.rgp_no || '') : inwNoPo(i) ? ' · sample' : '')]), U.inw, U.ven ? 'Select invoice…' : '—') + '</select>'],
         ['Item *', '<select id="grItem"' + (iw ? '' : ' disabled') + '>' + opt(items.map(x => [x.code, x.code + ' — ' + ((matBy(x.code) || {}).name || '') + ' · pending ' + qtyFmt(x.pen) + (x.pos.size > 1 ? ' on ' + x.pos.size + ' POs' : '') + (grnIsQc(x.code) ? ' · QC' : '')]), '', iw ? (items.length ? 'Select item…' : (U.rows.length ? 'All pending items added' : 'Nothing pending on open POs')) : '—') + '</select>']
       ];
       const right = iw ? [['Gate Entry', esc(iw.no)], ['Invoice Qty', '<b>' + qtyFmt(iw.qty) + '</b>'], ['Invoice Date', fmtD(iw.bill_date)], ['Invoice Photo', docThumb(iw.photo)], ['Invoice Approved By', esc(iw.inv_by || '')]] : [];
@@ -914,7 +920,9 @@ VIEWS.grn = {
       const t = e.target;
       if (t.id === 'grVen') { Object.assign(U, { ven: t.value, po: '', inw: '', rows: [], why: '' }); VIEWS.grn.render(); }
       if (t.id === 'grInv') { Object.assign(U, { inw: t.value, po: '', rows: [], why: '' }); VIEWS.grn.render(); }
-      if (t.id === 'grItem' && t.value !== '') { const code = t.value; t.value = ''; grnItemDialog(ipos, code, rows => { U.rows.push(...rows); VIEWS.grn.render(); }); }
+      if (t.id === 'grItem' && t.value !== '') { const code = t.value; t.value = '';
+        const fix = inwIsRgp(iw) ? r3((iw.lines || []).filter(l => norm(l.material) === norm(code)).reduce((a, l) => a + num(l.inv_qty), 0)) : null;   // RGP: qty fixed at the gate
+        grnItemDialog(ipos, code, rows => { U.rows.push(...rows); VIEWS.grn.render(); }, fix); }
       const tr = t.closest && t.closest('tr[data-gr]');
       if (tr && t.dataset.grrej != null) { U.rows[+tr.dataset.gr].rej = Math.max(0, num(t.value)); VIEWS.grn.render(); }
     });
@@ -933,7 +941,7 @@ ACTIONS['grn-save'] = async el => {
   if (!iw || !invApproved(iw) || !inwardQcState(iw).ok) return bad('This invoice is not ready for GRN.');
   if (Store.all('grns').some(g => g.inward_id === iw.id)) return bad('This invoice already has a GRN.');
   const smp = inwNoPo(iw);
-  const poOf = r => smp ? samplePo(iw) : grnRowPo(r);
+  const poOf = r => smp ? noPoOf(iw) : grnRowPo(r);
   for (const r of U.rows) {
     const p = poOf(r);
     if (!p || !p.lines[r.i]) return bad('A line is missing — add the items again.');
@@ -958,7 +966,7 @@ ACTIONS['grn-save'] = async el => {
       const brands = Array.from(new Set(b.p.lines.filter(pl => norm(pl.material) === norm(x.material)).flatMap(pl => String(pl.brand || '').split(',').map(y => y.trim())).filter(Boolean)));
       return Object.assign(x, { qc: Object.assign({}, c.r.qc, { category: (matBy(x.material) || {}).group || '', brands, merchants: Array.from(new Set(brands.map(brandMerchant).filter(Boolean))), m_status: '' }) });
     }));
-    return Store.put('grns', { id: uid(), no, group: iw.id, part: n + 1, parts: byPo.length, hold, date: todayYmd(), at, inward_id: iw.id, inward_no: iw.no, po_id: b.p.id, po_no: b.p.no || '', vendor: iw.vendor, invoice: iw.bill_no, invoice_date: iw.bill_date, reject_reason: why, lines, by: ME.name, sample: smp || undefined });
+    return Store.put('grns', { id: uid(), no, group: iw.id, part: n + 1, parts: byPo.length, hold, date: todayYmd(), at, inward_id: iw.id, inward_no: iw.no, po_id: b.p.id, po_no: b.p.no || '', vendor: iw.vendor, invoice: iw.bill_no, invoice_date: iw.bill_date, reject_reason: why, lines, by: ME.name, sample: (smp && !inwIsRgp(iw)) || undefined, rgp: inwIsRgp(iw) || undefined, rgp_no: inwIsRgp(iw) ? iw.rgp_no : undefined });
   });
   iw.status = hold ? 'GRN Hold' : 'GRN Done'; Store.put('inwards', iw);
   const qcN = calc.filter(c => c.r.qc).length, misN = calc.filter(c => c.r.qc && c.r.qc.result === 'Mismatch').length, exN = calc.filter(c => c.excess > 0).length;

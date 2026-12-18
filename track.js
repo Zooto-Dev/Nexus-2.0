@@ -13,6 +13,7 @@ const PA_DEFS = [
   { k: 'issuance', l: 'Issuance', tat: { value: 2, unit: 'hours' }, grp: 'Store', next: 'Issuance Approval', can: () => can('store', 'edit') },
   { k: 'issue_approval', l: 'Issuance Approval', tat: { value: 1, unit: 'hours' }, grp: 'Store Incharge', next: 'Production', can: () => canApproveIssue() },
   { k: 'rfd_receive', l: 'RFD Receive', tat: { value: 6, unit: 'hours' }, grp: 'Dispatch', next: 'Dispatch', can: () => can('dispatch', 'edit') },
+  { k: 'rgp_return', l: 'RGP Return', tat: { value: 0, unit: 'days' }, grp: 'Store', next: 'GRN', can: () => can('store', 'edit') },
   { k: 'rtv', l: 'RTV (Return to Vendor)', tat: { value: 7, unit: 'days' }, grp: 'Store', next: 'Debit note / vendor collection', can: () => can('store', 'edit') }
 ];
 const paDef = k => PA_DEFS.find(d => d.k === k);
@@ -140,6 +141,15 @@ function paRows() {
     add('rfd_receive', { ref: (g.so ? g.so + ' · ' : '') + g.article + (g.colour ? ' · ' + g.colour : ''), party: qtyFmt(qty) + ' pairs · ' + fmtD(g.day), start, actual: all ? ts(last) : null,
       by: all ? (g.rows.find(x => x.received_at === last) || {}).received_by || '' : '', result: all ? 'Received' : '', owners: lastRcv ? [doerOfName(lastRcv.received_by)] : [] });
   });
+  // RGP Return: material sent out on an RGP must be back by its expected return date (that date is the plan);
+  // done when every item is received or the RGP is closed. Doer from Doer Setup, else PURNENDU.
+  if (typeof rgpAll === 'function') rgpAll().filter(r => r.verified_at && !(r.closed && !r.verified_at)).forEach(r => {
+    const pend = rgpPendAll(r); const done = r.closed || pend <= 1e-9;
+    const lastG = Store.all('grns').filter(g => g.po_id === r.id && !g.hold).sort((a, b) => String(a.released_at || a.at || '').localeCompare(String(b.released_at || b.at || ''))).pop();
+    add('rgp_return', { ref: r.no, party: r.vendor + ' · ' + (done ? 'all back' : 'pending ' + qtyFmt(pend)), start: ts(r.verified_at), plan: r.expected ? new Date(r.expected + 'T18:00:00') : null,
+      actual: done ? ts(r.closed ? r.closed_at : (lastG && (lastG.released_at || lastG.at))) : null, by: done ? (r.closed ? r.closed_by : (lastG && lastG.by)) || '' : '', result: r.closed ? 'Closed' : done ? 'Received' : '',
+      owners: [autoDoer('rgp_return', 'PURNENDU')] });
+  });
   // planned / status / delay
   const cal = calInfo(); const now = new Date();
   R.forEach(r => {
@@ -191,7 +201,7 @@ VIEWS.planactual = {
     });
   }
 };
-const PA_START = { rtv: 'GRN saved with rejected qty', po_raise: 'Job card created', po_approval: 'PO saved', inward: 'PO approved (plan = PO expected date)', invoice: 'Gate entry saved', qc: 'Invoice approved', swatch: 'QC mismatch', grn: 'Invoice, QC and swatch cleared', excess: 'GRN saved with excess', issuance: 'Requisition slip created', issue_approval: 'Items sent for issue approval', rfd_receive: 'Production handed over RFD' };
+const PA_START = { rtv: 'GRN saved with rejected qty', po_raise: 'Job card created', po_approval: 'PO saved', inward: 'PO approved (plan = PO expected date)', invoice: 'Gate entry saved', qc: 'Invoice approved', swatch: 'QC mismatch', grn: 'Invoice, QC and swatch cleared', excess: 'GRN saved with excess', issuance: 'Requisition slip created', issue_approval: 'Items sent for issue approval', rfd_receive: 'Production handed over RFD', rgp_return: 'RGP verified at the gate (plan = expected return date)' };
 ACTIONS['pa-tab'] = el => { PAX_UI.tab = el.dataset.t; VIEWS.planactual.render(); };
 ACTIONS['pa-csv'] = () => downloadCsv('plan-vs-actual-' + todayYmd() + '.csv', [['Activity', 'Reference', 'Party', 'Responsible', 'Start', 'Planned', 'Actual', 'Status', 'Delay (min)', 'Done By', 'Result']].concat((VIEWS.planactual.rows || []).map(r => [r.act, r.ref, r.party, paDef(r.k).grp, fmtDT(r.start), fmtDT(r.planned), r.actual ? fmtDT(r.actual) : '', r.status, r.delay || 0, r.by || '', r.result || ''])));
 
