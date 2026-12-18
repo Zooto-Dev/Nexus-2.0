@@ -120,6 +120,9 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
         r.poOrdered += num(l.qty); r.poReceived += recvOf(p, l, i); if (!r.poNos.includes(p.no)) r.poNos.push(p.no);
       }));
       let gap = r3(Math.max(0, r.needRest - r.resEff - num(r.owed)));
+      // a short-closed PO balance is written off: it is not ordered again for this job card
+      r.closedQty = r3(pos.reduce((a, p) => a + (p.lines || []).reduce((b, l) => b + (l.closed && norm(l.material) === k && norm(l.jc_no || '') === norm(r.jc) ? num(l.closed_qty) : 0), 0), 0));
+      gap = r3(Math.max(0, gap - r.closedQty));
       L.filter(x => x.jc === norm(r.jc)).forEach(x => { const t = Math.min(x.left, gap); if (t > 1e-9) { x.left = r3(x.left - t); gap = r3(gap - t); r.transit += t; if (!x.appr) { r.transitPend += t; if (!r.pendNos.includes(x.p.no)) r.pendNos.push(x.p.no); } else if (!r.transitDue || (x.exp && x.exp < r.transitDue)) r.transitDue = x.exp; } });
       r.gap = gap;
     });

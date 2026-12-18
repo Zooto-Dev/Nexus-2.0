@@ -560,7 +560,7 @@ function poJcDraw() {
       '<td>' + (L.brand ? esc(L.brand) : '<input data-jbrand list="dlBrandPo" style="width:120px" value="' + esc((PO_UI.ed[L.key] || {}).brand || '') + '">') + '</td>' +
       '<td class="num">' + poRateCell(L.r.material) + '</td><td class="num">' + esc(gst) + '</td>' +
       '<td><input data-jrem value="' + esc(rem) + '"></td>' +
-      '<td class="num"><b>' + qtyFmt(L.qty) + '</b>' + '<div><a class="small" data-act="po-moq" data-m="' + esc(L.r.material) + '">' + (L.moq ? 'MOQ ✎' : 'MOQ') + '</a></div>' + '</td>' +
+      '<td class="num"><b>' + qtyFmt(L.qty) + '</b></td>' +   /* no MOQ: a PO never orders more than the requirement */
       '<td class="num">' + money(a2) + '</td><td class="num">' + money(g2) + '</td></tr>' +
       (PO_UI.moqOpen === L.r.material ? '<tr class="inline-form"><td colspan="14"><div class="row">' +
         '<span class="small">Net requirement <b>' + qtyFmt(L.r.net) + ' ' + esc(L.m.uom || '') + '</b></span>' +
@@ -583,8 +583,8 @@ document.addEventListener('input', e => {
   else return;
   clearTimeout(PO_UI.dt); PO_UI.dt = setTimeout(() => { const pos = e.target.selectionStart; const sel = '[data-key="' + k + '"] ' + (e.target.dataset.jrate != null ? '[data-jrate]' : '[data-jgst]'); poJcDraw(); const x = $(sel); if (x) { x.focus(); try { x.setSelectionRange(pos, pos); } catch (err) {} } }, 400);
 });
-ACTIONS['po-moq'] = el => { PO_UI.moqOpen = PO_UI.moqOpen === el.dataset.m ? null : el.dataset.m; poJcDraw(); const i = $('#moqQty'); if (i) i.focus(); };
-ACTIONS['po-moq-set'] = el => {
+ACTIONS['po-moq'] = el => { return; PO_UI.moqOpen = PO_UI.moqOpen === el.dataset.m ? null : el.dataset.m; poJcDraw(); const i = $('#moqQty'); if (i) i.focus(); };
+ACTIONS['po-moq-set'] = el => { flash('MOQ is switched off — a PO orders only the net requirement.', 'err'); return;
   const r = (PO_UI.net || []).find(x => x.material === el.dataset.m); if (!r) return;
   const q = qWhole($('#moqQty').value); const why = $('#moqWhy').value.trim();
   if (!why) { flash('Reason is required for an MOQ order.', 'err'); return; }
@@ -781,11 +781,14 @@ ACTIONS['po-close'] = el => {
   const owe = typeof brwPoBlock === 'function' ? brwPoBlock(p) : '';
   if (owe && !isAdminRole()) { flash('This PO has to pay a borrow back — ' + owe + '. Only a Super Admin can short close it.', 'err'); return; }
   const open = p.lines.map((l, k) => ({ l, k, pen: poLinePending(p, l, k) })).filter(x => x.pen > 0);
+  // only a small balance may be written off: 1% of the line's PO qty at most
+  const big = open.filter(x => x.pen > num(x.l.qty) * 0.01 + 1e-9);
+  if (big.length) { flash('Short close is allowed only when the pending qty is 1% of the PO qty or less. Still pending: ' + big.map(x => esc(x.l.material) + (x.l.jc_no ? ' (' + esc(x.l.jc_no) + ')' : '') + ' ' + qtyFmt(x.pen) + ' of ' + qtyFmt(x.l.qty) + ' (' + Math.round(x.pen * 1000 / Math.max(1, num(x.l.qty))) / 10 + '%)').join(', ') + '.', 'err'); return; }
   formDialog('Short close ' + p.no + ' · ' + p.vendor, [{ k: 'what', l: 'Closing', type: 'static', value: open.map(x => x.l.material + ' ' + qtyFmt(x.pen) + ' ' + (x.l.uom || '')).join(', ') }, { k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Short close', v => {
     open.forEach(x => { x.l.closed = true; x.l.closed_qty = x.pen; x.l.closed_by = ME.name; x.l.closed_at = nowIso(); x.l.closed_why = v.why; });
     Store.put('purchase_orders', p); audit('po.short_close', p.no, open.map(x => x.l.material + ' −' + qtyFmt(x.pen)).join(', ') + ' · ' + v.why);
     if (owe && typeof brwBreakOnPo === 'function') brwBreakOnPo(p, 'PO short closed: ' + v.why);
-    flash(esc(p.no) + ' short closed — the balance can be ordered again.'); VIEWS.po.render();
+    flash(esc(p.no) + ' short closed — the closed qty will not be ordered again.'); VIEWS.po.render();
   });
 };
 
@@ -969,10 +972,10 @@ function jcfBomRow(l) {
       : '<td><input data-b="mat" list="dlMatJc" value="' + esc(m.name || l.material || '') + '"></td>') + '<td class="c muted" data-b-code>' + esc(l.material || '') + '</td><td class="c muted" data-b-uom>' + esc(l.uom || m.uom || '') + '</td>' +
     '<td><input data-b="norms" type="number" min="0" step="any" class="right" value="' + esc(l.norms || l.qty || '') + '"></td><td class="c" data-b-req>0</td><td class="c" data-b-free></td><td>' + vendorSel('data-b="supplier"', l.supplier || '') + '</td><td class="c"><a data-act="jcf-bom-del" title="Remove">×</a></td></tr>';
 }
-// +2% extra on the TOTAL (rounded up once), shared over the sizes by largest remainder — not rounded up per size
+// required qty = the order qty itself (no extra), shared over the sizes as entered
 function jcExtraSplit(acts) {
-  const tot = acts.reduce((a, v) => a + Math.max(0, num(v)), 0); const want = Math.ceil(tot * 1.02 - 1e-9);
-  const raw = acts.map(v => Math.max(0, num(v)) * 1.02); const base = raw.map(v => Math.floor(v + 1e-9)); let left = want - base.reduce((a, v) => a + v, 0);
+  const tot = acts.reduce((a, v) => a + Math.max(0, num(v)), 0); const want = Math.ceil(tot - 1e-9);
+  const raw = acts.map(v => Math.max(0, num(v))); const base = raw.map(v => Math.floor(v + 1e-9)); let left = want - base.reduce((a, v) => a + v, 0);
   raw.map((v, i) => ({ i, f: v - base[i] })).filter(x => acts[x.i] > 0).sort((a, b) => b.f - a.f).forEach(x => { if (left > 0) { base[x.i] += 1; left--; } });
   return base.map((v, i) => acts[i] > 0 ? v : 0);
 }
@@ -1032,7 +1035,7 @@ function jcfExpandAll() {
   });
   return n;
 }
-// the size rows as they stand, each with its own +2% quantity
+// the size rows as they stand, each with its own quantity
 function jcfSizeNow() {
   const rows = $$('#jfSizes tr[data-szrow]');
   const exs = jcExtraSplit(rows.map(tr => num($('[data-sz="act"]', tr).value)));
@@ -1194,7 +1197,7 @@ ACTIONS['jc-save'] = () => {
   pptJcMail(j);   // the job card PDF and the packaging PPT go to the brand merchant together
   JC_UI.form = false; JCF = null;
   const full = lines.filter(l => num(l.reserved) + 1e-9 >= num(l.required)).length, part = lines.filter(l => num(l.reserved) > 1e-9 && num(l.reserved) + 1e-9 < num(l.required)).length;
-  flash(esc(j.no) + ' created — ' + lines.length + ' items (extra +2%). Reserved from stock: ' + full + ' in full, ' + part + ' in part, ' + (lines.length - full - part) + ' nothing (to order).' + (bomNote ? ' ' + bomNote : ''));
+  flash(esc(j.no) + ' created — ' + lines.length + ' items. Reserved from stock: ' + full + ' in full, ' + part + ' in part, ' + (lines.length - full - part) + ' nothing (to order).' + (bomNote ? ' ' + bomNote : ''));
   VIEWS.jobcards.render();
 };
 /* An item changed or added on the job card goes onto the article's approved BOM at once, so the next job card
@@ -1225,7 +1228,7 @@ ACTIONS['jc-close'] = el => { const j = Store.get('job_cards', el.dataset.id); i
 // Job Card Correction: change a saved job card — add / remove an item, change norms, supplier, process, section,
 // category or the remark. Saved at once; every change is logged (old → new) with the reason, by whom and when.
 const JCC_UI = { id: '' };
-function jcExt(j) { const e = (j.sizes || []).reduce((a, x) => a + num(x.extra), 0); return e || Math.ceil(num(j.qty) * 1.02); }
+function jcExt(j) { const e = (j.sizes || []).reduce((a, x) => a + num(x.extra), 0); return e || Math.ceil(num(j.qty)); }
 function jccRow(l, oi, j) {
   l = l || {}; const m = matBy(l.material) || {};
   const iss = j && l.material ? issuedToJc(j.no, l.material) : 0;
@@ -1958,7 +1961,7 @@ function reqJcRows(jc, proc) {
 }
 const reqProcs = () => { const j = REQ_UI.method === 'jc' && REQ_UI.jc ? jcBy(REQ_UI.jc) : null; const fromJc = j ? Array.from(new Set((j.lines || []).map(l => String(l.process || '').trim()).filter(Boolean))) : []; return fromJc.length ? fromJc : optList('process'); };
 const reqPR = () => '<label>Process *<select id="nrProc">' + selOpts(reqProcs(), REQ_UI.process || '') + '</select></label>';
-const reqLP = () => '<label>Line *<select id="nrLine">' + selOpts(optList('prod_line'), REQ_UI.line || '') + '</select></label><label>Picker Name *<select id="nrPick">' + selOpts(optList('picker'), REQ_UI.picker || '') + '</select></label>';
+const reqLP = () => '<label>Line *<select id="nrLine">' + selOpts(optList('prod_line'), REQ_UI.line || '') + '</select></label><label>Picker Name *<input id="nrPick" autocomplete="off" placeholder="Type the picker name" value="' + esc(REQ_UI.picker || '') + '"></label>';   // typed by hand
 const consumables = () => Store.all('materials').filter(m => /consumable/i.test(m.group || '')).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 function reqCoverage(reqQty, stock) { return stock >= reqQty ? '<span class="st Done">Covered</span>' : stock > 0 ? '<span class="st Pending">' + qtyFmt(stock) + ' only</span>' : '<span class="st Late">No stock</span>'; }
 VIEWS.requisition = {
@@ -2013,9 +2016,9 @@ ACTIONS['req-save'] = () => {
   const stale = staleReqs();
   if (stale.length && !canApprove()) { msg(esc(stale[0].no) + ' has been pending for 24h — Store must issue or reject it first.'); return; }
   const lines = []; let bad = '';
-  U.line = $('#nrLine').value; U.picker = $('#nrPick').value; U.process = $('#nrProc').value;
+  U.line = $('#nrLine').value; U.picker = String($('#nrPick').value || '').trim(); U.process = $('#nrProc').value;
   if (!U.process) { msg('Select the Process.'); return; }
-  if (!U.line || !U.picker) { msg('Select Line and Picker Name.'); return; }
+  if (!U.line || !U.picker) { msg('Select the Line and type the Picker Name.'); return; }
   if (U.method === 'jc') {
     if (!jcBy(U.jc)) { msg('Select a Job Card.'); return; }
     if (typeof kitOf === 'function' && U.process && kitOf(U.jc, U.process)) { msg('This process has kit ' + esc(kitOf(U.jc, U.process).no) + ' — BOM items go out with the kit, not on a requisition slip.'); return; }

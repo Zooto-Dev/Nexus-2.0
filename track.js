@@ -12,6 +12,7 @@ const PA_DEFS = [
   { k: 'excess', l: 'Excess Approval', tat: { value: 8, unit: 'hours' }, grp: 'CEO', next: 'GRN report / stock', can: () => canApproveExcess() },
   { k: 'issuance', l: 'Issuance', tat: { value: 2, unit: 'hours' }, grp: 'Store', next: 'Issuance Approval', can: () => can('store', 'edit') },
   { k: 'issue_approval', l: 'Issuance Approval', tat: { value: 1, unit: 'hours' }, grp: 'Store Incharge', next: 'Production', can: () => canApproveIssue() },
+  { k: 'rfd_receive', l: 'RFD Receive', tat: { value: 6, unit: 'hours' }, grp: 'Dispatch', next: 'Dispatch', can: () => can('dispatch', 'edit') },
   { k: 'rtv', l: 'RTV (Return to Vendor)', tat: { value: 7, unit: 'days' }, grp: 'Store', next: 'Debit note / vendor collection', can: () => can('store', 'edit') }
 ];
 const paDef = k => PA_DEFS.find(d => d.k === k);
@@ -124,6 +125,21 @@ function paRows() {
     while (need > 1e-9 && q.length) { const x = q[0]; const take = Math.min(need, x.qty); need -= take; x.qty -= take; last = x; if (x.qty <= 1e-9) q.shift(); }
     add('rtv', { ref: g.no + ' · ' + l.material, party: g.vendor, start: ts(g.at || g.date), actual: need <= 1e-9 && last ? ts(last.at) : null, by: need <= 1e-9 && last ? last.by : '', result: need <= 1e-9 && last ? last.no : '' });
   }));
+  // RFD Receive: Production hands over ready pairs (RFD Handover); Dispatch must press Receive within 6 hours.
+  // One task per handover (sales order + article + colour + day); done when every row of it is received.
+  const rfdG = new Map();
+  Store.all('rfd_receipts').filter(x => num(x.rfd_qty) > 0).forEach(x => {
+    const day = x.date || String(x.created_at || '').slice(0, 10); const key = [x.so || x.jc_no || '', x.article || '', x.colour || '', day].join('|');
+    const g = rfdG.get(key) || { rows: [], so: x.so || x.jc_no || '', article: x.article || '', colour: x.colour || '', day }; g.rows.push(x); rfdG.set(key, g);
+  });
+  const lastRcv = Store.all('rfd_receipts').filter(x => x.received && x.received_by).sort((a, b) => String(b.received_at || '').localeCompare(String(a.received_at || '')))[0];
+  rfdG.forEach(g => {
+    const start = g.rows.map(x => x.created_at || (x.date ? x.date + 'T09:00:00' : '')).filter(Boolean).map(x => new Date(x)).sort((a, b) => a - b)[0] || null;
+    const all = g.rows.every(x => x.received); const last = all ? g.rows.map(x => x.received_at).filter(Boolean).sort().pop() : '';
+    const qty = r3(g.rows.reduce((a, x) => a + num(x.rfd_qty), 0));
+    add('rfd_receive', { ref: (g.so ? g.so + ' · ' : '') + g.article + (g.colour ? ' · ' + g.colour : ''), party: qtyFmt(qty) + ' pairs · ' + fmtD(g.day), start, actual: all ? ts(last) : null,
+      by: all ? (g.rows.find(x => x.received_at === last) || {}).received_by || '' : '', result: all ? 'Received' : '', owners: lastRcv ? [doerOfName(lastRcv.received_by)] : [] });
+  });
   // planned / status / delay
   const cal = calInfo(); const now = new Date();
   R.forEach(r => {
@@ -175,7 +191,7 @@ VIEWS.planactual = {
     });
   }
 };
-const PA_START = { rtv: 'GRN saved with rejected qty', po_raise: 'Job card created', po_approval: 'PO saved', inward: 'PO approved (plan = PO expected date)', invoice: 'Gate entry saved', qc: 'Invoice approved', swatch: 'QC mismatch', grn: 'Invoice, QC and swatch cleared', excess: 'GRN saved with excess', issuance: 'Requisition slip created', issue_approval: 'Items sent for issue approval' };
+const PA_START = { rtv: 'GRN saved with rejected qty', po_raise: 'Job card created', po_approval: 'PO saved', inward: 'PO approved (plan = PO expected date)', invoice: 'Gate entry saved', qc: 'Invoice approved', swatch: 'QC mismatch', grn: 'Invoice, QC and swatch cleared', excess: 'GRN saved with excess', issuance: 'Requisition slip created', issue_approval: 'Items sent for issue approval', rfd_receive: 'Production handed over RFD' };
 ACTIONS['pa-tab'] = el => { PAX_UI.tab = el.dataset.t; VIEWS.planactual.render(); };
 ACTIONS['pa-csv'] = () => downloadCsv('plan-vs-actual-' + todayYmd() + '.csv', [['Activity', 'Reference', 'Party', 'Responsible', 'Start', 'Planned', 'Actual', 'Status', 'Delay (min)', 'Done By', 'Result']].concat((VIEWS.planactual.rows || []).map(r => [r.act, r.ref, r.party, paDef(r.k).grp, fmtDT(r.start), fmtDT(r.planned), r.actual ? fmtDT(r.actual) : '', r.status, r.delay || 0, r.by || '', r.result || ''])));
 

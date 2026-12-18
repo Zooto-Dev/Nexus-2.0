@@ -7,7 +7,7 @@
    spaces, so a spelling difference in case or spacing does not split a group. */
 'use strict';
 
-const DT_UI = { tab: 'RFD', q: '', from: '', to: '' };
+const DT_UI = { tab: 'RFD', q: '', from: '', to: '', logFrom: '', logTo: '' };
 const rfAll = () => Store.all('rfd_receipts').filter(r => !r.cancelled);
 const deAll = () => Store.all('dispatch_entries').filter(r => !r.cancelled);
 const DT_DOCS = ['LR / GR', 'E-Way Bill', 'AWB', 'Delivery Challan', 'Other'];
@@ -317,7 +317,7 @@ function dtBillsDialog(k) {
   const go = d.querySelector('[data-go]'); if (go) go.addEventListener('click', () => { d.remove(); dtDispatchDialog(k); });
 }
 /* ---- Dispatch report flow: + Dispatch makes a numbered Dispatch Report (PDF) for the pairs leaving, mails it to
-   the accounts person chosen, with the CEO, the brand's merchant and the sender in CC, and gives that person the
+   the accounts person chosen, with the brand's merchant and the sender in CC (not the CEO), and gives that person the
    task "Make invoice for <report>". When that task is done, the dispatch person chosen gets "Please fill the
    pending details"; opening it brings up the invoice and transport form, and saving it closes the task. ---- */
 const drAll = () => Store.all('dispatch_reports').filter(r => !r.cancelled);
@@ -338,8 +338,8 @@ function dtDispatchDialog(k) {
   const g = dtBook().G.get(k); if (!g) return;
   const L = Array.from(g.sizes.values()).sort((a, b) => dtSizeOrder(a.size, b.size));
   const merch = typeof brandPeople === 'function' ? dtUserByName(brandPeople(g.brand).merchant) : null;
-  const ceo = dtCeo();
-  const ccNames = [ceo && ceo.name, merch && merch.name, ME && ME.name].filter(Boolean);
+  const ceo = null;   // the CEO is not copied on dispatch reports
+  const ccNames = [merch && merch.name, ME && ME.name].filter(Boolean);
   const f = (label, html) => '<label class="dt-f"><span>' + label + '</span>' + html + '</label>';
   const body = '<div class="dt-form">' +
     f('Dispatch Date *', '<input type="date" data-k="date" value="' + todayYmd() + '">') +
@@ -374,6 +374,7 @@ function dtDispatchDialog(k) {
     dtPref('invoice_by', inv.id); dtPref('details_by', det.id);
     const rep = dtMakeReport(g, qty, v, inv, det, merch, ceo);
     d.remove(); DT_BOOK = null; VIEWS.rfd.render();
+    dtPrintReport(rep, true);   // the report opens straight away in the popup
     flash('Dispatch Report ' + esc(rep.no) + ' created — ' + qtyFmt(rep.total) + ' pairs. Mailing it to ' + esc(inv.name) + '…');
     await dtMailReport(rep);
   });
@@ -422,14 +423,14 @@ async function dtReportPdf(r) {
     return uri.slice(uri.indexOf('base64,') + 7);
   } finally { box.remove(); }
 }
-function dtPrintReport(r) {
+function dtPrintReport(r, noPrint) {
   const w = nxDocWin(); if (!w) { flash('Allow pop-ups to print the report.', 'err'); return; }
-  w.document.write('<html><head><title>' + esc(r.no) + '</title><style>@media print{body{margin:0}}</style></head><body style="margin:0;background:#fff">' + dtReportHtml(r) + '<script>setTimeout(function(){window.print()},300)</' + 'script></body></html>');
+  w.document.write('<html><head><title>' + esc(r.no) + '</title><style>@media print{body{margin:0}}</style></head><body style="margin:0;background:#fff">' + dtReportHtml(r) + (noPrint ? '' : '<script>setTimeout(function(){window.print()},300)</' + 'script>') + '</body></html>');
   w.document.close();
 }
 async function dtMailReport(r, resend) {
   const inv = dtUser(r.invoice_by_id) || dtUserByName(r.invoice_by); const to = inv && dtRealMail(inv.email) ? String(inv.email).trim() : '';
-  const ccU = [dtCeo(), dtUserByName(r.merchant), ME && (dtUser(ME.id) || ME)].filter(Boolean);
+  const ccU = [dtUserByName(r.merchant), ME && (dtUser(ME.id) || ME)].filter(Boolean);   // not the CEO
   const cc = Array.from(new Set(ccU.map(u => String(u.email || '').trim().toLowerCase()).filter(e => dtRealMail(e) && e !== to.toLowerCase()))).join(',');
   const sizes = r.sizes.map(s => (s.size || '—') + ': ' + qtyFmt(s.qty)).join(', ');
   const body = 'Dear ' + (r.invoice_by || 'Sir / Madam') + ',\n\n' +
@@ -521,6 +522,24 @@ function dtBarChart(days) {
   return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Pairs dispatched per day, last 14 days" style="max-height:220px;display:block">' +
     '<line x1="' + pad + '" x2="' + W + '" y1="' + (H - 20) + '" y2="' + (H - 20) + '" stroke="var(--line)"></line>' + bars + '</svg>';
 }
+// every dispatch in a date range, day by day and in the order it was entered: what left, when, on which report and invoice
+function dtLogHtml() {
+  const to = DT_UI.logTo || todayYmd(); const from = DT_UI.logFrom || ymdOf(new Date(new Date(to + 'T00:00:00').getTime() - 29 * 864e5));
+  const L = deAll().filter(r => (r.date || '') >= from && (r.date || '') <= to)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const days = []; L.forEach(r => { let d = days[days.length - 1]; if (!d || d.date !== r.date) days.push(d = { date: r.date, rows: [] }); d.rows.push(r); });
+  const tot = r3(L.reduce((a, r) => a + num(r.qty), 0));
+  const tm = r => r.created_at ? new Date(r.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
+  const trn = r => [r.doc_type && r.doc_no ? r.doc_type + ' ' + r.doc_no : '', r.transporter, r.vehicle, r.destination].filter(Boolean).join(' · ');
+  return '<div class="dt-card"><div class="dt-ch" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">Dispatch log — date and time wise<span class="grow"></span>' +
+    '<label class="small">From <input type="date" id="dtLogFrom" value="' + esc(from) + '"></label><label class="small">To <input type="date" id="dtLogTo" value="' + esc(to) + '"></label></div>' +
+    '<div class="dt-ts" style="margin-bottom:6px">' + L.length + ' line(s) · <b>' + qtyFmt(tot) + '</b> pairs from ' + esc(fmtD(from)) + ' to ' + esc(fmtD(to)) + '</div>' +
+    (L.length ? '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Date</th><th>Entered at</th><th>Report No</th><th>Brand</th><th>Sales Order</th><th>Article</th><th>Colour</th><th>Size</th><th class="num">Pairs</th><th>Invoice No</th><th>Transport</th></tr>' +
+      days.map(d => d.rows.map((r, i) => '<tr' + (i === 0 ? ' class="bomfirst"' : '') + '><td class="nowrap">' + (i === 0 ? '<b>' + esc(fmtD(d.date)) + '</b>' : '') + '</td><td class="nowrap">' + esc(tm(r)) + '</td><td>' + esc(r.report_no || '') + '</td><td>' + esc(r.brand || '') + '</td><td>' + esc(r.so || '') + '</td><td>' + esc(r.article || '') + '</td><td>' + esc(r.colour || '') + '</td><td>' + esc(r.size || '—') + '</td><td class="num">' + qtyFmt(r.qty) + '</td><td>' + esc(r.invoice_no || '') + '</td><td>' + esc(trn(r)) + '</td></tr>').join('') +
+        '<tr class="tt"><td colspan="8"><b>Total ' + esc(fmtD(d.date)) + '</b></td><td class="num"><b>' + qtyFmt(r3(d.rows.reduce((a, r) => a + num(r.qty), 0))) + '</b></td><td colspan="2"></td></tr>').join('') +
+      '<tr class="tt"><td colspan="8"><b>Grand total</b></td><td class="num"><b>' + qtyFmt(tot) + '</b></td><td colspan="2"></td></tr></table></div>'
+      : '<div class="empty small">No dispatch between these dates.</div>') + '</div>';
+}
 function dashHtml() {
   const { G } = dtBookC(); const L = Array.from(G.values());
   const sum = f => r3(L.reduce((s, g) => s + num(f(g)), 0));
@@ -553,7 +572,7 @@ function dashHtml() {
       '<div class="dt-card"><div class="dt-ch">Progress</div>' + bar('RFD received of order qty', rfd, order, qtyFmt(rfd) + ' of ' + qtyFmt(order) + ' pairs') + bar('Dispatched of RFD received', disp, rfd, qtyFmt(disp) + ' of ' + qtyFmt(rfd) + ' pairs') +
         '<div class="dt-ch" style="margin-top:14px">RFD stock waiting, by age</div><div class="dt-ages">' + ages.map(a => '<div class="dt-age ' + a.c + '"><div class="dt-tl">' + a.l + '</div><div class="dt-tv">' + qtyFmt(a.q) + '</div><div class="dt-ts">' + a.n + ' group(s)</div></div>').join('') + '</div></div>' +
       '<div class="dt-card"><div class="dt-ch">Pairs dispatched per day — last 14 days</div>' + dtBarChart(days) + '<div class="dt-ts">Hover a bar for the day and pairs. Total ' + qtyFmt(r3(days.reduce((s, d) => s + d.q, 0))) + ' pairs.</div></div>' +
-    '</div>' +
+    '</div>' + dtLogHtml() +
     '<div class="dt-card"><div class="dt-ch">By brand</div>' + (BR.length ? '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Brand</th><th class="num">Order</th><th class="num">RFD</th><th class="num">Dispatched</th><th class="num">Waiting</th><th class="num">Open groups</th><th style="width:28%">Dispatched of RFD</th></tr>' +
       BR.map(b => '<tr><td><b>' + esc(b.brand) + '</b></td><td class="num">' + qtyFmt(r3(b.order)) + '</td><td class="num">' + qtyFmt(r3(b.rfd)) + '</td><td class="num">' + qtyFmt(r3(b.disp)) + '</td><td class="num">' + qtyFmt(r3(b.rfd - b.disp)) + '</td><td class="num">' + b.open + '</td><td><div class="dt-pb sm"><i style="width:' + pct(b.disp, b.rfd) + '%"></i></div><span class="dt-ts">' + pct(b.disp, b.rfd) + '%</span></td></tr>').join('') + '</table></div>' : '<div class="small muted">No data yet</div>') + '</div>' +
     '<div class="dt-row">' +
@@ -609,6 +628,8 @@ VIEWS.rfd = {
       const rd = e.target.closest('[data-drd]'); if (rd) { dtDetailsDialog(rd.dataset.drd); return; }
       const gr = e.target.closest('[data-dtg]'); if (gr) { dtSizeDialog(gr.dataset.dtg); return; } const b = e.target.closest('[data-dtt]'); if (!b) return; dtFlush(); DT_UI.tab = b.dataset.dtt; VIEWS.rfd.render(); });
     m.addEventListener('change', e => {
+      if (e.target.id === 'dtLogFrom') { DT_UI.logFrom = e.target.value; VIEWS.rfd.render(); return; }
+      if (e.target.id === 'dtLogTo') { DT_UI.logTo = e.target.value; VIEWS.rfd.render(); return; }
       if (e.target.id === 'dtFrom') { DT_UI.from = e.target.value; VIEWS.rfd.render(); }
       else if (e.target.id === 'dtTo') { DT_UI.to = e.target.value; VIEWS.rfd.render(); }
     });

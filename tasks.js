@@ -5,8 +5,8 @@
 /* ================= Nexus activity doers ================= */
 // settings().act_doer[k] = [{ doer, field: '', value: '' }]: one doer per activity (Operations > Task Tracker > Doer Setup).
 // Swatch Approval always goes to the merchant of the brand (CDB), never to a fixed person.
-const ACT_LINK = { po_raise: 'po', po_approval: 'poapproval', inward: 'inward', invoice: 'invapproval', qc: 'swatchmatch', swatch: 'swatch', grn: 'grn', excess: 'excessapproval', issuance: 'issuance', issue_approval: 'issuance', rtv: 'rtv' };
-const ACT_FIELD = { po_raise: 'brand', po_approval: 'vendor', inward: 'vendor', invoice: 'vendor', qc: 'vendor', swatch: 'vendor', grn: 'vendor', excess: 'vendor', issuance: '', issue_approval: '', rtv: 'vendor' };
+const ACT_LINK = { po_raise: 'po', po_approval: 'poapproval', inward: 'inward', invoice: 'invapproval', qc: 'swatchmatch', swatch: 'swatch', grn: 'grn', excess: 'excessapproval', issuance: 'issuance', issue_approval: 'issuance', rfd_receive: 'rfd', rtv: 'rtv' };
+const ACT_FIELD = { po_raise: 'brand', po_approval: 'vendor', inward: 'vendor', invoice: 'vendor', qc: 'vendor', swatch: 'vendor', grn: 'vendor', excess: 'vendor', issuance: '', issue_approval: '', rfd_receive: '', rtv: 'vendor' };
 function actRules(k) { return ((settings().act_doer || {})[k] || []).filter(r => r.doer); }
 function actDoer(r) {
   if (r.amend && (r.owners || []).length && r.owners[0]) return String(r.owners[0]).toUpperCase();
