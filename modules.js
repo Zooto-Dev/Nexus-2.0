@@ -779,7 +779,8 @@ ACTIONS['po-close'] = el => {
   const p = Store.get('purchase_orders', el.dataset.id); if (!p || poStatus(p) !== 'Partial') return;
   if (pendingInwardOf(p.no)) { flash('A gate entry is waiting on this PO — finish it first.', 'err'); return; }
   const owe = typeof brwPoBlock === 'function' ? brwPoBlock(p) : '';
-  if (owe && !isAdminRole()) { flash('This PO has to pay a borrow back — ' + owe + '. Only a Super Admin can short close it.', 'err'); return; }
+  // material borrowed against this PO has to come back to the lender, so it can never be short closed
+  if (owe) { flash('This PO cannot be short closed — material was borrowed against it and has to come back: ' + esc(owe) + '.', 'err'); return; }
   const open = p.lines.map((l, k) => ({ l, k, pen: poLinePending(p, l, k) })).filter(x => x.pen > 0);
   // only a small balance may be written off: 1% of the line's PO qty at most
   const big = open.filter(x => x.pen > num(x.l.qty) * 0.01 + 1e-9);
@@ -787,7 +788,6 @@ ACTIONS['po-close'] = el => {
   formDialog('Short close ' + p.no + ' · ' + p.vendor, [{ k: 'what', l: 'Closing', type: 'static', value: open.map(x => x.l.material + ' ' + qtyFmt(x.pen) + ' ' + (x.l.uom || '')).join(', ') }, { k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Short close', v => {
     open.forEach(x => { x.l.closed = true; x.l.closed_qty = x.pen; x.l.closed_by = ME.name; x.l.closed_at = nowIso(); x.l.closed_why = v.why; });
     Store.put('purchase_orders', p); audit('po.short_close', p.no, open.map(x => x.l.material + ' −' + qtyFmt(x.pen)).join(', ') + ' · ' + v.why);
-    if (owe && typeof brwBreakOnPo === 'function') brwBreakOnPo(p, 'PO short closed: ' + v.why);
     flash(esc(p.no) + ' short closed — the closed qty will not be ordered again.'); VIEWS.po.render();
   });
 };
