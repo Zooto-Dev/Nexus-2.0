@@ -764,10 +764,10 @@ ACTIONS['po-cancel'] = el => {
   const st = poStatus(p); if (!(st === 'Open' || st === 'Pending Approval' || st === 'Amend')) { flash('A PO with receipts cannot be cancelled — short close it instead.', 'err'); return; }
   if (pendingInwardOf(p.no)) { flash('A gate entry is waiting on this PO — finish or correct it first.', 'err'); return; }
   const owe = typeof brwPoBlock === 'function' ? brwPoBlock(p) : '';
-  if (owe && !isAdminRole()) { flash('This PO has to pay a borrow back — ' + owe + '. Only a Super Admin can cancel it.', 'err'); return; }
+  // material borrowed against this PO has to come back to the lender, so the PO can never be cancelled
+  if (owe) { flash('This PO cannot be cancelled — material was borrowed against it and has to come back: ' + esc(owe) + '.', 'err'); return; }
   formDialog('Cancel ' + p.no + ' · ' + p.vendor, [{ k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Cancel PO', v => {
     p.cancelled = true; p.cancel_reason = v.why; p.cancelled_by = ME.name; p.cancelled_at = nowIso(); Store.put('purchase_orders', p);
-    if (owe && typeof brwBreakOnPo === 'function') brwBreakOnPo(p, 'PO cancelled: ' + v.why);
     try { poInwSync(p); } catch (e) { console.error(e); }
     if (p.approval === 'Approved') poJcRaise(p, -1);
     audit('po.cancel', p.no, v.why + (p.approval === 'Approved' ? ' · was approved — inform ' + p.vendor : '')); flash(esc(p.no) + ' cancelled.' + (p.approval === 'Approved' ? ' Inform the vendor.' : '')); VIEWS.po.render();
