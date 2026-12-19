@@ -336,14 +336,25 @@ async function cloudSync(full) {
 }
 setInterval(cloudSync, 90000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudSync(); });
+// a network blip ("Failed to fetch") on one request is tried again a few times before it counts as a failure
+const netErr = e => /failed to fetch|networkerror|load failed|network request failed|fetch failed|timeout/i.test(String((e && (e.message || e)) || ''));
+async function sbRetry(fn, tries) {
+  for (let n = 1; ; n++) {
+    let r; try { r = await fn(); } catch (e) { r = { error: e }; }
+    if (!r.error || !netErr(r.error) || n >= (tries || 4)) return r;
+    console.warn('retry', n, r.error && r.error.message);
+    await new Promise(ok => setTimeout(ok, 800 * n * n));   // 0.8 s, 3.2 s, 7.2 s
+  }
+}
 async function cloudLoad() {
   CLOUD_OK = false; CL_VER.clear();
   const out = { settings: null }; COLS.forEach(c => out[c] = []);
-  let from = 0; const page = 1000;
+  let from = 0; const page = 500; let part = 0;
   for (;;) {
-    // a fixed order, so pages never skip or repeat rows while others are saving
-    const { data, error } = await SB.from(LITE).select('collection,id,data,updated_at').order('collection').order('id').range(from, from + page - 1);
-    if (error) throw error;
+    // a fixed order, so pages never skip or repeat rows while others are saving; small pages, each tried again on a blip
+    part++;
+    const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').order('collection').order('id').range(from, from + page - 1));
+    if (error) throw new Error('Signed in, but the data did not load (part ' + part + '): ' + (error.message || error) + '. Check the internet and try again.');
     data.forEach(r => { CL_VER.set(r.collection + '|' + r.id, r.updated_at); if (r.collection === 'settings') out.settings = r.data; else if (out[r.collection]) out[r.collection].push(r.data); });
     if (data.length < page) break; from += page;
   }
@@ -1049,8 +1060,8 @@ window.addEventListener('hashchange', route);
 async function doLogin(email, pin) {
   email = norm(email);
   if (CLOUD && !DEMO) {
-    const { error } = await SB.auth.signInWithPassword({ email, password: pin });
-    if (error) throw new Error(error.message);
+    const { error } = await sbRetry(() => SB.auth.signInWithPassword({ email, password: pin }), 3);
+    if (error) throw new Error(netErr(error) ? 'Could not reach the login server (' + error.message + '). Check the internet and try again.' : error.message);
     await cloudLoad();
   }
   if (DEMO_SHARED && !CLOUD_OK) await cloudLoad();
