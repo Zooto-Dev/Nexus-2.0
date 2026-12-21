@@ -410,7 +410,7 @@ VIEWS.punch = {
       }).join('') +
       '<tr><td></td><td colspan="4"><a data-act="punch-add">+ Add article</a></td><td></td><td class="num"><b id="pTq"></b></td><td></td><td></td><td></td></tr></table>';
     h += '<div class="toolbar" style="margin:12px 0 0"><button class="btn primary" data-save data-act="punch-save">' + (P.id ? 'Save changes' : 'Save order') + '</button>' +
-      (P.id ? '<a href="#/order/' + esc(P.id) + '" data-act="punch-cancel">Cancel</a>' : '<button class="btn" data-act="punch-draft">' + (P.draft_no ? 'Update draft ' + esc(P.draft_no) : 'Keep as draft') + '</button><a data-act="punch-clear">Clear</a>') + '<span class="grow"></span><button class="btn ghost sm" data-act="punch-keys" title="F1">Shortcut keys</button><span id="pMsg" class="small"></span></div></div>' + (P.id || typeof draftsHtml !== 'function' ? '' : draftsHtml());
+      (P.id ? '<a href="#/order/' + esc(P.id) + '" data-act="punch-cancel">Cancel</a>' : '<button class="btn" data-act="punch-draft">' + (P.draft_no ? 'Update draft ' + esc(P.draft_no) : 'Keep as draft') + '</button><a data-act="punch-clear">Clear</a>') + '<span class="grow"></span><button class="btn sm" data-act="punch-last" title="Alt + L">Repeat last order</button><button class="btn ghost sm" data-act="punch-keys" title="F1">Shortcut keys</button><span id="pMsg" class="small"></span></div></div>' + (P.id || typeof draftsHtml !== 'function' ? '' : draftsHtml());
     const m = setMain(h);
     punchTotals();
     m.addEventListener('input', e => {
@@ -431,6 +431,7 @@ VIEWS.punch = {
         const first = $('tr[data-sz-for="' + i + '"] [data-szq]'); if (first) first.focus();
       }
     });
+    m.addEventListener('paste', punchPaste);
     m.addEventListener('keydown', e => {
       if (punchKeys(e)) return;
       if (e.key !== 'Enter') return;
@@ -464,6 +465,8 @@ const PUNCH_KEYS = [
   ['Alt + N', 'Add a new article row'], ['Alt + D', 'Copy this row below (change only the colour / sizes)'],
   ['Ctrl + D', 'Copy this box from the row above'], ['Ctrl + ↑ / Ctrl + ↓', 'Same box in the row above / below'],
   ['Alt + Q', 'Open the size-wise qty of this row'], ['Esc (in size-wise qty)', 'Close the size-wise qty'],
+  ['Alt + C', 'Same article in more colours: type the colours, one row each'], ['Alt + R', 'Size-wise qty in one go: 10 (every size) · 10 20 20 20 10 · 1-2-2-2-1 x 10'],
+  ['Alt + L', 'Repeat the last order of this brand'], ['Ctrl + V (from Excel)', 'Paste many rows at once: Article, Style, Colour, Gender, Size Run, Total Qty, Packing, Asst/Solid Qty'],
   ['Alt + Delete', 'Remove this row'], ['F1', 'This list']
 ];
 ACTIONS['punch-keys'] = () => {
@@ -485,8 +488,11 @@ function punchKeys(e) {
   if (e.key === 'F1') { stop(); ACTIONS['punch-keys'](); return true; }
   if (ctrl && (e.code === 'KeyS' || e.key === 'Enter')) { stop(); ACTIONS['punch-save'](); return true; }
   if (e.altKey && e.code === 'KeyN') { stop(); ACTIONS['punch-add'](); return true; }
+  if (e.altKey && e.code === 'KeyL') { stop(); ACTIONS['punch-last'](); return true; }
   if (i < 0) return false;
   const f = t.dataset.f;
+  if (e.altKey && e.code === 'KeyC') { stop(); punchColours(i); return true; }
+  if (e.altKey && e.code === 'KeyR') { stop(); punchQtyAll(i); return true; }
   if (e.altKey && e.code === 'KeyD') {
     stop(); punchCollect(); const c = clone(PUNCH.lines[i]); c.jc_no = ''; c._szo = false; PUNCH.lines.forEach(l => { l._szo = false; });
     PUNCH.lines.splice(i + 1, 0, c); VIEWS.punch.render(PUNCH.id); focusF(i + 1, 'colour'); return true;
@@ -505,6 +511,83 @@ function punchKeys(e) {
     if (f !== 'size_run') punchCollect(); return true;
   }
   return false;
+}
+// size-wise qty from one line of text: "10" = every size 10 · "10 20 20 20 10" = in size-run order · "6:10 7:20" · "1-2-2-2-1 x 10" = ratio × cartons
+function punchQtyText(l, txt) {
+  const t = String(txt || '').trim().toLowerCase(); if (!t) return '';
+  if (!(l.sizes || []).length) l.sizes = parseSizeRun(l.size_run).map(sz => ({ size: sz, qty: '' }));
+  if (!l.sizes.length) return 'Enter the Size Run first (e.g. 6-10)';
+  if (t.includes(':')) {
+    const pairs = t.split(/[\s,;]+/).filter(Boolean).map(x => x.split(':')); if (pairs.some(x => x.length !== 2 || x[1] === '' || isNaN(+x[1]))) return 'Write it as size:qty, e.g. 6:10 7:20';
+    pairs.forEach(([sz, q]) => { const ex = l.sizes.find(x => norm(x.size) === norm(sz)); if (ex) ex.qty = num(q); else l.sizes.push({ size: sz.trim().toUpperCase(), qty: num(q) }); }); return '';
+  }
+  const m = t.match(/^([\d\s\-,\/]+?)\s*[x×*]\s*(\d+(?:\.\d+)?)$/);
+  const parts = (m ? m[1] : t).split(/[\s\-,\/]+/).filter(Boolean); const mul = m ? num(m[2]) : 1;
+  if (parts.some(x => isNaN(+x))) return 'Only numbers, e.g. 10 or 10 20 20 20 10 or 1-2-2-2-1 x 10';
+  if (parts.length === 1 && !m) { l.sizes.forEach(x => { x.qty = num(parts[0]); }); return ''; }
+  if (parts.length !== l.sizes.length) return 'Size Run ' + (l.size_run || '') + ' has ' + l.sizes.length + ' sizes (' + l.sizes.map(x => x.size).join(', ') + ') — give ' + l.sizes.length + ' numbers, you gave ' + parts.length;
+  l.sizes.forEach((x, k) => { x.qty = num(parts[k]) * mul; }); return '';
+}
+function punchQtyAll(i) {
+  punchCollect(); const l = PUNCH.lines[i];
+  if (!(l.sizes || []).length && !parseSizeRun(l.size_run).length) { flash('Enter the Size Run first (e.g. 6-10).', 'err'); return; }
+  const run = (l.sizes || []).length ? l.sizes.map(x => x.size) : parseSizeRun(l.size_run);
+  formDialog('Size-wise qty · ' + (l.article || 'row ' + (i + 1)) + ' · sizes ' + run.join(', '), [{ k: 'q', l: 'Qty', value: '', req: true }], 'OK', v => {
+    const err = punchQtyText(l, v.q); if (err) return err;
+    l.qty = lineQty(l); l._szo = false; VIEWS.punch.render(PUNCH.id); const nx = $('tr[data-i="' + i + '"] [data-f="pack"]'); if (nx) nx.focus(); return '';
+  });
+}
+function punchColours(i) {
+  punchCollect(); const l = PUNCH.lines[i];
+  formDialog('More colours · ' + (l.article || 'row ' + (i + 1)), [{ k: 'c', l: 'Colours (comma or new line)', type: 'textarea', req: true }], 'Add rows', v => {
+    const cs = Array.from(new Set(String(v.c || '').split(/[\n,;]+/).map(x => x.trim().toUpperCase()).filter(Boolean)));
+    if (!cs.length) return 'Type at least one colour';
+    const rows = cs.map(c => Object.assign(clone(l), { colour: c, jc_no: '', _szo: false }));
+    if (!String(l.colour || '').trim()) PUNCH.lines.splice(i, 1, ...rows); else PUNCH.lines.splice(i + 1, 0, ...rows);
+    PUNCH.lines.forEach(x => { x._szo = false; }); if (PUNCH.lines[PUNCH.lines.length - 1].article) PUNCH.lines.push(blankLine()); VIEWS.punch.render(PUNCH.id); flash(cs.length + ' row(s) added.'); return '';
+  });
+}
+ACTIONS['punch-last'] = () => {
+  punchCollect(); const P = PUNCH; if (!P.brand) { flash('Pick the brand first.', 'err'); const b = $('#pBrand'); if (b) b.focus(); return; }
+  const last = Store.all('orders').filter(o => norm(o.customer_name || o.brand) === norm(P.brand) && o.id !== P.id).sort((a, b) => String(b.created_at || b.order_date || '').localeCompare(String(a.created_at || a.order_date || '')))[0];
+  if (!last) { flash('No earlier order of ' + esc(P.brand) + '.', 'err'); return; }
+  const add = (last.lines || []).map(l => ({ article: l.article || '', style: l.style || '', colour: l.colour || '', gender: l.gender || '', size_run: l.size_run || l.size || '', sizes: (l.sizes || []).length ? l.sizes.map(x => ({ size: x.size, qty: x.qty })) : parseSizeRun(l.size_run || l.size).map(sz => ({ size: sz, qty: '' })), qty: lineQty(l), pack: l.pack || '', pack_qty: '' }));
+  P.lines = P.lines.filter(l => l.article || lineQty(l) > 0).concat(add); P.lines.push(blankLine());
+  if (!P.category && last.category) P.category = last.category; if (!P.channel && last.channel) P.channel = last.channel;
+  VIEWS.punch.render(P.id); flash(add.length + ' row(s) copied from ' + esc(last.no) + ' (' + fmtD(last.order_date || last.created_at) + ') — change the qty and Buyer PO.');
+};
+// paste many rows from Excel: columns in screen order, or by a header row (Article, Style, Colour, Gender, Size Run, Total Qty, Packing, Asst/Solid Qty)
+const PASTE_COLS = ['article', 'style', 'colour', 'gender', 'size_run', 'total', 'pack', 'szqty'];
+function punchPaste(e) {
+  const t = e.target; if (!t || !t.dataset || !t.dataset.f) return;
+  const txt = (e.clipboardData || window.clipboardData).getData('text') || '';
+  if (!/[\t\n]/.test(txt.trim())) return;   // a single value: normal paste
+  e.preventDefault(); punchCollect();
+  let rows = txt.replace(/\r/g, '').split('\n').filter(r => r.trim() !== '').map(r => r.split('\t').map(x => x.trim()));
+  const i0 = +t.closest('tr[data-i]').dataset.i; let start = Math.max(0, PASTE_COLS.indexOf(t.dataset.f === 'size_run' ? 'size_run' : t.dataset.f));
+  let map = PASTE_COLS.slice(start);
+  const hdr = rows[0].map(norm);
+  const hk = h => /article/.test(h) ? 'article' : /style/.test(h) ? 'style' : /colou?r/.test(h) ? 'colour' : /gender/.test(h) ? 'gender' : /size\s*run|^size$/.test(h) ? 'size_run' : /total/.test(h) ? 'total' : /pack/.test(h) ? 'pack' : /asst|solid|size.?wise|qty/.test(h) ? 'szqty' : '';
+  if (hdr.some(h => /article/.test(h))) { map = hdr.map(hk); rows = rows.slice(1); }
+  const pick = (list, v) => list.find(x => norm(x) === norm(v)) || '';
+  const bad = [];
+  rows.forEach((r, n) => {
+    const idx = i0 + n; while (PUNCH.lines.length <= idx) PUNCH.lines.push(blankLine());
+    const l = PUNCH.lines[idx]; const get = k => { const c = map.indexOf(k); return c >= 0 && c < r.length ? r[c] : null; };
+    if (get('article') != null) l.article = get('article').toUpperCase();
+    if (get('style') != null) l.style = pick(optList('style'), get('style')) || (get('style') ? (bad.push('row ' + (idx + 1) + ' style ' + get('style')), '') : '');
+    if (get('colour') != null) l.colour = get('colour').toUpperCase();
+    if (get('gender') != null) l.gender = pick(GENDERS_(), get('gender'));
+    if (get('pack') != null) l.pack = pick(PACKS_(), get('pack'));
+    if (get('size_run') != null) { l.size_run = get('size_run').toUpperCase(); l.sizes = parseSizeRun(l.size_run).map(sz => ({ size: sz, qty: '' })); }
+    if (get('szqty')) { const err = punchQtyText(l, get('szqty')); if (err) bad.push('row ' + (idx + 1) + ': ' + err); }
+    else if (get('total') && (l.sizes || []).length === 1) l.sizes[0].qty = num(get('total'));
+    l.qty = lineQty(l); l._szo = false;
+    const it = Store.all('items').find(x => norm(x.code) === norm(l.article)); if (it) { if (!l.style && it.name) l.style = pick(optList('style'), it.name); if (!l.gender && it.gender) l.gender = it.gender; }
+  });
+  if (PUNCH.lines[PUNCH.lines.length - 1].article) PUNCH.lines.push(blankLine());
+  VIEWS.punch.render(PUNCH.id);
+  flash(rows.length + ' row(s) pasted.' + (bad.length ? ' Check: ' + esc(bad.slice(0, 4).join(' · ')) + (bad.length > 4 ? ' …' : '') : ''), bad.length ? 'err' : '');
 }
 function punchLineChange(e) {
   if (e.target.dataset.f !== 'article') return;
