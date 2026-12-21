@@ -281,20 +281,56 @@ function taskTable(list, compact) {
       '<td class="nowrap">' + fmtDT(x.step.planned) + '</td><td>' + stHtml(x.step.status) + '</td><td class="num late-txt">' + fmtDelay(x.step.delayMinutes) + '</td>' +
       (compact ? '' : '<td><input data-note placeholder="optional" style="min-width:120px"></td>') + '<td class="right">' + stepDoneBtn(x.order, x.step, x.def, x.spec) + '</td></tr>').join('') + '</table></div>';
 }
+/* My Tasks: everyone sees only their own work, split into tabs (like the Super Admin home).
+   Admin / PC can look at anyone; a HOD at the people of their department. */
+const MYT_UI = { tab: 'fms', who: '', st: 'open' };
+function mtScope() {
+  const me = String((ME && ME.doer) || '').toUpperCase();
+  if (atAll()) return { me, list: allDoers(), all: true, label: 'Everyone' };
+  const hd = hodDept(); if (hd) return { me, list: deptDoers(hd), all: false, label: 'All of ' + hd };
+  return { me, list: [me], all: false, label: '' };
+}
 VIEWS.tasks = {
   mod: 'tasks', render() {
-    const all = can('tracker', 'view');
-    if (!all) TASK_UI.who = 'mine';
-    let list = allOpenSteps();
-    if (TASK_UI.who === 'mine') list = list.filter(x => isMyDoer(x.step.doer));
-    if (TASK_UI.when === 'late') list = list.filter(x => x.step.status === 'Late');
-    if (TASK_UI.when === 'today') list = list.filter(x => dueToday(x.step) || x.step.status === 'Late');
-    const q = norm(TASK_UI.q); if (q) list = list.filter(x => norm(x.order.no + ' ' + x.order.customer_name + ' ' + x.step.name + ' ' + x.step.doer).includes(q));
-    setMain('<div class="toolbar">' + (all ? seg('who', [{ v: 'mine', l: 'Mine (' + esc(ME.doer || '-') + ')' }, { v: 'all', l: 'Everyone' }], TASK_UI.who) : '') +
-      seg('when', [{ v: 'open', l: 'All open' }, { v: 'today', l: 'Today + late' }, { v: 'late', l: 'Late' }], TASK_UI.when) +
-      '<input id="taskQ" placeholder="Filter…" value="' + esc(TASK_UI.q) + '"><span class="muted small">' + list.length + ' task(s)</span></div>' + taskTable(list, false));
-    onSeg(e => { TASK_UI[e.target.dataset.seg] = e.detail; VIEWS.tasks.render(); });
-    $('#taskQ').addEventListener('input', e => { TASK_UI.q = e.target.value; clearTimeout(TASK_UI.t); TASK_UI.t = setTimeout(() => { VIEWS.tasks.render(); const i = $('#taskQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
+    const sc = mtScope(); if (!MYT_UI.who || (MYT_UI.who !== '*' && !sc.list.some(d => norm(d) === norm(MYT_UI.who)) && norm(MYT_UI.who) !== norm(sc.me))) MYT_UI.who = sc.me;
+    if (MYT_UI.who === '*' && !sc.label) MYT_UI.who = sc.me;
+    const set = MYT_UI.who === '*' ? new Set(sc.list.map(norm)) : new Set([norm(MYT_UI.who)]); const one = MYT_UI.who !== '*';
+    const mine = d => set.has(norm(d || ''));
+    const since = new Date(Date.now() - 30 * 86400000);
+    const rows = allTasks().filter(t => mine(t.doer || t.owner) && !t.demo && !t.dup);
+    const kind = t => t.key.startsWith('fms|') ? 'fms' : t.key.startsWith('cl|') ? 'cl' : t.key.startsWith('pa|') ? 'pa' : 'other';
+    const openOf = k => rows.filter(t => kind(t) === k && !t.done && t.status !== 'Upcoming' && t.status !== 'Waiting').length;
+    const tickets = Store.all('escalations').filter(e => e.status === 'Open' && mine(e.doer));
+    const tabs = [{ v: 'fms', l: 'Order steps (FMS) · ' + openOf('fms') }, { v: 'cl', l: 'Checklist & delegated · ' + openOf('cl') }, { v: 'pa', l: 'Nexus work · ' + openOf('pa') }, { v: 'tk', l: 'Tickets · ' + tickets.length }, { v: 'sc', l: 'Score' }];
+    let h = '<div class="toolbar">' + seg('mtTab', tabs, MYT_UI.tab) +
+      (sc.list.length > 1 ? '<select id="mtWho"><option value="' + esc(sc.me) + '"' + (norm(MYT_UI.who) === norm(sc.me) ? ' selected' : '') + '>Me (' + esc(sc.me || '-') + ')</option>' + (sc.label ? '<option value="*"' + (MYT_UI.who === '*' ? ' selected' : '') + '>' + esc(sc.label) + '</option>' : '') +
+        sc.list.filter(d => norm(d) !== norm(sc.me)).map(d => '<option' + (norm(d) === norm(MYT_UI.who) ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select>' : '') + '</div>';
+    if (MYT_UI.tab === 'tk') h += escTable(tickets.sort((a, b) => (a.planned || '') < (b.planned || '') ? -1 : 1), false);
+    else if (MYT_UI.tab === 'sc') {
+      if (one) h += myScoreCard(MYT_UI.who);
+      else { const sr = scoreRows(ymdAdd(todayYmd(), -30), todayYmd()).filter(r => mine(r.doer)); const f1 = x => (Math.round(x * 10) / 10).toFixed(1);
+        h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Doer</th><th>Department</th><th class="num">Total</th><th class="num">Done</th><th class="num">On time</th><th class="num">Late</th><th class="num">Overdue</th><th class="num">On-time %</th><th class="num">Score</th></tr>' +
+          (sr.length ? sr.map(r => '<tr><td><b>' + esc(r.doer) + '</b></td><td>' + esc(r.dept) + '</td><td class="num">' + r.total + '</td><td class="num">' + r.completed + '</td><td class="num">' + r.onTime + '</td><td class="num">' + r.late + '</td><td class="num">' + r.overdue + '</td><td class="num">' + f1(r.onTimePct) + '</td><td class="num"><b class="' + scoreCls(r.score) + '">' + r.score.toFixed(2) + '</b></td></tr>').join('') : '<tr><td colspan="9" class="empty">No tasks in the last 30 days</td></tr>') + '</table></div>'; }
+    } else {
+      const k = MYT_UI.tab; const list = rows.filter(t => kind(t) === k);
+      const pick = st => list.filter(t => st === 'open' ? !t.done && ['Delayed', 'Pending', 'On hold'].includes(t.status) : st === 'done' ? t.done && t.actual >= since : st === 'today' ? !t.done && t.planned && ymdOf(t.planned) === todayYmd() : t.status === st);
+      h += '<div class="toolbar">' + seg('mtSt', [{ v: 'open', l: 'Open · ' + pick('open').length }, { v: 'Delayed', l: 'Delayed · ' + pick('Delayed').length }, { v: 'today', l: 'Today · ' + pick('today').length }, { v: 'Upcoming', l: 'Upcoming · ' + pick('Upcoming').length }, { v: 'done', l: 'Done (30 days) · ' + pick('done').length }], MYT_UI.st) + '</div>';
+      const shown = pick(MYT_UI.st).sort((a, b) => MYT_UI.st === 'done' ? b.actual - a.actual : (b.delay - a.delay) || ((a.planned || 0) - (b.planned || 0)));
+      if (k === 'fms' && MYT_UI.st !== 'done' && MYT_UI.st !== 'Upcoming') {   // open FMS steps keep their Done button
+        const keys = new Set(shown.map(t => t.key));
+        h += taskTable(allOpenSteps().filter(x => keys.has('fms|' + x.order.id + '|' + x.step.id)), one);
+      } else {
+        const tk = new Map(Store.all('escalations').filter(e => e.status === 'Open').map(e => [e.key, e]));
+        h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Process</th><th>Task</th><th>Reference</th><th>Party</th>' + (one ? '' : '<th>Doer</th>') + '<th>Planned</th><th>Actual</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
+          (shown.length ? shown.map(t => '<tr><td>' + esc(t.proc || '') + '</td><td>' + esc(t.task) + '</td><td><b>' + esc(t.ref || '') + '</b></td><td>' + esc(t.party || '') + '</td>' + (one ? '' : '<td>' + esc(t.doer) + '</td>') +
+            '<td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="nowrap">' + (t.actual ? fmtDT(t.actual) : '') + '</td><td><span class="st ' + (t.status === 'Done on time' ? 'Done' : t.status === 'Delayed' || t.status === 'Done late' ? 'Late' : t.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + esc(t.status) + '</span></td>' +
+            '<td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td><td>' + (tk.get(t.key) ? esc(tk.get(t.key).no) : '') + '</td><td><a href="' + esc(t.link) + '">Open</a></td></tr>').join('')
+            : '<tr><td colspan="' + (one ? 10 : 11) + '" class="empty">Nothing here</td></tr>') + '</table></div>';
+      }
+    }
+    setMain(h);
+    onSeg(e => { const g = e.target.dataset.seg; if (g === 'mtTab') MYT_UI.tab = e.detail; else if (g === 'mtSt') MYT_UI.st = e.detail; else return; VIEWS.tasks.render(); });
+    const w = $('#mtWho'); if (w) w.addEventListener('change', () => { MYT_UI.who = w.value; VIEWS.tasks.render(); });
   }
 };
 
