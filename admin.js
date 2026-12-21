@@ -564,7 +564,7 @@ VIEWS.orgchart = {
     const admin = isAdminRole(); const saved = Store.all('org_chart'); const list = OH_UI.list; const raw = list || saved;
     // only people who are Nexus 2.0 users (matched by employee code); someone reporting to a non-user moves up to the next user above
     const byRaw = {}; raw.forEach(x => { byRaw[x.code] = x; }); const isU = x => !!(x && ohNexusUser(x.code));
-    const all = raw.filter(isU).map(x => { let m = x.mgr_code, n = 0; while (m && byRaw[m] && !isU(byRaw[m]) && n++ < 50) m = byRaw[m].mgr_code; return Object.assign({}, x, { mgr_code: m && isU(byRaw[m]) ? m : '' }); });
+    const all = raw.filter(isU).map(x => { let m = x.mgr_code, n = 0; while (m && byRaw[m] && !isU(byRaw[m]) && n++ < 50) m = byRaw[m].mgr_code; const u = ohNexusUser(x.code); return Object.assign({}, x, { name: u.name || x.name, payroll_name: x.name, mgr_code: m && isU(byRaw[m]) ? m : '' }); });
     const byCode = {}; all.forEach(x => { byCode[x.code] = x; });
     const q = norm(OH_UI.q);
     const unresolved = raw.filter(x => isU(x) && x.mgr_raw && !x.mgr_code);
@@ -573,7 +573,7 @@ VIEWS.orgchart = {
     const roots = all.filter(x => !x.mgr_code || !byCode[x.mgr_code]).sort((a, b) => kids(b.code).length - kids(a.code).length || a.name.localeCompare(b.name));
     const hit = x => !q || norm(x.name + ' ' + x.code + ' ' + (x.dept || '') + ' ' + (x.desig || '')).includes(q);
     const person = (x, depth) => { const u = ohNexusUser(x.code); const team = ohTeamOf(x.code, all).length;
-      return '<tr class="' + (depth ? '' : 'bomfirst') + '"><td style="padding-left:' + (10 + depth * 26) + 'px">' + (depth ? '<span class="muted">↳ </span>' : '') + '<b>' + esc(x.name) + '</b>' + (team ? ' <span class="cnt">' + team + '</span>' : '') + '</td><td class="mono">' + esc(x.code) + '</td><td>' + esc(x.dept || '') + '</td><td>' + esc(x.desig || '') + '</td><td>' + (x.mgr_code ? esc((byCode[x.mgr_code] || {}).name || x.mgr_code) : x.mgr_raw ? '<span class="late-txt" title="' + esc(x.mgr_raw) + '">' + esc(x.mgr_raw) + ' ?</span>' : '<span class="muted">—</span>') + '</td><td>' + (u ? esc(u.name) : '<span class="muted">no login</span>') + '</td></tr>'; };
+      return '<tr class="' + (depth ? '' : 'bomfirst') + '"><td style="padding-left:' + (10 + depth * 26) + 'px">' + (depth ? '<span class="muted">↳ </span>' : '') + '<b>' + esc(x.name) + '</b>' + (team ? ' <span class="cnt">' + team + '</span>' : '') + '</td><td class="mono">' + esc(x.code) + '</td><td>' + esc(x.dept || '') + '</td><td>' + esc(x.desig || '') + '</td><td>' + (x.mgr_code ? esc((byCode[x.mgr_code] || {}).name || x.mgr_code) : x.mgr_raw ? '<span class="late-txt" title="' + esc(x.mgr_raw) + '">' + esc(x.mgr_raw) + ' ?</span>' : '<span class="muted">—</span>') + '</td><td>' + (norm(x.payroll_name || x.name) !== norm(x.name) ? '<span class="late-txt">' + esc(x.payroll_name) + '</span>' : esc(x.payroll_name || x.name)) + '</td><td>' + (u ? esc(u.doer || u.name) : '<span class="muted">no login</span>') + '</td></tr>'; };
     const tree = (x, depth, seen) => { if (seen.has(x.code)) return ''; seen.add(x.code); const sub = kids(x.code); const mine = hit(x) || sub.some(k => hit(k)); return (q && !mine ? '' : person(x, depth)) + sub.map(k => tree(k, depth + 1, seen)).join(''); };
     const seen = new Set(); let body = roots.map(r => tree(r, 0, seen)).join('');
     all.filter(x => !seen.has(x.code)).forEach(x => { body += tree(x, 0, seen); });   // anyone left out by a loop in the data
@@ -585,8 +585,8 @@ VIEWS.orgchart = {
       (all.length ? '<button class="btn" data-act="oh-csv">Export CSV</button>' : '') + '</div>';
     if (unresolved.length) h += '<div class="panel" style="margin-bottom:10px"><b>' + unresolved.length + ' manager name(s) could not be matched</b> — Payroll has them as free text. Fix the reporting manager in Payroll (name with the code, e.g. "RAHUL (ZM01234)") and sync again:<div class="small" style="margin-top:4px">' + unresolved.slice(0, 40).map(x => esc(x.name) + ' → "' + esc(x.mgr_raw) + '"' + (x.mgr_how === 'ambiguous' ? ' (two people with that name)' : '')).join(' · ') + (unresolved.length > 40 ? ' …' : '') + '</div></div>';
     if (OH_UI.view === 'chart' && all.length) h += '<div class="oh-chartbar"><button class="btn sm" data-act="oh-zoom" data-z="-">−</button><span id="ohZoom" class="small">100%</span><button class="btn sm" data-act="oh-zoom" data-z="+">+</button><button class="btn sm" data-act="oh-zoom" data-z="fit">Fit</button><span class="small muted">Drag to move · ' + roots.length + ' at the top · ' + all.length + ' staff</span></div><div id="ohChart" class="oh-chart">' + ohChartSvg(all, roots, kids, hit, q) + '</div>';
-    else h += '<div class="tbl-wrap"><table><tr><th>Team</th><th>Code</th><th>Department</th><th>Designation</th><th>Reports to</th><th>Nexus login</th></tr>' +
-      (body || '<tr><td colspan="6" class="empty">' + (admin ? 'Press "Sync from Payroll" to read who reports to whom.' : 'No hierarchy saved yet.') + '</td></tr>') + '</table></div>';
+    else h += '<div class="tbl-wrap"><table><tr><th>Team (Nexus name)</th><th>Code</th><th>Department</th><th>Designation</th><th>Reports to</th><th>Name in Payroll</th><th>Doer name</th></tr>' +
+      (body || '<tr><td colspan="7" class="empty">' + (admin ? 'Press "Sync from Payroll" to read who reports to whom.' : 'No hierarchy saved yet.') + '</td></tr>') + '</table></div>';
     const m = setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'ohView') { OH_UI.view = e.detail; VIEWS.orgchart.render(); } });
     if (OH_UI.view === 'chart') ohChartWire();
