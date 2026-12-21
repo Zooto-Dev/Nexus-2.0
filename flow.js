@@ -1016,9 +1016,9 @@ function grnRelease(grp, interactive) {
   const ven = g0.vendor, inv = g0.invoice || '';
   if (totRej > 0 || totShort > 0) autoTask('Debit Note — ' + inv + ' (' + ven + '): reject ' + qtyFmt(totRej) + ', short ' + qtyFmt(totShort), autoDoer('debit_note', 'ACCOUNTS'), 0,
     { kind: 'debit_note', auto_from: 'GRN', vendor: ven, invoice: inv, items: ls.filter(l => num(l.rejected) || num(l.short)).map(l => ((matBy(l.material) || {}).name || l.material)).join(', ').slice(0, 300), party: ven, ref: inv });
-  if (totOver > 0) autoTask('RTV without invoice — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.over_inv)).map(l => l.material + ' × ' + qtyFmt(l.over_inv)).join(', ') + ' (received above the invoice)', autoDoer('rtv', 'STORE'), 1, null, 'GRN');
-  if (totRej > 0) autoTask('RTV — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.rejected)).map(l => l.material + ' × ' + qtyFmt(l.rejected)).join(', '), autoDoer('rtv', 'STORE'), 1, null, 'GRN');
-  autoTask('Tally Entry — GRN ' + g0.no + ' (' + ven + ', inv ' + inv + ')', autoDoer('tally_entry', 'ACCOUNTS'), 1, null, 'GRN');
+  if (totOver > 0) autoTask('RTV without invoice — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.over_inv)).map(l => l.material + ' × ' + qtyFmt(l.over_inv)).join(', ') + ' (received above the invoice)', autoDoer('rtv', 'STORE'), 1, { kind: 'rtv' }, 'GRN');
+  if (totRej > 0) autoTask('RTV — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.rejected)).map(l => l.material + ' × ' + qtyFmt(l.rejected)).join(', '), autoDoer('rtv', 'STORE'), 1, { kind: 'rtv' }, 'GRN');
+  autoTask('Tally Entry — GRN ' + g0.no + ' (' + ven + ', inv ' + inv + ')', autoDoer('tally_entry', 'ACCOUNTS'), 1, { kind: 'tally_entry' }, 'GRN');
   audit('grn.final', g0.no, 'stock updated · GRN ' + qtyFmt(sum(l => num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0))) + (totRej ? ' / rej ' + qtyFmt(totRej) : '') + (totShort ? ' / short ' + qtyFmt(totShort) : ''));
   // reserves stay with the job card they were made for (no re-share by Needed By)
   waSend('grn_final', g0.id);

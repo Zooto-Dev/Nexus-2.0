@@ -18,3 +18,8 @@
 ## Security
 - Never expose the Supabase service_role key or any provider API key in the browser, repo or chat.
 - New Supabase views: `security_invoker = true`, select granted to `authenticated` only.
+
+## Tasks (doer / TAT)
+- Every task's doer, TAT and conditions are set in ONE place: Task Tracker › Task Setup (tasksetup.js).
+- A new auto task must use `autoTask(title, autoDoer('<kind>', fallback), days, { kind: '<kind>', … })`
+  and add the kind to `TASK_DEFS` in tasksetup.js. New Nexus activities go in `PA_DEFS`; FMS steps show up on their own.

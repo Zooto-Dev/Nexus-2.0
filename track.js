@@ -168,7 +168,7 @@ VIEWS.planactual = {
   mod: 'audit', render() {
     const U = PAX_UI; const all = paRows();
     const people = Array.from(new Set(all.map(r => r.by).filter(Boolean))).sort();
-    let h = '<div class="tabs">' + [['list', 'Plan vs Actual'], ['sum', 'Summary'], ['tat', 'TAT']].map(([k, l]) => '<a data-act="pa-tab" data-t="' + k + '" class="' + (U.tab === k ? 'on' : '') + '">' + l + '</a>').join('') + '</div>';
+    let h = '<div class="tabs">' + [['list', 'Plan vs Actual'], ['sum', 'Summary']].map(([k, l]) => '<a data-act="pa-tab" data-t="' + k + '" class="' + (U.tab === k ? 'on' : '') + '">' + l + '</a>').join('') + '</div>';
     if (U.tab === 'list') {
       const rows = all.filter(r => (!U.act || r.k === U.act) && (!U.by || r.by === U.by) && (U.st === 'all' || (U.st === 'open' ? paOpen(r) : U.st === 'late' ? r.status === 'Late' || r.status === 'Done late' : r.status.startsWith('Done'))))
         .sort((a, b) => (b.delay || 0) - (a.delay || 0));

@@ -8,9 +8,11 @@ const poInwOf = t => t && t.src === 'po_inw' && t.ref ? Store.all('purchase_orde
 const poInwPending = p => (p.lines || []).map((l, k) => ({ l, k, pen: poLinePending(p, l, k) })).filter(x => x.pen > 0);
 // the doer is the person who raised the PO
 function poInwDoer(p) {
+  const c = actCond('inward', p.vendor); if (c) return c;
+  if (actFixed('inward')) return actDef('inward');
   const u = Store.all('users').find(x => x.doer && norm(x.name) === norm(p.created_by));
   if (u) return u.doer;
-  return norm(p.created_by) === norm(ME.name) ? (ME.doer || '') : '';
+  return (norm(p.created_by) === norm(ME.name) ? ME.doer : '') || actDef('inward');
 }
 // make / update / close the task of one PO
 function poInwSync(p) {

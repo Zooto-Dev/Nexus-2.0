@@ -247,6 +247,7 @@ function poStCls(st) { return st === 'Received' || st === 'Short Closed' ? 'Done
 // GRN, followup and inwarding run only against APPROVED POs.
 function openPOs() { return Store.all('purchase_orders').filter(p => !p.cancelled && p.approval === 'Approved' && poPending(p) > 0); }
 function autoTask(title, doer, dueDays, extra, from) {
+  if (extra && extra.kind && typeof taskDue === 'function') dueDays = taskDue(extra.kind, dueDays);   // TAT from Task Setup
   const due = new Date(Date.now() + (dueDays || 0) * 86400000); if (due.getDay() === 0) due.setDate(due.getDate() + 1); // Sunday -> Monday
   Store.put('checklist', Object.assign({ id: uid(), title, doer, freq: 'Once', due: ymdOf(due), done: {}, active: true, by: 'auto', auto: true, auto_from: from || '' }, extra || {}));
 }

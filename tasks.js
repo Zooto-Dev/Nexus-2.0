@@ -3,24 +3,26 @@
 'use strict';
 
 /* ================= Nexus activity doers ================= */
-// settings().act_doer[k] = [{ doer, field: '', value: '' }]: one doer per activity (Operations > Task Tracker > Doer Setup).
+// settings().act_doer[k] = [{ doer, field: '', value: '' }]: conditions + default (Task Tracker > Task Setup, tasksetup.js).
 // Swatch Approval always goes to the merchant of the brand (CDB), never to a fixed person.
 const ACT_LINK = { po_raise: 'po', po_approval: 'poapproval', inward: 'inward', invoice: 'invapproval', qc: 'swatchmatch', swatch: 'swatch', grn: 'grn', excess: 'excessapproval', issuance: 'issuance', issue_approval: 'issuance', rfd_receive: 'rfd', rgp_return: 'rgp', rtv: 'rtv' };
 const ACT_FIELD = { po_raise: 'brand', po_approval: 'vendor', inward: 'vendor', invoice: 'vendor', qc: 'vendor', swatch: 'vendor', grn: 'vendor', excess: 'vendor', issuance: '', issue_approval: '', rfd_receive: '', rgp_return: 'vendor', rtv: 'vendor' };
 function actRules(k) { return ((settings().act_doer || {})[k] || []).filter(r => r.doer); }
 function actDoer(r) {
   if (r.amend && (r.owners || []).length && r.owners[0]) return String(r.owners[0]).toUpperCase();
-  if (r.k === 'swatch' && (r.owners || []).length) return doerOfName(r.owners[0]);
-  // Material Inwarding follows the person who raised the PO (the follow-up task is theirs too); Doer Setup is the fallback
-  if (r.k === 'inward' && (r.owners || []).length && r.owners[0]) return String(r.owners[0]).toUpperCase();
+  // Task Setup: a condition (vendor / brand) first, then the automatic doer unless a fixed person is set, then the default
+  const c = actCond(r.k, r.party); if (c) return c;
+  if (r.k === 'swatch' && !actFixed('swatch') && (r.owners || []).length) return doerOfName(r.owners[0]);
+  // Material Inwarding follows the person who raised the PO (the follow-up task is theirs too); Task Setup person is the fallback
+  if (r.k === 'inward' && !actFixed('inward') && (r.owners || []).length && r.owners[0]) return String(r.owners[0]).toUpperCase();
   const def = actRules(r.k).find(x => !x.field);
   if (def) return def.doer;
   if ((r.owners || []).length) return String(r.owners[0]).toUpperCase();
   return '';
 }
 // tasks made automatically after a GRN: their doer is set in Doer Setup too
-const AUTO_ACTS = [{ k: 'debit_note', l: 'Debit Note (after GRN with reject / short)', dept: 'ACCOUNTS' }, { k: 'tally_entry', l: 'Tally Entry (after every GRN)', dept: 'ACCOUNTS' }];
-function autoDoer(k, fallback) { const d = actRules(k).find(x => !x.field); return d ? d.doer : fallback; }
+// every kind asked for here shows up in Task Setup on its own (TASK_DEFS in tasksetup.js gives it a label)
+function autoDoer(k, fallback) { if (typeof TASK_SEEN !== 'undefined') TASK_SEEN.add(k); const d = actRules(k).find(x => !x.field); return d ? d.doer : fallback; }
 function userByName(n) { return Store.all('users').find(u => norm(u.name) === norm(n)) || null; }
 function doerOfName(n) { const u = userByName(n); return u && u.doer ? u.doer.toUpperCase() : String(n || '').toUpperCase(); }
 function userOfDoer(d) { return Store.all('users').find(u => u.doer && norm(u.doer) === norm(d)) || null; }
@@ -191,7 +193,7 @@ VIEWS.alltasks = {
     if (param) { AT_UI.who = param; AT_UI.st = 'all'; }
     const all = atAll(); if (!all) AT_UI.who = ME.doer || '';
     if (!AT_UI.from) { AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 7 * 86400000)); }
-    const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(isAdminRole() ? [{ v: 'setup', l: 'Doer Setup' }] : []);
+    const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(isAdminRole() ? [{ v: 'setup', l: 'Task Setup' }] : []);
     let h = '<div class="toolbar">' + seg('atTab', tabs, AT_UI.tab) + '</div>';
     if (AT_UI.tab === 'setup' && isAdminRole()) h += atSetupHtml();
     else {
@@ -218,36 +220,17 @@ VIEWS.alltasks = {
           : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div>';
     }
     setMain(h);
-    onSeg(e => { const s = e.target.dataset.seg; if (s === 'atTab') AT_UI.tab = e.detail; if (s === 'atSt') AT_UI.st = e.detail; VIEWS.alltasks.render(); });
+    onSeg(e => { const s = e.target.dataset.seg; if (s === 'atTab') AT_UI.tab = e.detail; if (s === 'tsArea') TS_UI.area = e.detail; if (s === 'atSt') AT_UI.st = e.detail; VIEWS.alltasks.render(); });
     const m = $('#main');
     m.addEventListener('change', e => {
       const k = { atSrc: 'src', atWho: 'who', atDept: 'dept', atFrom: 'from', atTo: 'to' }[e.target.id]; if (k) { AT_UI[k] = e.target.value; VIEWS.alltasks.render(); return; }
-      if (e.target.dataset.adr != null) atSaveRule(e.target);
+      if (e.target.dataset.ts != null) tsChange(e.target);
     });
     const qi = $('#atQ'); if (qi) qi.addEventListener('input', e => { AT_UI.q = e.target.value; clearTimeout(AT_UI.t); AT_UI.t = setTimeout(() => { VIEWS.alltasks.render(); const i = $('#atQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); });
   }
 };
 ACTIONS['at-csv'] = () => downloadCsv('all-tasks-' + todayYmd() + '.csv', [['Source', 'Process', 'Task', 'Reference', 'Party', 'Doer', 'Department', 'Planned', 'Actual', 'Status', 'Delay (min)']]
   .concat((VIEWS.alltasks.rows || []).map(x => [x.src, x.proc || '', x.task, x.ref, x.party, x.doer, x.dept, x.planned ? fmtDT(x.planned) : '', x.actual ? fmtDT(x.actual) : '', x.status, x.delay || 0])));
-
-// Doer Setup: one doer per activity — simple on purpose
-function atSetupHtml() {
-  const doers = allDoers(); const cfg = settings().act_doer || {};
-  const cur = k => ((cfg[k] || []).find(r => !r.field) || {}).doer || '';
-  const row = (l, start, tat, k, cell) => '<tr><td><b>' + esc(l) + '</b></td><td class="small">' + esc(start || '') + '</td><td class="nowrap">' + esc(tat || '') + '</td><td>' + cell + '</td></tr>';
-  return '<div class="tbl-wrap"><table class="nopage"><tr><th>Activity</th><th>Starts when</th><th>TAT</th><th>Doer</th></tr>' +
-    PA_DEFS.map(d => { const t = paTat(d.k); const tat = t ? paTatLabel(t) : '';
-      return row(d.l, PA_START[d.k], tat, d.k, d.k === 'swatch' ? '<span class="small">Merchant of the brand — <a href="#/customers">CDB → Merchandiser</a></span>'
-        : '<select data-adr="' + d.k + '" data-i="def">' + doerOpts(doers, cur(d.k), 'Not set') + '</select>'); }).join('') +
-    AUTO_ACTS.map(a => row(a.l, 'GRN saved', '1 day', a.k, '<select data-adr="' + a.k + '" data-i="def">' + doerOpts(doers, cur(a.k), 'Not set') + '</select>')).join('') +
-    '</table></div>';
-}
-function atSaveRule(sel) {
-  if (!isAdminRole()) return; const st = settings(); st.act_doer = st.act_doer || {}; const k = sel.dataset.adr;
-  st.act_doer[k] = sel.value ? [{ field: '', value: '', doer: sel.value }] : [];
-  Store.setSettings(st); AT_CACHE.t = 0; const a = AUTO_ACTS.find(x => x.k === k);
-  audit('settings.act_doer', a ? a.l : paDef(k).l, sel.value || 'Not set'); flash('Saved.');
-}
 
 /* ================= Escalations screen ================= */
 const ESC_UI = { f: 'open', tab: 'list' };

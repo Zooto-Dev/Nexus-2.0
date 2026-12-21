@@ -31,6 +31,11 @@ ACTIONS['ppt-map'] = el => {
 };
 // the brand's merchant does it; with none in the CDB it goes to a senior merchant
 function pptDoer(brand) {
+  const c = actCond('ppt', brand); if (c) return c;
+  if (actFixed('ppt')) return actDef('ppt');
+  return pptAutoDoer(brand) || actDef('ppt');
+}
+function pptAutoDoer(brand) {
   const m = brandPeople(brand).merchant;
   const u = Store.all('users').find(x => x.doer && x.active !== false && (norm(x.doer) === norm(m) || norm(String(x.name || '').split(/[\s(]/)[0]) === norm(m)));
   if (u) return u.doer;
@@ -42,7 +47,7 @@ const pptTaskFor = (brand, article) => Store.all('checklist').find(t => t.src ==
 function pptRaise(o) {
   const brand = o.customer_name || o.brand || ''; if (!brand) return 0;
   const doer = pptDoer(brand); if (!doer) return 0;
-  const due = ymdOf(new Date(Date.now() + 3 * 86400000));
+  const due = ymdOf(new Date(Date.now() + taskDue('ppt', 3) * 86400000));
   let n = 0;
   (o.lines || []).forEach(l => {
     const art = String(l.article || '').trim(); if (!art) return;
