@@ -561,10 +561,13 @@ async function ohPull() {
 function ohTeamOf(code, all) { const out = []; const walk = c => (all || Store.all('org_chart')).filter(x => x.mgr_code === c).forEach(x => { if (!out.includes(x.code)) { out.push(x.code); walk(x.code); } }); walk(norm(code).toUpperCase()); return out; }
 VIEWS.orgchart = {
   mod: 'settings', render() {
-    const admin = isAdminRole(); const saved = Store.all('org_chart'); const list = OH_UI.list; const all = list || saved;
+    const admin = isAdminRole(); const saved = Store.all('org_chart'); const list = OH_UI.list; const raw = list || saved;
+    // only people who are Nexus 2.0 users (matched by employee code); someone reporting to a non-user moves up to the next user above
+    const byRaw = {}; raw.forEach(x => { byRaw[x.code] = x; }); const isU = x => !!(x && ohNexusUser(x.code));
+    const all = raw.filter(isU).map(x => { let m = x.mgr_code, n = 0; while (m && byRaw[m] && !isU(byRaw[m]) && n++ < 50) m = byRaw[m].mgr_code; return Object.assign({}, x, { mgr_code: m && isU(byRaw[m]) ? m : '' }); });
     const byCode = {}; all.forEach(x => { byCode[x.code] = x; });
     const q = norm(OH_UI.q);
-    const unresolved = all.filter(x => x.mgr_raw && !x.mgr_code);
+    const unresolved = raw.filter(x => isU(x) && x.mgr_raw && !x.mgr_code);
     const kids = c => all.filter(x => x.mgr_code === c).sort((a, b) => a.name.localeCompare(b.name));
     // a root is a person whose manager is not among the staff (the top, or a manager outside the list)
     const roots = all.filter(x => !x.mgr_code || !byCode[x.mgr_code]).sort((a, b) => kids(b.code).length - kids(a.code).length || a.name.localeCompare(b.name));
@@ -578,7 +581,7 @@ VIEWS.orgchart = {
       (list && admin ? '<button class="btn" data-act="oh-save" data-confirm="Save this hierarchy?">Save hierarchy (' + list.length + ' staff)</button>' : '') +
       seg('ohView', [{ v: 'list', l: 'List' }, { v: 'chart', l: 'Chart' }], OH_UI.view) +
       '<input id="ohQ" placeholder="Search name / code / department…" value="' + esc(OH_UI.q) + '" style="width:240px">' +
-      '<span class="muted small">' + (list ? 'From Payroll just now — staff only, not saved yet' : saved.length ? saved.length + ' staff saved · ' + roots.length + ' at the top' : 'Nothing saved yet') + (OH_UI.msg ? ' · <span class="late-txt">' + esc(OH_UI.msg) + '</span>' : '') + '</span><span class="grow"></span>' +
+      '<span class="muted small">' + (list ? all.length + ' Nexus users from Payroll just now — not saved yet' : saved.length ? all.length + ' Nexus users · ' + roots.length + ' at the top' : 'Nothing saved yet') + (OH_UI.msg ? ' · <span class="late-txt">' + esc(OH_UI.msg) + '</span>' : '') + '</span><span class="grow"></span>' +
       (all.length ? '<button class="btn" data-act="oh-csv">Export CSV</button>' : '') + '</div>';
     if (unresolved.length) h += '<div class="panel" style="margin-bottom:10px"><b>' + unresolved.length + ' manager name(s) could not be matched</b> — Payroll has them as free text. Fix the reporting manager in Payroll (name with the code, e.g. "RAHUL (ZM01234)") and sync again:<div class="small" style="margin-top:4px">' + unresolved.slice(0, 40).map(x => esc(x.name) + ' → "' + esc(x.mgr_raw) + '"' + (x.mgr_how === 'ambiguous' ? ' (two people with that name)' : '')).join(' · ') + (unresolved.length > 40 ? ' …' : '') + '</div></div>';
     if (OH_UI.view === 'chart' && all.length) h += '<div class="oh-chartbar"><button class="btn sm" data-act="oh-zoom" data-z="-">−</button><span id="ohZoom" class="small">100%</span><button class="btn sm" data-act="oh-zoom" data-z="+">+</button><button class="btn sm" data-act="oh-zoom" data-z="fit">Fit</button><span class="small muted">Drag to move · ' + roots.length + ' at the top · ' + all.length + ' staff</span></div><div id="ohChart" class="oh-chart">' + ohChartSvg(all, roots, kids, hit, q) + '</div>';
