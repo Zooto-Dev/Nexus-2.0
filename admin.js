@@ -503,7 +503,7 @@ const doerDupOf = u => u.doer ? Store.all('users').filter(x => x.id !== u.id && 
 /* ---- Team Hierarchy: who reports to whom among the STAFF, pulled from Nexus_Payroll (codes and names
    only) and kept in org_chart. Shown as teams: a manager, then the people under them, nested. Nothing is
    saved until the admin has seen the list and pressed Save. ---- */
-const OH_UI = { list: null, msg: '', at: 0, q: '' };
+const OH_UI = { list: null, msg: '', at: 0, q: '', view: 'list', zoom: null };
 function ohNexusUser(code) { const c = norm(code); return c ? Store.all('users').find(u => norm(u.emp_code || '') === c) || null : null; }
 async function ohPull() {
   OH_UI.msg = 'Reading the hierarchy from Payroll…'; VIEWS.orgchart.render();
@@ -534,16 +534,102 @@ VIEWS.orgchart = {
     all.filter(x => !seen.has(x.code)).forEach(x => { body += tree(x, 0, seen); });   // anyone left out by a loop in the data
     let h = '<div class="toolbar">' + (admin && CLOUD && !DEMO ? '<button class="btn primary" data-act="oh-pull">' + (list ? 'Refresh from Payroll' : 'Sync from Payroll') + '</button>' : '') +
       (list && admin ? '<button class="btn" data-act="oh-save" data-confirm="Save this hierarchy?">Save hierarchy (' + list.length + ' staff)</button>' : '') +
+      seg('ohView', [{ v: 'list', l: 'List' }, { v: 'chart', l: 'Chart' }], OH_UI.view) +
       '<input id="ohQ" placeholder="Search name / code / department…" value="' + esc(OH_UI.q) + '" style="width:240px">' +
       '<span class="muted small">' + (list ? 'From Payroll just now — staff only, not saved yet' : saved.length ? saved.length + ' staff saved · ' + roots.length + ' at the top' : 'Nothing saved yet') + (OH_UI.msg ? ' · <span class="late-txt">' + esc(OH_UI.msg) + '</span>' : '') + '</span><span class="grow"></span>' +
       (all.length ? '<button class="btn" data-act="oh-csv">Export CSV</button>' : '') + '</div>';
     if (unresolved.length) h += '<div class="panel" style="margin-bottom:10px"><b>' + unresolved.length + ' manager name(s) could not be matched</b> — Payroll has them as free text. Fix the reporting manager in Payroll (name with the code, e.g. "RAHUL (ZM01234)") and sync again:<div class="small" style="margin-top:4px">' + unresolved.slice(0, 40).map(x => esc(x.name) + ' → "' + esc(x.mgr_raw) + '"' + (x.mgr_how === 'ambiguous' ? ' (two people with that name)' : '')).join(' · ') + (unresolved.length > 40 ? ' …' : '') + '</div></div>';
-    h += '<div class="tbl-wrap"><table><tr><th>Team</th><th>Code</th><th>Department</th><th>Designation</th><th>Reports to</th><th>Nexus login</th></tr>' +
+    if (OH_UI.view === 'chart' && all.length) h += '<div class="oh-chartbar"><button class="btn sm" data-act="oh-zoom" data-z="-">−</button><span id="ohZoom" class="small">100%</span><button class="btn sm" data-act="oh-zoom" data-z="+">+</button><button class="btn sm" data-act="oh-zoom" data-z="fit">Fit</button><span class="small muted">Drag to move · ' + roots.length + ' at the top · ' + all.length + ' staff</span></div><div id="ohChart" class="oh-chart">' + ohChartSvg(all, roots, kids, hit, q) + '</div>';
+    else h += '<div class="tbl-wrap"><table><tr><th>Team</th><th>Code</th><th>Department</th><th>Designation</th><th>Reports to</th><th>Nexus login</th></tr>' +
       (body || '<tr><td colspan="6" class="empty">' + (admin ? 'Press "Sync from Payroll" to read who reports to whom.' : 'No hierarchy saved yet.') + '</td></tr>') + '</table></div>';
     const m = setMain(h);
+    onSeg(e => { if (e.target.dataset.seg === 'ohView') { OH_UI.view = e.detail; VIEWS.orgchart.render(); } });
+    if (OH_UI.view === 'chart') ohChartWire();
     $('#ohQ', m).addEventListener('input', e => { OH_UI.q = e.target.value; VIEWS.orgchart.render(); const i = $('#ohQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
   }
 };
+/* ---- Team Hierarchy as a chart: top-down tree of cards. A manager whose people have nobody under them gets them
+   in a neat column (two columns for a big team) instead of one very wide row. Zoom, Fit and drag to move. ---- */
+const OH_COLORS = ['#1a56c8', '#13795b', '#b26a00', '#6d4dc4', '#c0392b', '#0f7b8a', '#8a4b0f', '#2d6a4f', '#5b3fa3', '#a1356c'];
+let OH_DEPTS = [];   // each department its own colour, in alphabetical order
+function ohDeptColor(d) { const k = norm(d || ''); if (!k) return '#8a96ad'; const i = OH_DEPTS.indexOf(k); return OH_COLORS[(i < 0 ? 0 : i) % OH_COLORS.length]; }
+function ohChartSvg(all, roots, kids, hit, q) {
+  const W = 196, H = 66, GX = 22, GY = 56, CG = 10, PAD = 24;
+  OH_DEPTS = Array.from(new Set(all.map(x => norm(x.dept || '')).filter(Boolean))).sort();
+  const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  const seen = new Set();
+  // size of each subtree: { w, h, stack (column layout), cols }
+  const size = x => {
+    if (seen.has(x.code)) return { w: 0, h: 0, skip: true }; seen.add(x.code);
+    const ch = kids(x.code).filter(k => !seen.has(k.code));
+    x._ch = ch;
+    if (!ch.length) return (x._s = { w: W, h: H });
+    const leaves = ch.every(k => !kids(k.code).length);
+    if (leaves && ch.length >= 4) { ch.forEach(k => seen.add(k.code)); const cols = ch.length > 8 ? 2 : 1; const rows = Math.ceil(ch.length / cols);
+      return (x._s = { w: Math.max(W, cols * W + (cols - 1) * GX), h: H + GY + rows * H + (rows - 1) * CG, stack: true, cols }); }
+    const ss = ch.map(size).filter(z => !z.skip); x._ch = ch.filter(k => k._s);
+    const w = Math.max(W, ss.reduce((a, z) => a + z.w, 0) + GX * (ss.length - 1));
+    return (x._s = { w, h: H + GY + Math.max(...ss.map(z => z.h)) });
+  };
+  const tops = roots.slice(); all.forEach(x => { if (!roots.includes(x)) return; });
+  const sizes = tops.map(size).filter(z => !z.skip); const tr = tops.filter(t => t._s);
+  // anyone not reached (a loop in the data) is drawn as its own top
+  all.filter(x => !seen.has(x.code)).forEach(x => { const z = size(x); if (!z.skip) { tr.push(x); sizes.push(z); } });
+  const totalW = PAD * 2 + sizes.reduce((a, z) => a + z.w, 0) + GX * 2 * Math.max(0, sizes.length - 1);
+  const totalH = PAD * 2 + Math.max(H, ...sizes.map(z => z.h));
+  let out = '', lines = '';
+  const card = (x, cx, y) => {
+    const col = ohDeptColor(x.dept); const dim = q && !hit(x); const on = q && hit(x); const u = ohNexusUser(x.code); const team = ohTeamOf(x.code, all).length;
+    return '<g class="oh-card"' + (dim ? ' opacity=".28"' : '') + '><title>' + esc(x.name + ' · ' + (x.desig || '') + ' · ' + (x.dept || '') + ' · ' + x.code) + '</title>' +
+      '<rect x="' + (cx - W / 2) + '" y="' + y + '" width="' + W + '" height="' + H + '" rx="10" fill="#fff" stroke="' + (on ? '#b26a00' : '#d9e0ea') + '" stroke-width="' + (on ? 2.5 : 1) + '"/>' +
+      '<rect x="' + (cx - W / 2) + '" y="' + y + '" width="5" height="' + H + '" rx="2" fill="' + col + '"/>' +
+      '<text x="' + (cx - W / 2 + 14) + '" y="' + (y + 21) + '" class="oh-n">' + esc(cut(x.name, 22)) + '</text>' +
+      '<text x="' + (cx - W / 2 + 14) + '" y="' + (y + 38) + '" class="oh-d">' + esc(cut(x.desig || '—', 27)) + '</text>' +
+      '<text x="' + (cx - W / 2 + 14) + '" y="' + (y + 54) + '" class="oh-s" fill="' + col + '">' + esc(cut(x.dept || '', 18)) + '</text>' +
+      (team ? '<rect x="' + (cx + W / 2 - 42) + '" y="' + (y + 43) + '" width="34" height="16" rx="8" fill="#eef2f8"/><text x="' + (cx + W / 2 - 25) + '" y="' + (y + 55) + '" text-anchor="middle" class="oh-t">👥' + team + '</text>' : '') +
+      (u ? '' : '<circle cx="' + (cx + W / 2 - 10) + '" cy="' + (y + 12) + '" r="4" fill="#c3cad6"><title>No Nexus login</title></circle>') + '</g>';
+  };
+  const elbow = (x1, y1, x2, y2) => { const my = Math.round((y1 + y2) / 2); return 'M' + x1 + ',' + y1 + ' V' + my + ' H' + x2 + ' V' + y2; };
+  const place = (x, left, y) => {
+    const z = x._s; const cx = left + z.w / 2; out += card(x, cx, y);
+    if (!x._ch || !x._ch.length) return;
+    if (z.stack) {
+      const cols = z.cols, rows = Math.ceil(x._ch.length / cols); const bw = cols * W + (cols - 1) * GX; const bl = cx - bw / 2;
+      const y0 = y + H + GY; const spineX = cols === 1 ? cx - W / 2 - 10 : cx;
+      x._ch.forEach((k, i) => { const c = cols === 1 ? 0 : Math.floor(i / rows), r = cols === 1 ? i : i % rows; const kcx = bl + c * (W + GX) + W / 2, ky = y0 + r * (H + CG);
+        out += card(k, kcx, ky);
+        const sx = cols === 1 ? spineX : (c === 0 ? kcx + W / 2 + GX / 2 : kcx - W / 2 - GX / 2);
+        lines += '<path d="M' + sx + ',' + (ky + H / 2) + ' H' + (c === 0 && cols > 1 ? kcx + W / 2 : kcx - W / 2) + '" class="oh-l"/>';
+      });
+      const lastY = y0 + (rows - 1) * (H + CG) + H / 2;
+      if (cols === 1) lines += '<path d="M' + cx + ',' + (y + H) + ' V' + (y + H + GY / 2) + ' H' + spineX + ' V' + lastY + '" class="oh-l"/>';
+      else lines += '<path d="M' + cx + ',' + (y + H) + ' V' + lastY + '" class="oh-l"/>';
+      return;
+    }
+    let l = left + (z.w - (x._ch.reduce((a, k) => a + k._s.w, 0) + GX * (x._ch.length - 1))) / 2;
+    x._ch.forEach(k => { const kc = l + k._s.w / 2; lines += '<path d="' + elbow(cx, y + H, kc, y + H + GY) + '" class="oh-l"/>'; place(k, l, y + H + GY); l += k._s.w + GX; });
+  };
+  let left = PAD; tr.forEach((t, i) => { place(t, left, PAD); left += t._s.w + GX * 2; });
+  return '<svg xmlns="http://www.w3.org/2000/svg" class="oh-svg" width="' + totalW + '" height="' + totalH + '" viewBox="0 0 ' + totalW + ' ' + totalH + '" data-w="' + totalW + '" data-h="' + totalH + '">' +
+    '<rect width="' + totalW + '" height="' + totalH + '" fill="#f7f9fd"/>' + lines + out + '</svg>';
+}
+function ohApplyZoom() {
+  const box = $('#ohChart'); const svg = box && box.querySelector('svg'); if (!svg) return;
+  const w = +svg.dataset.w, h = +svg.dataset.h;
+  const z = OH_UI.zoom == null ? Math.max(0.35, Math.min(1, (box.clientWidth - 8) / w)) : OH_UI.zoom;
+  svg.setAttribute('width', Math.round(w * z)); svg.setAttribute('height', Math.round(h * z));
+  const t = $('#ohZoom'); if (t) t.textContent = Math.round(z * 100) + '%'; OH_UI.zv = z;
+}
+function ohChartWire() {
+  const box = $('#ohChart'); if (!box) return; ohApplyZoom();
+  let drag = null;
+  box.addEventListener('mousedown', e => { if (e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, l: box.scrollLeft, t: box.scrollTop }; box.classList.add('grab'); e.preventDefault(); });
+  window.addEventListener('mousemove', e => { if (!drag) return; box.scrollLeft = drag.l - (e.clientX - drag.x); box.scrollTop = drag.t - (e.clientY - drag.y); });
+  window.addEventListener('mouseup', () => { drag = null; box.classList.remove('grab'); });
+  // with a search, bring the first match into view
+  if (OH_UI.q) { const g = Array.from(box.querySelectorAll('.oh-card')).find(x => !x.getAttribute('opacity')); if (g) { const r = g.getBBox(); box.scrollLeft = Math.max(0, r.x * OH_UI.zv - box.clientWidth / 2); box.scrollTop = Math.max(0, r.y * OH_UI.zv - 80); } }
+}
+ACTIONS['oh-zoom'] = el => { const z = el.dataset.z; OH_UI.zoom = z === 'fit' ? null : Math.max(0.25, Math.min(1.6, (OH_UI.zv || 1) + (z === '+' ? 0.15 : -0.15))); ohApplyZoom(); };
 ACTIONS['oh-pull'] = () => { if (!isAdminRole()) return; ohPull(); };
 ACTIONS['oh-save'] = () => {
   if (!isAdminRole() || !OH_UI.list) return;
