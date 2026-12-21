@@ -203,7 +203,8 @@ VIEWS.home = {
     if (D.escToMe.length) S.esc += '<div class="dcard"><div class="dh3">' + (self ? 'Escalated to me' : 'Escalated to ' + esc(person)) + '<span class="n red">' + D.escToMe.length + '</span><span class="grow"></span><a class="small" href="#/escalations">All</a></div>' + D.escToMe.slice(0, 6).map(escLine).join('') + '</div>';
 
     // the team of a head of department: score and what is still open with each person
-    S.team += teamCard(who);
+    const tmList = typeof teamOf === 'function' ? teamOf(who) : [];
+    if (tmList.length) S.team = HT_UI.tab === 'team' ? sxTeamHtml(who, tmList) : ' ';   // the Score view of the Super Admin, for me + the people under me
     // requests this person sent for approval
     S.req += myRequestsCard(names);
     if (typeof feedbackCard === 'function') S.req += feedbackCard(names);
@@ -256,8 +257,9 @@ VIEWS.home = {
     if (!tabs.some(t => t.v === HT_UI.tab)) HT_UI.tab = 'work';
     h += '<div class="toolbar" style="margin-top:6px">' + seg('htTab', tabs, HT_UI.tab) + '</div>' + (S[HT_UI.tab] || '<div class="panel empty">Nothing here</div>');
     const m = setMain(h);
+    if (HT_UI.tab === 'team' && typeof sxBind === 'function') sxBind();
     const w = $('#htWho'); if (w) w.addEventListener('change', () => { HT_UI.who = w.value; HT_UI.heldAll = false; VIEWS.home.render(); });
-    onSeg(e => { if (e.target.dataset.seg === 'htTab') { HT_UI.tab = e.detail; VIEWS.home.render(); return; } if (e.target.dataset.seg === 'htf') { HT_UI.f = e.detail; VIEWS.home.render(); } if (e.target.dataset.seg === 'mrf') { MR_UI.f = e.detail; VIEWS.home.render(); } });
+    onSeg(e => { const sk = e.target.dataset.seg; if (sk === 'htTab') { if (e.detail !== 'team') SX_UI.open = null; HT_UI.tab = e.detail; VIEWS.home.render(); return; } if (sk === 'sxView' || sk === 'sxGran' || sk === 'sxMx') { SX_UI[sk === 'sxView' ? 'view' : sk === 'sxGran' ? 'gran' : 'mx'] = e.detail; VIEWS.home.render(); return; } if (e.target.dataset.seg === 'htf') { HT_UI.f = e.detail; VIEWS.home.render(); } if (e.target.dataset.seg === 'mrf') { MR_UI.f = e.detail; VIEWS.home.render(); } });
     return m;
   }
 };

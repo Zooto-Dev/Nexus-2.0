@@ -37,7 +37,13 @@ function sxBuckets(from, to, gran) {
 
 /* ---------- numbers ---------- */
 const SX_UI = { tab: 'apr', view: 'dept', per: 'tm', from: '', to: '', dept: '', src: '', gran: 'auto', mx: 'dept', open: null };
-function sxRows(from, to) { const src = SX_UI.src; return scoreRows(from, to, src ? allTasks().filter(t => t.src === src) : null); }
+// SX_LIMIT: when set (a team's Home › My team), every score view counts only these doers
+let SX_LIMIT = null;
+function sxRows(from, to) { const src = SX_UI.src; const r = scoreRows(from, to, src ? allTasks().filter(t => t.src === src) : null); return SX_LIMIT ? r.filter(x => SX_LIMIT.has(norm(x.doer))) : r; }
+function sxTeamHtml(who, team) {
+  SX_LIMIT = new Set([who].concat(team).map(norm)); if (!SX_UI.teamInit) { SX_UI.teamInit = true; SX_UI.view = 'doer'; }
+  try { return sxHtml(); } finally { SX_LIMIT = null; }
+}
 const sxDeptOf = r => r.dept || 'No department';
 function sxAgg(list) {   // a group of score rows → one row
   const a = { people: list.length, total: 0, completed: 0, onTime: 0, late: 0, overdue: 0, pending: 0, esc1: 0, esc2: 0, score: null };
@@ -113,7 +119,7 @@ function sxHtml() {
   const from = SX_UI.from, to = SX_UI.to, gran = sxGran(from, to, SX_UI.gran);
   if (SX_UI.open) return sxDetail(SX_UI.open);
   const all = sxRows(from, to); const rows = all.filter(r => !SX_UI.dept || sxDeptOf(r) === SX_UI.dept);
-  const depts = Array.from(new Set(all.map(sxDeptOf).concat(Store.all('users').map(u => u.department).filter(Boolean)))).sort();
+  const depts = Array.from(new Set(all.map(sxDeptOf).concat(Store.all('users').filter(u => !SX_LIMIT || SX_LIMIT.has(norm(u.doer || ''))).map(u => u.department).filter(Boolean)))).sort();
   const srcs = Array.from(new Set(allTasks().map(t => t.src))).sort();
   const A = sxAgg(rows); const E = sxEsc(rows.map(r => r.doer), from, to);
   let h = '<div class="toolbar sx-bar">' + seg('sxView', [{ v: 'dept', l: 'Department' }, { v: 'doer', l: 'Doer' }, { v: 'time', l: 'Time' }], SX_UI.view) +
@@ -183,7 +189,7 @@ function sxTimeView(rows, bk, gran) {
 
 /* ---------- detailed summary page of one person or one department ---------- */
 function sxWhoSel(o) {
-  const doers = Array.from(new Set(allDoers().concat(allTasks().filter(t => t.doer && t.doer !== 'SYSTEM' && !t.demo).map(t => t.doer.toUpperCase())))).sort(); const depts = Array.from(new Set(Store.all('users').map(u => u.department).filter(Boolean))).sort();
+  const doers = Array.from(new Set(allDoers().concat(allTasks().filter(t => t.doer && t.doer !== 'SYSTEM' && !t.demo).map(t => t.doer.toUpperCase())))).filter(d => !SX_LIMIT || SX_LIMIT.has(norm(d))).sort(); const depts = Array.from(new Set(Store.all('users').filter(u => !SX_LIMIT || SX_LIMIT.has(norm(u.doer || ''))).map(u => u.department).filter(Boolean))).sort();
   const cur = o ? o.t + '|' + o.k : '';
   return '<select id="sxWho" class="sx-who"><option value="">Summary of…</option><optgroup label="Doer">' + doers.map(d => { const u = userOfDoer(d); return '<option value="doer|' + esc(d) + '"' + (cur === 'doer|' + d ? ' selected' : '') + '>' + esc(d) + (u && u.name && norm(u.name) !== norm(d) ? ' · ' + esc(u.name) : '') + '</option>'; }).join('') + '</optgroup>' +
     '<optgroup label="Department">' + depts.concat(['No department']).map(d => '<option value="dept|' + esc(d) + '"' + (cur === 'dept|' + d ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</optgroup></select>';
@@ -196,7 +202,7 @@ function sxDetail(o) {
   const A = sxAgg(mine); const R = mine[0];
   const scored = [].concat(...mine.map(r => r.tasks));
   const f = new Date(from + 'T00:00:00'), tt = new Date(to + 'T23:59:59');
-  const doerSet = new Set(isD ? Store.all('users').filter(u => u.doer && (u.department || 'No department') === o.k).map(u => norm(u.doer)).concat(mine.map(r => norm(r.doer))) : [norm(o.k)]);
+  const doerSet = new Set((isD ? Store.all('users').filter(u => u.doer && (u.department || 'No department') === o.k).map(u => norm(u.doer)).concat(mine.map(r => norm(r.doer))) : [norm(o.k)]).filter(d => !SX_LIMIT || SX_LIMIT.has(d)));
   // every task of the period, plus every task still open whatever its plan date (a PO due in December is still work to do today)
   const list = allTasks().filter(t => doerSet.has(norm(t.doer || '')) && (!SX_UI.src || t.src === SX_UI.src) && !t.demo && !t.dup && t.planned && ((t.planned >= f && t.planned <= tt) || (!t.done && t.planned > tt))).sort((a, b) => b.planned - a.planned);
   const escs = Store.all('escalations').filter(e => doerSet.has(norm(e.doer || '')) && (e.raised_at || e.planned || '') >= from + 'T00:00:00' && (e.raised_at || e.planned || '') <= to + 'T23:59:59').sort((a, b) => (b.raised_at || '') < (a.raised_at || '') ? -1 : 1);
@@ -250,7 +256,14 @@ function sxDetail(o) {
   return h;
 }
 ACTIONS['sx-open'] = el => {
-  if (!isSuperAdmin()) return;
+  if (!isSuperAdmin()) {   // a team lead opens a person (or a department) of their own team, inside Home › My team
+    const team = typeof teamOf === 'function' ? [ME.doer].concat(teamOf(ME.doer)).map(norm) : [];
+    if (el.dataset.t === 'doer' && !team.includes(norm(el.dataset.k))) return;
+    if (el.dataset.t !== 'doer' && team.length < 2) return;
+    SX_UI.open = { t: el.dataset.t, k: el.dataset.k, from: el.dataset.f || '', to: el.dataset.to || '' }; HT_UI.tab = 'team';
+    audit('home.score_view', (el.dataset.t === 'dept' ? 'Department ' : 'Doer ') + el.dataset.k, 'team view');
+    if (curView().v !== 'home') go('home'); else VIEWS.home.render(); window.scrollTo(0, 0); return;
+  }
   SX_UI.open = { t: el.dataset.t, k: el.dataset.k, from: el.dataset.f || '', to: el.dataset.to || '' }; SX_UI.tab = 'score'; HT_UI.who = ME.doer || '';
   audit('home.score_view', (el.dataset.t === 'dept' ? 'Department ' : 'Doer ') + el.dataset.k, (el.dataset.f || SX_UI.from) + ' – ' + (el.dataset.to || SX_UI.to));
   if (curView().v !== 'home') go('home'); else VIEWS.home.render(); window.scrollTo(0, 0);
