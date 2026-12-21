@@ -37,6 +37,8 @@ const TASK_DOC_KINDS = ['dsp_invoice', 'dsp_details', 'sample_approve', 'po_inw'
 // activities that have an automatic doer: picking a person makes it fixed; the setup person is the fallback otherwise
 const ACT_AUTO = { inward: 'Person who raised the PO', swatch: 'Merchant of the brand (CDB)', ppt: 'Junior merchant of the brand (CDB)' };
 ACT_FIELD.ppt = 'brand';
+// the backup row of an automatic doer, in plain words
+const ACT_AUTO_FB = { inward: 'PO raiser has no Nexus login', swatch: 'Brand has no merchant in the CDB', ppt: 'Brand has no merchant in the CDB' };
 const TASK_SEEN = new Set();
 const actMode = k => ((settings().act_mode || {})[k] === 'fixed' ? 'fixed' : 'auto');
 const actFixed = k => !!ACT_AUTO[k] && actMode(k) === 'fixed';
@@ -80,7 +82,7 @@ function tsDoerRows(k, fb, ed) {
   const els = out.length ? 'Otherwise' : 'Always';
   if (auto) {
     out.push({ if: els, cell: tsDoerSel('data-ts="mode" data-k="' + k + '"', actFixed(k) ? actDef(k) : '__auto', auto, '', !ed) });
-    if (!actFixed(k)) out.push({ if: 'Automatic finds nobody', cell: tsDoerSel('data-ts="def" data-k="' + k + '"', actDef(k), '', 'Nobody (no task)', !ed) });
+    if (!actFixed(k)) out.push({ if: ACT_AUTO_FB[k] || 'Automatic finds nobody', cell: tsDoerSel('data-ts="def" data-k="' + k + '"', actDef(k), '', 'Nobody (no task)', !ed) });
   } else out.push({ if: els, cell: tsDoerSel('data-ts="def" data-k="' + k + '"', actDef(k), '', fb ? 'Not set (goes to ' + fb + ')' : 'Not set', !ed) });
   return out;
 }
@@ -143,7 +145,7 @@ function tsChange(el) {
   const setDef = (st, d) => { const rs = rules(st).filter(r => r.field); if (d) rs.push({ field: '', value: '', doer: d }); st.act_doer[k] = rs; };
   if (kind === 'tat' || kind === 'unit') return tsSaveSettings(st => { st.act_tat = st.act_tat || {}; const cur = Object.assign({}, paDef(k) ? paTat(k) : { value: taskDue(k, (taskDef(k) || {}).due || 0), unit: 'days' }); if (kind === 'tat') cur.value = num(v); else cur.unit = v; st.act_tat[k] = cur; }, kind === 'tat' ? 'TAT' : 'TAT unit', k, v);
   if (kind === 'def') return tsSaveSettings(st => setDef(st, v), ACT_AUTO[k] ? 'Fallback doer' : 'Doer', k, v);
-  if (kind === 'mode') return tsSaveSettings(st => { st.act_mode = st.act_mode || {}; if (v === '__auto') st.act_mode[k] = 'auto'; else { st.act_mode[k] = 'fixed'; setDef(st, v); } }, 'Doer', k, v === '__auto' ? 'Automatic (' + ACT_AUTO[k] + ')' : v);
+  if (kind === 'mode') { tsSaveSettings(st => { st.act_mode = st.act_mode || {}; if (v === '__auto') st.act_mode[k] = 'auto'; else { st.act_mode[k] = 'fixed'; setDef(st, v); } }, 'Doer', k, v === '__auto' ? 'Automatic (' + ACT_AUTO[k] + ')' : v); VIEWS.alltasks.render(); return; }
   if (kind === 'cond') return tsSaveSettings(st => { const r = rules(st).find(x => x.field && norm(x.value) === norm(el.dataset.v)); if (r && v) r.doer = v; }, tsHuman(ACT_FIELD[k]) + ' ' + el.dataset.v + ' doer', k, v);
 }
 ACTIONS['ts-addcond'] = el => {
