@@ -48,7 +48,7 @@ ACTIONS['step-done'] = el => {
 function dueToday(s) { const d = s.planned; return d && ymdOf(d) === todayYmd(); }
 
 /* ---------------- Home: one person's dashboard (Admin can pick anyone) ---------------- */
-const HT_UI = { who: '', f: 'all', heldAll: false, team: null };
+const HT_UI = { who: '', f: 'all', heldAll: false, team: null, tab: 'work' };
 function personTasks(doer) {
   const now = new Date(), today = todayYmd(), since = new Date(Date.now() - 30 * 86400000), cal = calInfo();
   const late = (p, a) => { if (!p || !a || a <= p) return 0; try { return cal.workMinutesBetween(p, a); } catch (e) { return Math.round((a - p) / 60000); } };
@@ -179,36 +179,36 @@ VIEWS.home = {
       card('Completed', cnt('Completed'), 'Completed', 'last 30 days', 'done-txt') +
       '<a class="dk-c" data-act="ht-held"><span class="l">Held up</span><span class="v ' + (D.held.length ? 'late-txt' : '') + '">' + D.held.length + '</span><span class="s">others waiting on ' + (self ? 'you' : esc(who)) + '</span></a></div>';
 
-    // main grid: tasks | score, held up, escalations
-    if (self && typeof pcTeamCard === 'function' && isPcUser()) h += pcTeamCard();
-    if (typeof escL1Card === 'function' && Store.all('escalations').some(e => e.status === 'Open' && e.level === 1 && norm(e.l1 || '') === norm(who))) h += escL1Card(who);
-    if (self && typeof sampleApprCard === 'function') h += sampleApprCard(false);
-    if (self && typeof sadjHomeCard === 'function' && typeof sadjCanApprove === 'function' && sadjCanApprove()) h += sadjHomeCard();
-    h += '<div class="dgrid hgrid"><div>' + homeTaskTable(T) + '</div><div>';
-    h += myScoreCard(who);
+    // tabs like the Super Admin home: each section in exactly one tab
+    const S = { work: '', held: '', esc: '', team: '', score: '', req: '', act: '', co: '' };
+    if (self && typeof pcTeamCard === 'function' && isPcUser()) S.work += pcTeamCard();
+    if (typeof escL1Card === 'function' && Store.all('escalations').some(e => e.status === 'Open' && e.level === 1 && norm(e.l1 || '') === norm(who))) S.work += escL1Card(who);
+    if (self && typeof sampleApprCard === 'function') S.work += sampleApprCard(false);
+    if (self && typeof sadjHomeCard === 'function' && typeof sadjCanApprove === 'function' && sadjCanApprove()) S.work += sadjHomeCard();
+    S.work += homeTaskTable(T);
+    S.score += myScoreCard(who);
     const heldShow = HT_UI.heldAll ? D.held : D.held.slice(0, 6);
-    h += '<div class="dcard" id="heldCard"><div class="dh3">' + (self ? 'Held up because of me' : 'Held up because of ' + esc(person)) + '<span class="n">' + D.held.length + '</span></div>' +
+    S.held += '<div class="dcard" id="heldCard"><div class="dh3">' + (self ? 'Held up because of me' : 'Held up because of ' + esc(person)) + '<span class="n">' + D.held.length + '</span></div>' +
       (D.held.length ? heldShow.map(x => '<div class="dl"><div><div class="t">' + esc(x.what) + (x.doer ? ' <span class="muted">· ' + esc(x.doer) + '</span>' : '') + '</div><div class="m">' + esc([x.ref, x.party].filter(Boolean).join(' · ')) + '</div><div class="m">Waiting on ' + (self ? 'my' : esc(person) + '\'s') + ' <b>' + esc(x.because) + '</b> · planned ' + fmtDT(x.planned) + '</div></div><div class="d">' + fmtDelay(x.delay) + '</div></div>').join('') +
         (D.held.length > 6 ? '<div class="dl-more"><a data-act="ht-held-all">' + (HT_UI.heldAll ? 'Show less' : 'Show all ' + D.held.length) + '</a></div>' : '') : '<div class="dl-empty">Nothing is held up</div>') + '</div>';
     const escLine = e => { const role = norm(e.doer) === norm(who) ? 'Doer' : norm(e.l1) === norm(who) ? 'Level 1' : 'Level 2';
       return '<a class="dl" href="#/escalations"><div><div class="t">' + esc(e.task) + '</div><div class="m">' + esc(e.no) + ' · ' + esc([e.ref, e.party].filter(Boolean).join(' · ')) + ' · ' + esc(e.doer) + '</div><div class="m">L' + e.level + ' · ' + role + (e.commit_at ? ' · new date ' + fmtDT(e.commit_at) : '') + '</div></div><div class="d">L' + e.level + '</div></a>'; };
     // this person's own tasks that escalated (+ their tickets that escalated)
     const escN = D.tickets.length + D.escs.length;
-    h += '<div class="dcard"><div class="dh3">Escalations<span class="n' + (escN ? ' red' : '') + '">' + escN + '</span><span class="grow"></span><a class="small" href="#/escalations">All</a></div>' +
+    S.esc += '<div class="dcard"><div class="dh3">Escalations<span class="n' + (escN ? ' red' : '') + '">' + escN + '</span><span class="grow"></span><a class="small" href="#/escalations">All</a></div>' +
       (escN ? D.escs.slice(0, 6).map(escLine).join('') +
         D.tickets.slice(0, 3).map(t => '<a class="dl" href="#/tickets"><div><div class="t">' + esc(t.subject) + '</div><div class="m">Ticket ' + esc(t.no) + ' · ' + esc(t.dept) + ' · ' + esc(t.by) + '</div></div><div class="d">' + Math.floor((Date.now() - new Date(t.at)) / 3600000) + 'h</div></a>').join('')
         : '<div class="dl-empty">No escalations</div>') + '</div>';
     // others' tasks escalated to this person (Level 1 / Level 2 owner)
-    if (D.escToMe.length) h += '<div class="dcard"><div class="dh3">' + (self ? 'Escalated to me' : 'Escalated to ' + esc(person)) + '<span class="n red">' + D.escToMe.length + '</span><span class="grow"></span><a class="small" href="#/escalations">All</a></div>' + D.escToMe.slice(0, 6).map(escLine).join('') + '</div>';
-    h += '</div></div>';
+    if (D.escToMe.length) S.esc += '<div class="dcard"><div class="dh3">' + (self ? 'Escalated to me' : 'Escalated to ' + esc(person)) + '<span class="n red">' + D.escToMe.length + '</span><span class="grow"></span><a class="small" href="#/escalations">All</a></div>' + D.escToMe.slice(0, 6).map(escLine).join('') + '</div>';
 
     // the team of a head of department: score and what is still open with each person
-    h += teamCard(who);
+    S.team += teamCard(who);
     // requests this person sent for approval
-    h += myRequestsCard(names);
-    if (typeof feedbackCard === 'function') h += feedbackCard(names);
+    S.req += myRequestsCard(names);
+    if (typeof feedbackCard === 'function') S.req += feedbackCard(names);
     // open activities (purchase / store / approvals)
-    if (self || sa) h += '<div class="dcard"><div class="dh3">' + (sa ? 'Open activities (everyone)' : 'My open activities') + '<span class="n">' + D.open.length + '</span></div><div class="tbl-wrap"><table><tr><th>Activity</th><th>Reference</th><th>Party</th><th>Responsible</th><th>Planned</th><th>Status</th></tr>' +
+    if (self || sa) S.act += '<div class="dcard"><div class="dh3">' + (sa ? 'Open activities (everyone)' : 'My open activities') + '<span class="n">' + D.open.length + '</span></div><div class="tbl-wrap"><table><tr><th>Activity</th><th>Reference</th><th>Party</th><th>Responsible</th><th>Planned</th><th>Status</th></tr>' +
       (D.open.length ? D.open.slice(0, 60).map(r => '<tr><td>' + esc(r.act) + '</td><td><b>' + esc(r.ref) + '</b></td><td>' + esc(r.party) + '</td><td>' + esc(paDef(r.k).grp) + '</td><td class="nowrap">' + fmtDT(r.planned) + '</td><td><span class="st Pending">Pending</span></td></tr>').join('') : '<tr><td colspan="6" class="empty">Nothing open</td></tr>') + '</table></div></div>';
 
     // company overview for Admin
@@ -223,7 +223,7 @@ VIEWS.home = {
       const payPend = Store.all('dispatches').filter(d => !d.cancelled && d.payment !== 'Received');
       const month = todayYmd().slice(0, 7);
       const dspQty = Store.all('dispatches').filter(d => !d.cancelled && (d.date || '').startsWith(month)).reduce((s2, d) => s2 + d.lines.reduce((a2, l) => a2 + num(l.qty), 0), 0);
-      h += '<div class="dsec">Company</div><div class="dk dk-co">' +
+      S.co += '<div class="dsec">Company</div><div class="dk dk-co">' +
         '<a class="dk-c" href="#/orders"><span class="l">Open orders</span><span class="v">' + openOrders.length + '</span></a>' +
         '<a class="dk-c" href="#/orders/late"><span class="l">Late steps</span><span class="v ' + (late.length ? 'late-txt' : '') + '">' + late.length + '</span></a>' +
         '<a class="dk-c" href="#/dispatch"><span class="l">Ready to dispatch</span><span class="v">' + readyForDispatch().length + '</span></a>' +
@@ -233,7 +233,7 @@ VIEWS.home = {
       const byDoer = {}; late.forEach(x => { const k = x.step.doer || '—'; const b2 = byDoer[k] || (byDoer[k] = { n: 0, d: 0 }); b2.n++; b2.d += x.step.delayMinutes; });
       const lateRows = Object.entries(byDoer).sort((a2, b2) => b2[1].n - a2[1].n);
       const stage = {}; openOrders.forEach(x => { stage[x.st.label] = (stage[x.st.label] || 0) + 1; });
-      h += '<div class="grid2"><div class="dcard"><div class="dh3">Departments</div><div class="tbl-wrap"><table class="nopage"><tr><th>Department</th><th>Item</th><th class="num">Count</th><th>Item</th><th class="num">Count</th></tr>' +
+      S.co += '<div class="grid2"><div class="dcard"><div class="dh3">Departments</div><div class="tbl-wrap"><table class="nopage"><tr><th>Department</th><th>Item</th><th class="num">Count</th><th>Item</th><th class="num">Count</th></tr>' +
         dep('Purchase', 'purchasedash', [['open PO', pos.length, false], ['overdue', poOver.length, poOver.length > 0]]) +
         dep('Merchant', 'swatch', [['QC mismatch', swPend.length, swPend.length > 0], ['open JCs', jcOpen.length, false]]) +
         dep('Store', 'issuance', [['req to issue', reqs.length, false], ['QC pending', smPend.length, false]]) +
@@ -246,19 +246,24 @@ VIEWS.home = {
         (Object.keys(stage).length ? Object.entries(stage).sort((a2, b2) => b2[1] - a2[1]).map(([k, n2]) => '<tr><td>' + esc(k) + '</td><td class="num">' + n2 + '</td></tr>').join('') : '<tr><td colspan="2" class="empty">No open orders</td></tr>') + '</table></div></div></div>';
       if (sa) {
         const board = scoreRows(ymdOf(new Date(Date.now() - 30 * 86400000)), todayYmd());
-        h += '<div class="dcard"><div class="dh3">People score · last 30 days<span class="grow"></span><a class="small" href="#/scorecard">Scorecard</a></div><div class="tbl-wrap"><table><tr><th>Doer</th><th>Department</th><th class="num">Total</th><th class="num">Done</th><th class="num">On time</th><th class="num">Overdue</th><th class="num">Score</th><th class="num">Level 2</th></tr>' +
+        S.co += '<div class="dcard"><div class="dh3">People score · last 30 days<span class="grow"></span><a class="small" href="#/scorecard">Scorecard</a></div><div class="tbl-wrap"><table><tr><th>Doer</th><th>Department</th><th class="num">Total</th><th class="num">Done</th><th class="num">On time</th><th class="num">Overdue</th><th class="num">Score</th><th class="num">Level 2</th></tr>' +
           (board.length ? board.map(r => '<tr class="click" data-act="ht-who" data-d="' + esc(r.doer) + '"><td>' + esc(r.doer) + '</td><td>' + esc(r.dept) + '</td><td class="num">' + r.total + '</td><td class="num">' + r.completed + '</td><td class="num">' + r.onTime + '</td><td class="num' + (r.overdue ? ' late-txt' : '') + '">' + r.overdue + '</td><td class="num"><b class="' + scoreCls(r.score) + '">' + r.score.toFixed(2) + '</b></td><td class="num' + (r.esc2 ? ' late-txt' : '') + '">' + r.esc2 + '</td></tr>').join('') : '<tr><td colspan="8" class="empty">No tasks yet</td></tr>') + '</table></div></div>';
       }
     }
+    const escN2 = D.tickets.length + D.escs.length + D.escToMe.length;
+    const tabs = [{ v: 'work', l: 'My work' }, { v: 'held', l: 'Held up' + (D.held.length ? ' · ' + D.held.length : '') }, { v: 'esc', l: 'Escalations' + (escN2 ? ' · ' + escN2 : '') }]
+      .concat(S.team ? [{ v: 'team', l: 'My team' }] : [], [{ v: 'score', l: 'Score' }, { v: 'req', l: 'My requests' }], S.act ? [{ v: 'act', l: 'Open activities' }] : [], S.co ? [{ v: 'co', l: 'Company' }] : []);
+    if (!tabs.some(t => t.v === HT_UI.tab)) HT_UI.tab = 'work';
+    h += '<div class="toolbar" style="margin-top:6px">' + seg('htTab', tabs, HT_UI.tab) + '</div>' + (S[HT_UI.tab] || '<div class="panel empty">Nothing here</div>');
     const m = setMain(h);
     const w = $('#htWho'); if (w) w.addEventListener('change', () => { HT_UI.who = w.value; HT_UI.heldAll = false; VIEWS.home.render(); });
-    onSeg(e => { if (e.target.dataset.seg === 'htf') { HT_UI.f = e.detail; VIEWS.home.render(); } if (e.target.dataset.seg === 'mrf') { MR_UI.f = e.detail; VIEWS.home.render(); } });
+    onSeg(e => { if (e.target.dataset.seg === 'htTab') { HT_UI.tab = e.detail; VIEWS.home.render(); return; } if (e.target.dataset.seg === 'htf') { HT_UI.f = e.detail; VIEWS.home.render(); } if (e.target.dataset.seg === 'mrf') { MR_UI.f = e.detail; VIEWS.home.render(); } });
     return m;
   }
 };
-ACTIONS['ht-f'] = el => { HT_UI.f = HT_UI.f === el.dataset.f ? 'all' : el.dataset.f; VIEWS.home.render(); };
-ACTIONS['ht-held'] = () => { const c = $('#heldCard'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-ACTIONS['ht-held-all'] = () => { HT_UI.heldAll = !HT_UI.heldAll; VIEWS.home.render(); const c = $('#heldCard'); if (c) c.scrollIntoView({ block: 'start' }); };
+ACTIONS['ht-f'] = el => { HT_UI.f = HT_UI.f === el.dataset.f ? 'all' : el.dataset.f; HT_UI.tab = 'work'; VIEWS.home.render(); };
+ACTIONS['ht-held'] = () => { HT_UI.tab = 'held'; VIEWS.home.render(); };
+ACTIONS['ht-held-all'] = () => { HT_UI.heldAll = !HT_UI.heldAll; HT_UI.tab = 'held'; VIEWS.home.render(); };
 ACTIONS['ht-who'] = el => { if (!el.dataset.d) return; SX_UI.open = null; HT_UI.who = el.dataset.d; HT_UI.f = 'all'; VIEWS.home.render(); window.scrollTo(0, 0); };
 ACTIONS['ht-demo-del'] = () => {
   if (!isSuperAdmin()) return;
