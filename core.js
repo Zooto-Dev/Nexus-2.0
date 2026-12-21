@@ -941,6 +941,7 @@ const NAV = [
     { v: 'invoices', l: 'Invoices', mod: 'accounts' }] },
   { menu: 'Operations', items: [
     { v: 'alltasks', l: 'Task Tracker', mod: 'tasks' },
+    { v: 'pcdesk', l: 'PC Desk', mod: 'tasks', pc: true },
     { v: 'escalations', l: 'Escalations', mod: 'tasks' },
     { v: 'scorecard', l: 'Scorecard', mod: 'tasks' },
     { v: 'activity', l: 'Activity List', mod: 'audit' },
@@ -998,7 +999,7 @@ function navIc(name) { const p = NAV_IC[name]; return p ? '<svg class="ic" viewB
 function renderNav() {
   const { v: cur, param: curP } = curView(); const c = navCounts();
   const cntHtml = k => k && k.n ? '<span class="cnt' + (k.late ? ' late' : '') + '">' + k.n + '</span>' : '';
-  const itemOk = n => (!n.sa || isSuperAdmin()) && canScreen(n.v, n.edit ? 'edit' : 'view');
+  const itemOk = n => (!n.sa || isSuperAdmin()) && (!n.pc || isSuperAdmin() || (typeof isPcUser === 'function' && isPcUser())) && canScreen(n.v, n.edit ? 'edit' : 'view');
   const itemOn = n => cur === n.v && (n.v === 'dispatch' ? (n.p || '') === (curP || '') : true);
   let html = '<div class="brand"><img class="logo-mark" src="nexus-mark.png" alt="">Nexus <b>2.0</b></div>';
   NAV.forEach(n => {

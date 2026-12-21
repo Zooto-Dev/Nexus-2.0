@@ -39,12 +39,17 @@ function allTasks(force) {
   if (!force && AT_CACHE.rows && Date.now() - AT_CACHE.t < 15000) return AT_CACHE.rows;
   const now = new Date(); const cal = calInfo(); const out = [];
   const wm = (a, b) => { try { return cal.workMinutesBetween(a, b); } catch (e) { return Math.round((b - a) / 60000); } };
+  const holds = holdMap();
   const push = x => {
     x.src0 = x.src; x.src = x.src === 'FMS' || x.src === 'Sample' ? 'FMS' : 'NEXUS'; x.proc = x.proc || x.task;
     x.done = !!x.actual; x.dept = deptOfDoer(x.doer);
     x.delay = x.planned ? (x.actual ? (x.actual > x.planned ? wm(x.planned, x.actual) : 0) : (now > x.planned ? wm(x.planned, now) : 0)) : 0;
+    // time the PC kept the task on hold is not delay (MIS score, escalations)
+    const hs = holds.get(x.key);
+    if (hs) { x.hold = hs.find(h => !h.to) || null; x.holdMin = 0;
+      if (x.planned && x.delay) { const end = x.actual || now; hs.forEach(h => { const a = new Date(Math.max(new Date(h.from), x.planned)), b = new Date(Math.min(h.to ? new Date(h.to) : now, end)); if (b > a) x.holdMin += wm(a, b); }); x.delay = Math.max(0, x.delay - x.holdMin); } }
     x.late = x.delay > 0;
-    x.status = x.done ? (x.late ? 'Done late' : 'Done on time') : !x.planned ? 'Waiting' : x.late ? 'Delayed' : ymdOf(x.planned) === todayYmd() ? 'Pending' : 'Upcoming';
+    x.status = x.done ? (x.late ? 'Done late' : 'Done on time') : !x.planned ? 'Waiting' : x.hold ? 'On hold' : x.late ? 'Delayed' : (ymdOf(x.planned) === todayYmd() || x.planned <= now) ? 'Pending' : 'Upcoming';
     out.push(x);
   };
   // FMS steps (orders and samples)
@@ -79,7 +84,9 @@ function tasksOf(doer) { return allTasks().filter(t => norm(t.doer) === norm(doe
 // after: working minutes of delay before Level 1 = 1 working day (09:00–17:30)
 // after_commit_days: once a new date is given at Level 1, the ticket sits with the Level 1 owner for
 // this many days past that date before it becomes a second escalation.
-const ESC_DEF = { after: 510, after_commit_days: 3 };
+// NEW FLOW (Dec 2026): a task open 3 working hours past its plan gets a ticket (remark only); after 3 days the PC
+// escalates it to Level 2 by hand — nothing moves up on its own. The PC can put a task on hold (not delay).
+const ESC_DEF = { after: 180, esc_days: 3 };
 function escCfg() { return Object.assign({}, ESC_DEF, settings().esc || {}); }
 // Level 2 = every Super Admin; Level 1 = department override, else the common Level 1 owner (the PC), else the department head
 const ESC_L2 = 'SUPER ADMIN';
@@ -107,11 +114,11 @@ function escRun(force) {
   const have = new Map(Store.all('escalations').map(t => [t.key, t]));
   // new tickets: open task delayed by more than the threshold
   tasks.forEach(t => {
-    if (t.done || !t.planned || t.demo || t.delay <= cfg.after || have.has(t.key)) return;
+    if (t.done || !t.planned || t.demo || t.hold || t.delay <= cfg.after || have.has(t.key)) return;
     if (now - t.planned > (/Checklist/.test(t.src) ? 7 : 30) * 86400000) return;   // old misses are not raised again
     const id = 'esc_' + escHash(t.key); if (Store.get('escalations', id)) return;
     const e = { id, no: 'ESC-' + id.slice(4), key: t.key, src: t.src, task: t.task, ref: t.ref, party: t.party, doer: t.owner || t.doer || '', planned: t.planned.toISOString(), link: t.link,
-      level: 1, l1: escL1(t.owner || t.doer), l2: escL2(), status: 'Open', raised_at: nowIso(), history: [{ at: nowIso(), by: 'System', what: 'Level 1 — delayed ' + fmtDelay(t.delay) }] };
+      level: 1, l1: escL1(t.owner || t.doer), l2: escL2(), status: 'Open', raised_at: nowIso(), remarks: [], history: [{ at: nowIso(), by: 'System', what: 'Ticket — open ' + fmtDelay(t.delay) + ' past the plan' }] };
     Store.put('escalations', e); have.set(t.key, e);
   });
   // move open tickets on
@@ -121,13 +128,6 @@ function escRun(force) {
       e.status = 'Resolved'; e.resolved_at = t && t.actual ? t.actual.toISOString() : nowIso();
       e.result = !t ? 'Task closed' : e.commit_at && t.actual <= new Date(e.commit_at) ? 'Done by new date' : 'Task done';
       e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Resolved — ' + e.result }]); ch = true;
-    } else if (e.level === 1) {
-      const due = e.commit_at ? new Date(e.commit_at) : null;
-      const days = num(cfg.after_commit_days) || 3;
-      if ((due && now - due > days * 86400000) || (!due && wm(new Date(e.raised_at), now) > cfg.after)) {
-        e.level = 2; e.l2_at = nowIso();
-        e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Level 2 — ' + (due ? days + ' days past the new date ' + fmtDT(due) : 'no new date given in 1 working day') }]); ch = true;
-      }
     }
     if (ch) Store.put('escalations', e);
   });
@@ -151,6 +151,78 @@ ACTIONS['esc-resolve'] = el => {
     e.status = 'Resolved'; e.resolved_at = nowIso(); e.result = 'Resolved by ' + ME.name; e.resolution = v.why; escLog(e, 'Resolved — ' + v.why);
     Store.put('escalations', e); audit('escalation.resolve', e.no, v.why); route();
   });
+};
+
+// ticket helpers
+const escDays = () => num(escCfg().esc_days) || 3;
+const escAgeDays = e => (Date.now() - new Date(e.raised_at)) / 86400000;
+const escCanUp = e => e.status === 'Open' && e.level === 1 && escAgeDays(e) >= escDays();
+const escMayUp = () => isSuperAdmin() || isPcUser();
+const escLastRemark = e => { const r = (e.remarks || []).slice(-1)[0]; return r ? r.text : ''; };
+// the delay of a ticket's task, without the time it spent on hold
+function escDelayOf(e, byKey) {
+  const t = byKey && byKey.get(e.key); if (t && !t.done) return t.delay || 0;
+  const cal = calInfo(); const end = e.resolved_at ? new Date(e.resolved_at) : new Date(); try { return cal.workMinutesBetween(new Date(e.planned), end); } catch (x) { return 0; }
+}
+function escActs(e, t) {
+  if (e.status !== 'Open') return '';
+  let a = '';
+  if (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer)) a += '<button class="btn sm" data-act="esc-remark" data-id="' + esc(e.id) + '">Remark</button> ';
+  if (escMayUp() && t && !t.done) a += t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(e.key) + '">Release hold</button> ' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(e.key) + '">Hold</button> ';
+  if (escMayUp() && e.level === 1) a += escCanUp(e) ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : '<button class="btn sm" disabled title="Can be escalated from ' + esc(fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000)))) + '">Escalate</button> ';
+  if (escCanResolve(e)) a += '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button>';
+  return a;
+}
+// one flat table of tickets (Escalations screen, PC Desk, PC Home)
+function escTable(rows, full) {
+  const byKey = new Map(allTasks().map(t => [t.key, t]));
+  const head = ['Ticket', 'Raised', 'Source', 'Task', 'Reference', 'Party', 'Doer', 'Planned', 'Delay', 'Days open', 'Level', 'Task status', 'Last remark', 'Escalated by'].concat(full ? ['Status', 'Result'] : []).concat(['']);
+  return '<div class="tbl-wrap"><table class="bomflat"><tr>' + head.map(x => '<th' + (/Delay|Days/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' +
+    (rows.length ? rows.map(e => { const t = byKey.get(e.key); const dl = escDelayOf(e, byKey); const days = Math.floor(escAgeDays(e));
+      return '<tr><td><b>' + esc(e.no) + '</b></td><td class="nowrap">' + fmtDT(e.raised_at) + '</td><td>' + esc(e.src) + '</td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.party) + '</td><td>' + esc(e.doer) + '</td>' +
+        '<td class="nowrap">' + fmtDT(e.planned) + '</td><td class="num late-txt">' + (dl ? fmtDelay(dl) : '') + '</td><td class="num' + (e.status === 'Open' && e.level === 1 && escCanUp(e) ? ' late-txt' : '') + '">' + (e.status === 'Open' ? days : '') + '</td>' +
+        '<td><span class="st ' + (e.status !== 'Open' ? 'Done' : e.level === 2 ? 'Late' : 'Pending') + '">' + (e.level === 2 ? 'Level 2' : 'Ticket') + '</span></td><td>' + (t ? esc(t.status) : 'Closed') + '</td><td>' + esc(escLastRemark(e)) + '</td><td>' + esc(e.l2_by || '') + '</td>' +
+        (full ? '<td>' + esc(e.status) + '</td><td>' + esc(e.result || '') + (e.resolution ? ' — ' + esc(e.resolution) : '') + '</td>' : '') +
+        '<td class="nowrap">' + escActs(e, t) + ' <a class="small" data-act="esc-hist" data-id="' + esc(e.id) + '">Log</a></td></tr>'; }).join('')
+      : '<tr><td colspan="' + head.length + '" class="empty">No tickets</td></tr>') + '</table></div>';
+}
+ACTIONS['esc-remark'] = el => {
+  const e = Store.get('escalations', el.dataset.id); if (!e || e.status !== 'Open') return;
+  if (!(isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer))) { flash('Only the doer, the PC or the Super Admin can add a remark.', 'err'); return; }
+  formDialog(e.no + ' · Remark', [{ k: 'r', l: 'Remark', type: 'textarea', req: true }], 'Save', v => {
+    e.remarks = (e.remarks || []).concat([{ at: nowIso(), by: ME.name, text: v.r.trim() }]); escLog(e, 'Remark — ' + v.r.trim());
+    Store.put('escalations', e); audit('escalation.remark', e.no, v.r.trim()); route(); return '';
+  });
+};
+ACTIONS['esc-up'] = el => {
+  const e = Store.get('escalations', el.dataset.id); if (!e || e.status !== 'Open' || e.level !== 1) return;
+  if (!escMayUp()) { flash('Only the PC escalates a ticket.', 'err'); return; }
+  if (!escCanUp(e)) { flash('A ticket can be escalated ' + escDays() + ' days after it was raised (' + fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000))) + ').', 'err'); return; }
+  formDialog(e.no + ' · Escalate to Level 2', [{ k: 'r', l: 'Why', type: 'textarea', req: true }], 'Escalate', v => {
+    e.level = 2; e.l2_at = nowIso(); e.l2_by = ME.name; e.l2_why = v.r.trim(); escLog(e, 'Level 2 — escalated by ' + ME.name + ': ' + v.r.trim());
+    Store.put('escalations', e); audit('escalation.level2', e.no, v.r.trim()); route(); return '';
+  });
+};
+/* ---------- task hold (PC / Super Admin): hold time is not delay ---------- */
+function holdMap() { const m = new Map(); Store.all('task_holds').forEach(h => { if (!h.key) return; if (!m.has(h.key)) m.set(h.key, []); m.get(h.key).push(h); }); return m; }
+const holdOf = key => Store.all('task_holds').find(h => h.key === key && !h.to) || null;
+ACTIONS['task-hold'] = el => {
+  if (!escMayUp()) { flash('Only the PC can put a task on hold.', 'err'); return; }
+  const t = allTasks().find(x => x.key === el.dataset.key); if (!t || t.done) { flash('This task is already done.', 'err'); return; }
+  if (holdOf(t.key)) { flash('Already on hold.', 'err'); return; }
+  formDialog('Hold · ' + t.task + (t.ref ? ' · ' + t.ref : ''), [{ k: 'r', l: 'Why on hold', type: 'textarea', req: true }], 'Hold', v => {
+    // held after the plan: the hold counts from the planned time, so the task shows no delay for it
+    const from = t.planned && new Date() > t.planned ? t.planned : new Date();
+    Store.put('task_holds', { id: uid(), key: t.key, task: t.task, ref: t.ref || '', party: t.party || '', doer: t.doer || '', planned: t.planned ? t.planned.toISOString() : '', from: from.toISOString(), to: '', by: ME.name, at: nowIso(), reason: v.r.trim() });
+    const e = Store.all('escalations').find(x => x.key === t.key && x.status === 'Open'); if (e) { escLog(e, 'Task on hold — ' + v.r.trim()); Store.put('escalations', e); }
+    AT_CACHE.t = 0; audit('task.hold', t.task + (t.ref ? ' · ' + t.ref : ''), (t.doer || '') + ' — ' + v.r.trim()); route(); return '';
+  });
+};
+ACTIONS['task-unhold'] = el => {
+  if (!escMayUp()) return; const h = holdOf(el.dataset.key); if (!h) return;
+  h.to = nowIso(); h.released_by = ME.name; Store.put('task_holds', h);
+  const e = Store.all('escalations').find(x => x.key === h.key && x.status === 'Open'); if (e) { escLog(e, 'Hold released'); Store.put('escalations', e); }
+  AT_CACHE.t = 0; audit('task.unhold', h.task + (h.ref ? ' · ' + h.ref : ''), h.doer || ''); route();
 };
 
 /* ================= scorecard (old MIS formula) ================= */
@@ -190,11 +262,16 @@ const AT_UI = { src: '', st: 'open', who: '', dept: '', from: '', to: '', q: '',
 // the PC (designation PC) follows up everyone's work: she sees every task of every doer — upcoming, pending, done
 function isPcUser() { return !!(ME && ME.doer && escPc() && norm(ME.doer) === norm(escPc())); }
 function atAll() { return isAdminRole() || can('tracker', 'edit') || isPcUser(); }
+// a HOD (Head / Manager / Incharge) sees every task and score of their own department
+function hodDept() { if (atAll() || typeof isHodUser !== 'function' || !isHodUser(ME)) return ''; return String((ME && ME.department) || '').trim(); }
+function deptDoers(dept) { return Array.from(new Set(Store.all('users').filter(u => u.active !== false && u.doer && norm(u.department) === norm(dept)).map(u => u.doer.toUpperCase()))).sort(); }
 VIEWS.alltasks = {
   mod: 'tasks', render(param) {
     if (param) { AT_UI.who = param; AT_UI.st = 'all'; }
     else if (!AT_UI.pcInit && isPcUser()) { AT_UI.pcInit = true; AT_UI.st = 'all'; }
-    const all = atAll(); if (!all) AT_UI.who = ME.doer || '';
+    const all = atAll(); const hd = hodDept();
+    if (hd) { AT_UI.dept = hd; if (AT_UI.who && !deptDoers(hd).some(d => norm(d) === norm(AT_UI.who))) AT_UI.who = ''; }
+    else if (!all) AT_UI.who = ME.doer || '';
     if (!AT_UI.from) { AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 7 * 86400000)); }
     const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(isAdminRole() ? [{ v: 'setup', l: 'Task Setup' }] : []);
     let h = '<div class="toolbar">' + seg('atTab', tabs, AT_UI.tab) + '</div>';
@@ -208,7 +285,7 @@ VIEWS.alltasks = {
       VIEWS.alltasks.rows = rows;
       const srcs = Array.from(new Set(allTasks().map(x => x.src))).sort(); const depts = Array.from(new Set(allTasks().map(x => x.dept).filter(Boolean))).sort();
       h += '<div class="toolbar">' + seg('atSt', [{ v: 'open', l: 'Open' }, { v: 'delayed', l: 'Delayed' }, { v: 'upcoming', l: 'Upcoming' }, { v: 'done', l: 'Done' }, { v: 'late', l: 'Late' }, { v: 'all', l: 'All' }], AT_UI.st) +
-        '<select id="atSrc">' + selOpts(srcs, AT_UI.src, 'All sources') + '</select>' + (all ? '<select id="atWho">' + doerOpts(allDoers(), AT_UI.who, 'All doers') + '</select><select id="atDept">' + selOpts(depts, AT_UI.dept, 'All departments') + '</select>' : '') +
+        '<select id="atSrc">' + selOpts(srcs, AT_UI.src, 'All sources') + '</select>' + (all ? '<select id="atWho">' + doerOpts(allDoers(), AT_UI.who, 'All doers') + '</select><select id="atDept">' + selOpts(depts, AT_UI.dept, 'All departments') + '</select>' : hd ? '<select id="atWho">' + doerOpts(deptDoers(hd), AT_UI.who, 'All of ' + hd) + '</select>' : '') +
         '<input id="atFrom" type="date" value="' + esc(AT_UI.from) + '"><input id="atTo" type="date" value="' + esc(AT_UI.to) + '"><input id="atQ" placeholder="Search…" value="' + esc(AT_UI.q) + '"><span class="muted small">' + rows.length + ' task(s)</span><span class="grow"></span><button class="btn" data-act="at-csv">Export CSV</button></div>';
       // the same tasks summed up by process: how many, done, not done, late — for whatever doer / period is chosen above
       const byP = {}; rows.forEach(x => { const k = x.src + '|' + (x.proc || x.task); const p = byP[k] || (byP[k] = { src: x.src, proc: x.proc || x.task, total: 0, done: 0, pend: 0, late: 0, open: 0 }); p.total++; if (x.done) { p.done++; if (x.late) p.late++; } else { p.pend++; if (x.late) p.open++; } });
@@ -250,6 +327,46 @@ function pcTeamCard() {
 }
 ACTIONS['pc-open'] = el => { AT_UI.tab = 'tasks'; AT_UI.who = el.dataset.d || ''; AT_UI.st = el.dataset.st || 'all'; AT_UI.pcInit = true; AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 30 * 86400000)); go('alltasks'); };
 
+/* ================= PC Desk (Operations): tickets, every open task with Hold, holds, team ================= */
+const PCD_UI = { tab: 'tickets', f: 'open', st: 'Delayed', who: '' };
+VIEWS.pcdesk = {
+  mod: 'tasks', render() {
+    if (!(isSuperAdmin() || isPcUser())) { setMain('<div class="panel empty">The PC Desk is for the PC (designation PC) and the Super Admin.</div>'); return; }
+    escRun(true);
+    const open = Store.all('escalations').filter(e => e.status === 'Open');
+    const nReady = open.filter(escCanUp).length, nL2 = open.filter(e => e.level === 2).length;
+    const holds = Store.all('task_holds').slice().sort((a, b) => (!a.to && b.to ? -1 : a.to && !b.to ? 1 : (b.at || '') < (a.at || '') ? -1 : 1));
+    let h = '<div class="toolbar">' + seg('pcdTab', [{ v: 'tickets', l: 'Tickets · ' + open.filter(e => e.level === 1).length }, { v: 'tasks', l: 'All tasks' }, { v: 'holds', l: 'On hold · ' + holds.filter(x => !x.to).length }, { v: 'team', l: 'Team' }], PCD_UI.tab) + '</div>';
+    if (PCD_UI.tab === 'tickets') {
+      const rows = open.filter(e => PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : e.level === 1).sort((a, b) => escAgeDays(b) - escAgeDays(a));
+      h += '<div class="toolbar">' + seg('pcdF', [{ v: 'open', l: 'Open tickets' }, { v: 'ready', l: 'Can escalate · ' + nReady }, { v: 'l2', l: 'Level 2 · ' + nL2 }], PCD_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>' + escTable(rows, false);
+    } else if (PCD_UI.tab === 'tasks') {
+      const all = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
+      const escBy = new Map(open.map(e => [e.key, e]));
+      const doers = Array.from(new Set(all.map(t => t.doer).filter(Boolean))).sort();
+      const rows = all.filter(t => (!PCD_UI.st || t.status === PCD_UI.st) && (!PCD_UI.who || norm(t.doer) === norm(PCD_UI.who))).sort((a, b) => (b.delay - a.delay) || (a.planned - b.planned));
+      const n = st => all.filter(t => t.status === st && (!PCD_UI.who || norm(t.doer) === norm(PCD_UI.who))).length;
+      h += '<div class="toolbar">' + seg('pcdSt', ['Delayed', 'Pending', 'Upcoming', 'On hold'].map(x => ({ v: x, l: x + ' · ' + n(x) })).concat([{ v: '', l: 'All open' }]), PCD_UI.st) +
+        '<select id="pcdWho">' + doerOpts(doers, PCD_UI.who, 'All doers') + '</select><span class="muted small">' + rows.length + ' task(s)</span></div>' +
+        '<div class="tbl-wrap"><table class="bomflat"><tr><th>Doer</th><th>Department</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
+        (rows.length ? rows.slice(0, 500).map(t => { const e = escBy.get(t.key);
+          return '<tr><td><b>' + esc(t.doer) + '</b></td><td>' + esc(t.dept) + '</td><td>' + esc(t.src) + '</td><td>' + esc(t.proc || '') + '</td><td>' + esc(t.task) + '</td><td>' + esc(t.ref) + '</td><td>' + esc(t.party) + '</td><td class="nowrap">' + fmtDT(t.planned) + '</td>' +
+            '<td><span class="st ' + (t.status === 'Delayed' ? 'Late' : t.status === 'On hold' ? 'Waiting' : t.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + esc(t.status) + '</span></td><td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td><td>' + (e ? esc(e.no) + (e.level === 2 ? ' · L2' : '') : '') + '</td>' +
+            '<td class="nowrap">' + (t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(t.key) + '">Release hold</button>' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(t.key) + '">Hold</button>') + ' <a class="small" href="' + esc(t.link) + '">Open</a></td></tr>'; }).join('')
+          : '<tr><td colspan="12" class="empty">No tasks</td></tr>') + '</table></div>';
+    } else if (PCD_UI.tab === 'holds') {
+      const cal = calInfo(); const wm = (a, b) => { try { return cal.workMinutesBetween(a, b); } catch (x) { return 0; } };
+      h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th>Held from</th><th>Held by</th><th>Reason</th><th>Released</th><th>Released by</th><th class="num">Hold time</th><th></th></tr>' +
+        (holds.length ? holds.map(x => '<tr><td>' + esc(x.task) + '</td><td>' + esc(x.ref) + '</td><td>' + esc(x.party) + '</td><td>' + esc(x.doer) + '</td><td class="nowrap">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap">' + fmtDT(x.from) + '</td><td>' + esc(x.by) + '</td><td>' + esc(x.reason) + '</td>' +
+          '<td class="nowrap">' + (x.to ? fmtDT(x.to) : '<span class="st Pending">On hold</span>') + '</td><td>' + esc(x.released_by || '') + '</td><td class="num">' + fmtDelay(wm(new Date(x.from), x.to ? new Date(x.to) : new Date())) + '</td><td>' + (x.to ? '' : '<button class="btn sm" data-act="task-unhold" data-key="' + esc(x.key) + '">Release hold</button>') + '</td></tr>').join('')
+          : '<tr><td colspan="12" class="empty">Nothing on hold</td></tr>') + '</table></div>';
+    } else h += pcTeamCard();
+    setMain(h);
+    onSeg(e => { const k = e.target.dataset.seg; if (k === 'pcdTab') PCD_UI.tab = e.detail; else if (k === 'pcdF') PCD_UI.f = e.detail; else if (k === 'pcdSt') PCD_UI.st = e.detail; else return; VIEWS.pcdesk.render(); });
+    $('#main').addEventListener('change', e => { if (e.target.id === 'pcdWho') { PCD_UI.who = e.target.value; VIEWS.pcdesk.render(); } });
+  }
+};
+
 /* ================= Escalations screen ================= */
 const ESC_UI = { f: 'open', tab: 'list' };
 VIEWS.escalations = {
@@ -263,16 +380,8 @@ VIEWS.escalations = {
       const list = Store.all('escalations').filter(e => all || escInvolved(e, me)).sort((a, b) => (b.raised_at || '') < (a.raised_at || '') ? -1 : 1);
       const rows = list.filter(e => ESC_UI.f === 'all' || (ESC_UI.f === 'open' ? e.status === 'Open' : ESC_UI.f === 'l1' ? e.status === 'Open' && e.level === 1 : ESC_UI.f === 'l2' ? e.status === 'Open' && e.level === 2 : e.status === 'Resolved'));
       const n = f => list.filter(e => f === 'l1' ? e.status === 'Open' && e.level === 1 : e.status === 'Open' && e.level === 2).length;
-      h += '<div class="toolbar">' + seg('escF', [{ v: 'open', l: 'Open' }, { v: 'l1', l: 'Level 1 · ' + n('l1') }, { v: 'l2', l: 'Level 2 · ' + n('l2') }, { v: 'done', l: 'Resolved' }, { v: 'all', l: 'All' }], ESC_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>';
-      const now = new Date(); const cal = calInfo();
-      h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Ticket</th><th>Raised</th><th>Source</th><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th class="num">Delay</th><th>Level</th><th>Level 1</th><th>New Date</th><th>Reason</th><th>Level 2</th><th>Status</th><th>Result</th><th></th></tr>' +
-        (rows.length ? rows.map(e => {
-          const end = e.resolved_at ? new Date(e.resolved_at) : now; let dl = 0; try { dl = cal.workMinutesBetween(new Date(e.planned), end); } catch (x) {}
-          const acts = e.status !== 'Open' ? '' : (e.level === 1 && !e.commit_at && escCanAct(e, 1) ? '<button class="btn sm" data-act="esc-date" data-id="' + esc(e.id) + '">New date</button> ' : '') + (escCanResolve(e) ? '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button>' : '');
-          return '<tr><td><b>' + esc(e.no) + '</b></td><td class="nowrap">' + fmtDT(e.raised_at) + '</td><td>' + esc(e.src) + '</td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.party) + '</td><td>' + esc(e.doer) + '</td>' +
-            '<td class="nowrap">' + fmtDT(e.planned) + '</td><td class="num late-txt">' + (dl ? fmtDelay(dl) : '') + '</td><td><span class="st ' + (e.status !== 'Open' ? 'Done' : e.level === 2 ? 'Late' : 'Pending') + '">L' + e.level + '</span></td><td>' + esc(e.l1) + '</td>' +
-            '<td class="nowrap">' + (e.commit_at ? fmtDT(e.commit_at) : '') + '</td><td>' + esc(e.commit_why || '') + '</td><td>' + esc(e.l2) + '</td><td>' + esc(e.status) + '</td><td>' + esc(e.result || '') + (e.resolution ? ' — ' + esc(e.resolution) : '') + '</td><td class="nowrap">' + acts + ' <a class="small" data-act="esc-hist" data-id="' + esc(e.id) + '">Log</a></td></tr>';
-        }).join('') : '<tr><td colspan="17" class="empty">No escalations</td></tr>') + '</table></div>';
+      h += '<div class="toolbar">' + seg('escF', [{ v: 'open', l: 'Open' }, { v: 'l1', l: 'Tickets · ' + n('l1') }, { v: 'l2', l: 'Level 2 · ' + n('l2') }, { v: 'done', l: 'Resolved' }, { v: 'all', l: 'All' }], ESC_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>';
+      h += escTable(rows, true);
     }
     setMain(h);
     onSeg(e => { const s = e.target.dataset.seg; if (s === 'escTab') ESC_UI.tab = e.detail; if (s === 'escF') ESC_UI.f = e.detail; VIEWS.escalations.render(); });
@@ -281,7 +390,8 @@ VIEWS.escalations = {
       const st = settings(); st.esc = Object.assign({}, st.esc || {});
       if (t.id === 'escL1all') { st.esc.l1_all = t.value; audit('settings.escalation', 'Level 1', t.value || 'PC'); }
       else if (t.dataset.l1d) { st.esc.l1 = Object.assign({}, st.esc.l1 || {}); if (t.value) st.esc.l1[t.dataset.l1d] = t.value; else delete st.esc.l1[t.dataset.l1d]; audit('settings.escalation', 'Level 1 · ' + t.dataset.l1d, t.value || 'auto'); }
-      else if (t.id === 'escAfter') { st.esc.after = Math.round(num(t.value) * 510); audit('settings.escalation', 'After', t.value + ' day'); }
+      else if (t.id === 'escAfter') { st.esc.after = Math.round(num(t.value) * 60); audit('settings.escalation', 'Ticket after', t.value + ' working hour(s)'); }
+      else if (t.id === 'escDays') { st.esc.esc_days = num(t.value); audit('settings.escalation', 'PC escalates after', t.value + ' day(s)'); }
       else return;
       Store.setSettings(st); flash('Saved.');
     });
@@ -295,8 +405,9 @@ ACTIONS['esc-hist'] = el => {
 function escSetupHtml() {
   const c = escCfg();
   return '<div class="panel" style="max-width:760px"><table class="jckv">' +
-    '<tr><td class="k">Level 1 after delay of</td><td class="v"><select id="escAfter">' + [0.5, 1, 2, 3].map(x => '<option value="' + x + '"' + (Math.abs(c.after / 510 - x) < 0.01 ? ' selected' : '') + '>' + x + ' working day' + (x > 1 ? 's' : '') + '</option>').join('') + '</select></td></tr>' +
-    '<tr><td class="k">Level 1 owner</td><td class="v">PC · ' + esc(escPc() || 'no user with designation PC') + '</td></tr>' +
+    '<tr><td class="k">Ticket when a task is open past its plan by</td><td class="v"><select id="escAfter">' + [1, 2, 3, 4, 6, 8].map(x => '<option value="' + x + '"' + (Math.abs(c.after / 60 - x) < 0.01 ? ' selected' : '') + '>' + x + ' working hour' + (x > 1 ? 's' : '') + '</option>').join('') + '</select></td></tr>' +
+    '<tr><td class="k">PC can escalate to Level 2 after</td><td class="v"><select id="escDays">' + [1, 2, 3, 5, 7].map(x => '<option value="' + x + '"' + (escDays() === x ? ' selected' : '') + '>' + x + ' day' + (x > 1 ? 's' : '') + '</option>').join('') + '</select></td></tr>' +
+    '<tr><td class="k">PC</td><td class="v">' + esc(escPc() || 'no user with designation PC') + '</td></tr>' +
     '<tr><td class="k">Level 2 owner</td><td class="v">Super Admin (' + esc(Store.all('users').filter(u => u.active !== false && u.doer && isSuperDoer(u.doer)).map(u => u.doer.toUpperCase()).join(', ')) + ')</td></tr></table></div>';
 }
 
@@ -306,7 +417,8 @@ VIEWS.scorecard = {
   mod: 'tasks', render() {
     if (!SC_UI.from) { const d = new Date(); SC_UI.from = ymdOf(new Date(d.getFullYear(), d.getMonth(), 1)); SC_UI.to = todayYmd(); }
     const all = atAll();
-    let rows = scoreRows(SC_UI.from, SC_UI.to); if (!all) rows = rows.filter(r => norm(r.doer) === norm(ME.doer || ''));
+    const hd = hodDept(); const mineD = hd ? deptDoers(hd).map(norm) : [];
+    let rows = scoreRows(SC_UI.from, SC_UI.to); if (hd) rows = rows.filter(r => mineD.includes(norm(r.doer)) || norm(r.dept) === norm(hd)); else if (!all) rows = rows.filter(r => norm(r.doer) === norm(ME.doer || ''));
     const depts = Array.from(new Set(rows.map(r => r.dept).filter(Boolean))).sort();
     if (SC_UI.dept) rows = rows.filter(r => r.dept === SC_UI.dept);
     const f1 = x => (Math.round(x * 10) / 10).toFixed(1);
@@ -353,15 +465,9 @@ function saCard(o) {
 /* The first escalation belongs to the Level 1 owner (the PC): it opens her Home with both actions on
    the row. Only when she lets a working day pass does it become a second escalation for the Super Admin. */
 function escL1Card(who) {
-  const mine = Store.all('escalations').filter(e => e.status === 'Open' && e.level === 1 && norm(e.l1 || '') === norm(who || ''))
-    .sort((a, b) => (a.planned || '') < (b.planned || '') ? -1 : 1);
-  const cal = calInfo(); const now = new Date();
-  const body = '<div class="tbl-wrap"><table class="nofilter nopage sa-tb"><tr><th>Ticket</th><th>Task</th><th>Reference</th><th>Doer</th><th>Planned</th><th class="num">Delay</th><th>New date</th><th class="noprint"></th></tr>' +
-    mine.map(e => { let dl = 0; try { dl = cal.workMinutesBetween(new Date(e.planned), now); } catch (x) { }
-      return '<tr><td><b>' + esc(e.no) + '</b></td><td>' + esc(e.task) + '<div class="muted small">' + esc(e.src) + '</div></td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.doer || '') + '</td><td class="nowrap">' + fmtDT(e.planned) + '</td><td class="num late-txt">' + (dl ? fmtDelay(dl) : '') + '</td>' +
-        '<td class="nowrap">' + (e.commit_at ? fmtDT(e.commit_at) + '<div class="muted small">' + esc(e.commit_why || '') + '</div><div class="muted small">goes up ' + fmtD(ymdOf(new Date(new Date(e.commit_at).getTime() + (num(escCfg().after_commit_days) || 3) * 86400000))) + '</div>' : '<span class="muted">not given</span>') + '</td>' +
-        '<td class="noprint nowrap">' + (e.commit_at ? '' : '<button class="btn sm" data-act="esc-date" data-id="' + esc(e.id) + '">New date</button> ') + '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button></td></tr>'; }).join('') + '</table></div>';
-  return '<div class="sa-lbl">First escalations — yours to clear</div>' + saCard({ title: 'First escalations', n: mine.length, tone: 'bad', ico: 'alert', link: '#/escalations', linkText: 'All escalations', empty: 'No first escalation is waiting with you', sub: mine.length ? 'give a new date or resolve — after one working day they go to the Super Admin' : '', body: body });
+  const mine = Store.all('escalations').filter(e => e.status === 'Open' && e.level === 1 && norm(e.l1 || '') === norm(who || '')).sort((a, b) => (a.planned || '') < (b.planned || '') ? -1 : 1);
+  const ready = mine.filter(escCanUp).length;
+  return '<div class="sa-lbl">Tickets — yours to follow up</div>' + saCard({ title: 'Tickets', n: mine.length, tone: 'bad', ico: 'alert', link: '#/pcdesk', linkText: 'PC Desk', empty: 'No open ticket', sub: ready ? ready + ' can be escalated now' : '', body: escTable(mine.slice(0, 15), false) });
 }
 /* ================= The Super Admin home: one tab bar, one section per tab =================
    Every section lives in exactly one tab, so nothing mixes. SX_UI.tab says which tab is open;
@@ -424,8 +530,8 @@ function saHomeHtml(names) {
   // ---- Escalations: the first ones that are mine to clear, then the second ones ----
   if (tab === 'esc') {
     if (l1mine && typeof escL1Card === 'function') h += escL1Card(me);
-    h += '<div class="sa-lbl">Second escalations — only you can close these</div>' + saCard({ title: '2nd escalations', n: l2.length, tone: 'bad', ico: 'alert', link: '#/escalations', linkText: 'All escalations', empty: 'No second escalation open', note: 'A first escalation that ran one working day past its new date lands here.', body:
-      tbl('sa_esc2', ['Ticket', 'Task', 'Reference', 'Doer', 'Planned', 'New date', ''], l2.map(e => '<tr><td><b>' + esc(e.no) + '</b></td><td>' + esc(e.task) + '<div class="muted small">' + esc(e.src) + '</div></td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.doer) + '</td><td class="nowrap">' + fmtDT(e.planned) + '</td><td class="nowrap">' + (e.commit_at ? fmtDT(e.commit_at) : '') + '</td><td><button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button></td></tr>'), 7) });
+    h += '<div class="sa-lbl">Second escalations — only you can close these</div>' + saCard({ title: '2nd escalations', n: l2.length, tone: 'bad', ico: 'alert', link: '#/escalations', linkText: 'All escalations', empty: 'No second escalation open', note: 'Tickets the PC escalated after ' + escDays() + ' days.', body:
+      tbl('sa_esc2', ['Ticket', 'Task', 'Reference', 'Doer', 'Planned', 'Escalated by', 'Why', ''], l2.map(e => '<tr><td><b>' + esc(e.no) + '</b></td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.doer) + '</td><td class="nowrap">' + fmtDT(e.planned) + '</td><td>' + esc(e.l2_by || '') + '</td><td>' + esc(e.l2_why || '') + '</td><td><button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button></td></tr>'), 7) });
     if (l1n && !l1mine) h += '<div class="muted small">' + l1n + ' first escalation(s) are open with their Level 1 owner — they come to you after one working day. <a href="#/escalations">See all</a></div>';
     return h;
   }

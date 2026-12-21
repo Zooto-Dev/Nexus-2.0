@@ -215,6 +215,7 @@ function usDialog(u) {
   d.innerHTML = '<div class="dlg"><div class="dlg-h">' + (isNew ? 'New user' : esc(u.name)) + '</div><table class="jckv">' +
     '<tr><td class="k">Name *</td><td class="v"><input data-us="name" value="' + esc(u.name || '') + '"></td></tr>' +
     '<tr><td class="k">Email (login)</td><td class="v"><input data-us="email" type="email" value="' + esc(u.email || '') + '"' + (isNew || !u.email || (isSuperAdmin() && !self) ? '' : ' disabled') + '>' + (!isNew && u.email && isSuperAdmin() && !self ? '<div class="small muted">Change it to move the login to the new email — the password stays the same.</div>' : '') + '</td></tr>' +
+    (isNew ? '' : '<tr><td class="k">Doer name (FMS)</td><td class="v"><input data-us="doer" value="' + esc(u.doer || '') + '"' + (isSuperAdmin() ? '' : ' disabled') + ' style="text-transform:uppercase"></td></tr>') +
     '<tr><td class="k">Department *</td><td class="v"><select data-us="department">' + selOpts(deptList(), dept) + '</select></td></tr>' +
     '<tr><td class="k">Designation *</td><td class="v"><select data-us="designation">' + selOpts(desigList(dept), u.designation) + '</select></td></tr>' +
     '<tr><td class="k">Role *</td><td class="v"><select data-us="role_id"' + (self ? ' disabled' : '') + '>' + usRoleOpts(u.role_id) + '</select></td></tr>' +
@@ -240,7 +241,13 @@ function usDialog(u) {
     if (emailMove && !v.email) { $('#usMsg', d).textContent = 'Enter the new email.'; return; }
     const newLogin = !hadLogin && !!v.email;
     if (newLogin && !v.pin) v.pin = v.mobile;
-    v.doer = uniqueDoer(v.name, u.id, u.doer);   // tasks and FMS steps are assigned by this name, so it must be unique
+    // a Super Admin can rename the doer: every flow step, setup, brand and task moves to the new name with it
+    const typedDoer = !isNew && isSuperAdmin() && g('doer') ? g('doer').value.trim().toUpperCase().replace(/\s+/g, ' ') : '';
+    const rename = typedDoer && u.doer && norm(typedDoer) !== norm(u.doer) ? { from: String(u.doer).toUpperCase(), to: typedDoer } : null;
+    if (!isNew && isSuperAdmin() && g('doer') && !typedDoer) { $('#usMsg', d).textContent = 'Enter the doer name.'; return; }
+    if (rename && Store.all('users').some(x => x.id !== u.id && x.doer && norm(x.doer) === norm(rename.to))) { $('#usMsg', d).textContent = rename.to + ' is already the doer name of another user.'; return; }
+    if (rename && !/^[A-Z0-9][A-Z0-9 .\-]{1,30}$/.test(rename.to)) { $('#usMsg', d).textContent = 'Doer name: letters, numbers, space, dot or dash (2–31).'; return; }
+    v.doer = rename ? rename.to : uniqueDoer(v.name, u.id, u.doer);   // tasks and FMS steps are assigned by this name, so it must be unique
     const minPin = CLOUD ? 6 : 4;
     const bad = !v.name ? 'Enter the name.' : v.email && v.email !== norm(u.email || '') && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email) ? 'Enter a valid email.' :
       Store.all('users').some(x => x.id !== u.id && v.email && norm(x.email) === v.email) ? 'This email already has a user.' :
@@ -251,6 +258,7 @@ function usDialog(u) {
     if (bad) { $('#usMsg', d).textContent = bad; return; }
     btn.disabled = true; $('#usMsg', d).textContent = '';
     try {
+      if (rename) { const pl = doerRenamePlan(rename.from, rename.to); if (!confirm('Rename doer ' + rename.from + ' → ' + rename.to + '?\n\nIt changes here too:\n' + (pl.lines.length ? pl.lines.join('\n') : '— nothing else uses this name')) ) { btn.disabled = false; return; } }
       if (emailMove && !confirm('Change the login of ' + v.name + ' from ' + oldEmail + ' to ' + v.email + '?\nThey will sign in with the new email from now on (same password).')) { btn.disabled = false; return; }
       if (CLOUD && emailMove) await usCloud({ action: 'email', email: oldEmail, new_email: v.email });
       if (CLOUD) {
@@ -272,7 +280,9 @@ function usDialog(u) {
       const pin = v.pin; delete v.pin;
       Object.assign(doc, v);
       if (pin && !CLOUD) { doc.pin_hash = await hashPin(doc.email, pin); doc.pwd = pin; delete doc.pin_seed; }
-      Store.put('users', doc); audit(isNew ? 'users.create' : 'users.edit', doc.email, roleName(doc.role_id) + ' · ' + doc.department + ' · ' + doc.designation + (emailMove ? ' · login email ' + oldEmail + ' → ' + doc.email : ''));
+      Store.put('users', doc);
+      if (rename) { const pl = doerRenamePlan(rename.from, rename.to); pl.apply(); audit('users.doer_rename', rename.from + ' → ' + rename.to, pl.lines.join(' · ') || 'no other use'); }
+      audit(isNew ? 'users.create' : 'users.edit', doc.email, roleName(doc.role_id) + ' · ' + doc.department + ' · ' + doc.designation + (emailMove ? ' · login email ' + oldEmail + ' → ' + doc.email : ''));
       d.remove(); flash(esc(doc.name) + (isNew ? ' added.' : ' saved.')); VIEWS.users.render();
     } catch (e) { btn.disabled = false; $('#usMsg', d).textContent = e.message; }
   });
@@ -497,6 +507,38 @@ function uniqueDoer(name, selfId, current) {
   const opts = [w[0], w.length > 1 ? w[0] + ' ' + w[w.length - 1] : '', w.join(' ')].filter(Boolean);
   for (const d of opts) if (!taken(d)) return d;
   let i = 2; while (taken(w.join(' ') + ' ' + i)) i++; return w.join(' ') + ' ' + i;
+}
+/* rename a doer everywhere it is used as the key: FMS steps (every version), Task Setup, escalation setup, brands (CDB),
+   checklist / delegated tasks (open and done, so the score stays with the person), tickets, holds, MOM points, decisions */
+function doerRenamePlan(from, to) {
+  const eq = x => x != null && norm(x) === norm(from); const lines = []; const jobs = [];
+  let nSteps = 0; const procs = [];
+  Store.all('processes').forEach(p => { const spec = clone(p.spec || {}); let n = 0;
+    (spec.steps || []).forEach(st => { const r = st.doer;
+      if (typeof r === 'string') { if (eq(r)) { st.doer = to; n++; } return; } if (!r) return;
+      if (eq(r.name)) { r.name = to; n++; } if (eq(r.default)) { r.default = to; n++; }
+      (r.rules || []).forEach(x => { if (eq(x.name)) { x.name = to; n++; } });
+      if (r.was && eq(r.was.default)) { r.was.default = to; n++; } });
+    Object.values(spec.doerTables || {}).forEach(tb => Object.keys(tb).forEach(k => { if (eq(tb[k])) { tb[k] = to; n++; } }));
+    if (n) { nSteps += n; procs.push(p.name || p.code); jobs.push(() => { p.spec = spec; p.updated_at = nowIso(); p.updated_by = ME.name; Store.put('processes', p); }); } });
+  if (nSteps) lines.push('FMS: ' + nSteps + ' step doer(s) in ' + Array.from(new Set(procs)).join(', '));
+  const st = clone(settings()); let nSet = 0;
+  Object.values(st.act_doer || {}).forEach(rs => (rs || []).forEach(r => { if (eq(r.doer)) { r.doer = to; nSet++; } }));
+  if (st.esc && st.esc.l1) Object.keys(st.esc.l1).forEach(k => { if (eq(st.esc.l1[k])) { st.esc.l1[k] = to; nSet++; } });
+  if (nSet) { lines.push('Task Setup: ' + nSet); jobs.push(() => Store.setSettings(st)); }
+  const cs = Store.all('customers').filter(c => eq(c.merchandiser) || eq(c.junior_merchandiser));
+  if (cs.length) { lines.push('Brands (CDB): ' + cs.map(c => c.name).join(', ')); jobs.push(() => cs.forEach(c => { if (eq(c.merchandiser)) c.merchandiser = to; if (eq(c.junior_merchandiser)) c.junior_merchandiser = to; Store.put('customers', c); })); }
+  const cl = Store.all('checklist').filter(t => eq(t.doer));
+  if (cl.length) { lines.push('Checklist / delegated tasks: ' + cl.length); jobs.push(() => cl.forEach(t => { t.doer = to; if (!t.start && !t.created_at) t.start = '2000-01-01'; Store.put('checklist', t); })); }
+  const es = Store.all('escalations').filter(e => eq(e.doer) || eq(e.l1));
+  if (es.length) { lines.push('Tickets: ' + es.length); jobs.push(() => es.forEach(e => { if (eq(e.doer)) e.doer = to; if (eq(e.l1)) e.l1 = to; Store.put('escalations', e); })); }
+  const hs = Store.all('task_holds').filter(h => eq(h.doer));
+  if (hs.length) { lines.push('Holds: ' + hs.length); jobs.push(() => hs.forEach(h => { h.doer = to; Store.put('task_holds', h); })); }
+  const ms = Store.all('moms').filter(m => (m.points || []).some(x => eq(x.doer)));
+  if (ms.length) { lines.push('MOM points: ' + ms.length + ' MOM(s)'); jobs.push(() => ms.forEach(m => { m.points.forEach(x => { if (eq(x.doer)) x.doer = to; }); Store.put('moms', m); })); }
+  const ds = Store.all('decisions').filter(x => eq(x.owner));
+  if (ds.length) { lines.push('Decisions: ' + ds.length); jobs.push(() => ds.forEach(x => { x.owner = to; Store.put('decisions', x); })); }
+  return { lines, apply: () => { jobs.forEach(f => f()); if (typeof RES_CACHE !== 'undefined') RES_CACHE.clear(); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0; } };
 }
 const doerDupOf = u => u.doer ? Store.all('users').filter(x => x.id !== u.id && x.doer && norm(x.doer) === norm(u.doer)) : [];
 
