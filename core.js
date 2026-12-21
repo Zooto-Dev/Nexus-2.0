@@ -321,7 +321,7 @@ async function cloudSync(full) {
     for (;;) {
       const { data, error } = await SB.from(LITE).select('collection,id,updated_at').order('collection').order('id').range(from, from + page - 1);
       if (error) throw error;
-      data.forEach(r => { const k = r.collection + '|' + r.id; seen.add(k); if ((r.collection === 'settings' || COLS.includes(r.collection)) && CL_VER.get(k) !== r.updated_at) (changed[r.collection] = changed[r.collection] || []).push(r.id); });
+      data.forEach(r => { const k = r.collection + '|' + r.id; seen.add(k); if (!LOGS_LOADED && LOG_COLS.includes(r.collection)) return; if ((r.collection === 'settings' || COLS.includes(r.collection)) && CL_VER.get(k) !== r.updated_at) (changed[r.collection] = changed[r.collection] || []).push(r.id); });
       if (data.length < page) break; from += page;
     }
     let n = 0;
@@ -346,14 +346,41 @@ async function sbRetry(fn, tries) {
     await new Promise(ok => setTimeout(ok, 800 * n * n));   // 0.8 s, 3.2 s, 7.2 s
   }
 }
+/* The logs (audit trail, mail log, WhatsApp log) are thousands of rows that only their own screens read. They are left
+   out of the sign-in load — it used to be 22 requests for an admin, 17 of them the audit trail — and come in the
+   background right after the app opens. */
+const LOG_COLS = ['audit', 'wa_log', 'mail_queue'];
+let LOGS_LOADED = false, LOGS_BUSY = false;
+function bootMsg(t) {
+  let el = document.getElementById('nxBoot');
+  if (!t) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'nxBoot'; el.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(244,247,252,.92);z-index:9999;font:600 15px Arial,sans-serif;color:#0b2a7a'; document.body.appendChild(el); }
+  el.textContent = t;
+}
+async function cloudLoadLogs() {
+  if (LOGS_LOADED || LOGS_BUSY || !CLOUD || !SB) return; LOGS_BUSY = true;
+  try {
+    let from = 0; const page = 1000;
+    for (;;) {
+      const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').in('collection', LOG_COLS).order('collection').order('id').range(from, from + page - 1));
+      if (error) throw error;
+      (data || []).forEach(r => cloudApply(r.collection, r.id, r.data, r.updated_at, false));
+      if (!data || data.length < page) break; from += page;
+    }
+    LOGS_LOADED = true;
+    if (typeof curView === 'function' && ['audit', 'maillog', 'walog', 'tasks'].some(v => curView().v === v) && cloudRefreshOk()) route();
+  } catch (e) { console.warn('logs load', e); }
+  LOGS_BUSY = false;
+}
 async function cloudLoad() {
-  CLOUD_OK = false; CL_VER.clear();
+  CLOUD_OK = false; CL_VER.clear(); LOGS_LOADED = false;
   const out = { settings: null }; COLS.forEach(c => out[c] = []);
-  let from = 0; const page = 500; let part = 0;
+  let from = 0; const page = 1000; let part = 0;
+  try {
   for (;;) {
-    // a fixed order, so pages never skip or repeat rows while others are saving; small pages, each tried again on a blip
-    part++;
-    const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').order('collection').order('id').range(from, from + page - 1));
+    // a fixed order, so pages never skip or repeat rows while others are saving; each page tried again on a blip
+    part++; bootMsg('Loading Nexus… (' + part + ')');
+    const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').not('collection', 'in', '(' + LOG_COLS.join(',') + ')').order('collection').order('id').range(from, from + page - 1));
     if (error) throw new Error('Signed in, but the data did not load (part ' + part + '): ' + (error.message || error) + '. Check the internet and try again.');
     data.forEach(r => { CL_VER.set(r.collection + '|' + r.id, r.updated_at); if (r.collection === 'settings') out.settings = r.data; else if (out[r.collection]) out[r.collection].push(r.data); });
     if (data.length < page) break; from += page;
@@ -373,6 +400,8 @@ async function cloudLoad() {
     cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
     RES_CACHE.clear(); rtRefresh();
   }).subscribe();
+  } finally { bootMsg(''); }
+  setTimeout(cloudLoadLogs, 1500);   // the logs come in after the app has opened
 }
 
 let RT_T = null, RT_FIRST = 0;
