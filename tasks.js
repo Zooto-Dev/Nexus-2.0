@@ -231,12 +231,14 @@ const SCORE_W = { completion: 0.35, onTime: 0.35, volume: 0.15, consistency: 0.1
 function scoreW() { return Object.assign({}, SCORE_W, settings().score_w || {}); }
 function scoreRows(from, to, rowsIn, withDemo) {
   const f = from ? new Date(from + 'T00:00:00') : null, tt = to ? new Date(to + 'T23:59:59') : null; const now = new Date();
-  const rows = (rowsIn || allTasks()).filter(t => t.planned && t.doer && t.doer !== 'SYSTEM' && (withDemo || !t.demo) && (!f || t.planned >= f) && (!tt || t.planned <= tt) && (t.done || t.planned <= now));
+  // a DONE task counts on the day it was done (also when done before its plan date); an open one on its plan date, once that has come
+  const when = t => t.done ? t.actual : t.planned;
+  const rows = (rowsIn || allTasks()).filter(t => t.planned && t.doer && t.doer !== 'SYSTEM' && (withDemo || !t.demo) && (t.done || t.planned <= now) && (!f || when(t) >= f) && (!tt || when(t) <= tt));
   const m = {};
   rows.forEach(t => {
     const k = t.doer; const s = m[k] || (m[k] = { doer: k, dept: t.dept, total: 0, completed: 0, pending: 0, overdue: 0, onTime: 0, late: 0, monthly: {}, tasks: [] });
     s.total++; s.tasks.push(t);
-    if (t.done) { s.completed++; t.late ? s.late++ : s.onTime++; const mk = ymdOf(t.planned).slice(0, 7); const x = s.monthly[mk] || (s.monthly[mk] = { ok: 0, n: 0 }); x.n++; if (!t.late) x.ok++; }
+    if (t.done) { s.completed++; t.late ? s.late++ : s.onTime++; const mk = ymdOf(when(t)).slice(0, 7); const x = s.monthly[mk] || (s.monthly[mk] = { ok: 0, n: 0 }); x.n++; if (!t.late) x.ok++; }
     else t.late ? s.overdue++ : s.pending++;
   });
   const list = Object.values(m); const maxT = list.reduce((a, r) => Math.max(a, r.total), 0); const W = scoreW(); const ws = (W.completion + W.onTime + W.volume + W.consistency) || 1;
@@ -425,7 +427,7 @@ function escSetupHtml() {
 const SC_UI = { from: '', to: '', dept: '', who: '' };
 VIEWS.scorecard = {
   mod: 'tasks', render() {
-    if (!SC_UI.from) { const d = new Date(); SC_UI.from = ymdOf(new Date(d.getFullYear(), d.getMonth(), 1)); SC_UI.to = todayYmd(); }
+    if (!SC_UI.from) { SC_UI.from = sxRange('all')[0]; SC_UI.to = todayYmd(); }   // all time by default
     const all = atAll();
     const hd = hodDept(); const mineD = hd ? [norm(ME.doer || '')].concat(myTeam().map(norm)) : [];
     let rows = scoreRows(SC_UI.from, SC_UI.to); if (hd) rows = rows.filter(r => mineD.includes(norm(r.doer))); else if (!all) rows = rows.filter(r => norm(r.doer) === norm(ME.doer || ''));

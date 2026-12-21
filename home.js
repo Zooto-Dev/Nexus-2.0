@@ -3,7 +3,7 @@
 'use strict';
 
 /* ---------- periods and buckets ---------- */
-const SX_PERIODS = [{ v: 'tw', l: 'This week' }, { v: 'lw', l: 'Last week' }, { v: 'tm', l: 'This month' }, { v: 'lm', l: 'Last month' }, { v: '3m', l: 'Last 3 months' }, { v: '6m', l: 'Last 6 months' }, { v: 'fy', l: 'This financial year' }, { v: 'cu', l: 'Custom' }];
+const SX_PERIODS = [{ v: 'all', l: 'All time' }, { v: 'tw', l: 'This week' }, { v: 'lw', l: 'Last week' }, { v: 'tm', l: 'This month' }, { v: 'lm', l: 'Last month' }, { v: '3m', l: 'Last 3 months' }, { v: '6m', l: 'Last 6 months' }, { v: 'fy', l: 'This financial year' }, { v: 'cu', l: 'Custom' }];
 function sxRange(p) {
   const d = new Date(), y = d.getFullYear(), m = d.getMonth(), t = todayYmd();
   const mon = new Date(y, m, d.getDate() - ((d.getDay() + 6) % 7));
@@ -14,6 +14,9 @@ function sxRange(p) {
     case '3m': return [ymdOf(new Date(y, m - 2, 1)), t];
     case '6m': return [ymdOf(new Date(y, m - 5, 1)), t];
     case 'fy': return [ymdOf(new Date(m >= 3 ? y : y - 1, 3, 1)), t];
+    case 'all': {   // from the first task Nexus has, to today
+      let mn = t; (typeof allTasks === 'function' ? allTasks() : []).forEach(x => { const a = x.actual && ymdOf(x.actual), p2 = x.planned && ymdOf(x.planned); if (a && a < mn) mn = a; if (p2 && p2 < mn && x.planned <= d) mn = p2; });
+      return [mn, t]; }
     default: return [ymdOf(new Date(y, m, 1)), t];
   }
 }
@@ -36,7 +39,7 @@ function sxBuckets(from, to, gran) {
 }
 
 /* ---------- numbers ---------- */
-const SX_UI = { tab: 'apr', view: 'dept', per: 'tm', from: '', to: '', dept: '', src: '', gran: 'auto', mx: 'dept', open: null };
+const SX_UI = { tab: 'apr', view: 'dept', per: 'all', from: '', to: '', dept: '', src: '', gran: 'auto', mx: 'dept', open: null };
 // SX_LIMIT: when set (a team's Home › My team), every score view counts only these doers
 let SX_LIMIT = null;
 function sxRows(from, to) { const src = SX_UI.src; const r = scoreRows(from, to, src ? allTasks().filter(t => t.src === src) : null); return SX_LIMIT ? r.filter(x => SX_LIMIT.has(norm(x.doer))) : r; }
