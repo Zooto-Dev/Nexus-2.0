@@ -9,7 +9,7 @@
 
 // tasks raised automatically by Nexus: kind → label, area, start, default due (days), hard-coded fallback, automatic doer rule
 const TASK_DEFS = [
-  { k: 'ppt', l: 'Packaging PPT upload', area: 'Orders', start: 'Order punched for an article without a PPT', due: 3, auto: 'Merchant of the brand (CDB)' },
+  { k: 'ppt', l: 'Packaging PPT upload', area: 'Orders', start: 'Order punched for an article without a PPT', due: 3, auto: 'Junior merchant of the brand (CDB)' },
   { k: 'debit_note', l: 'Debit Note', area: 'After GRN', start: 'GRN saved with reject / short', due: 0, fb: 'ACCOUNTS' },
   { k: 'tally_entry', l: 'Tally Entry', area: 'After GRN', start: 'Every GRN saved', due: 1, fb: 'ACCOUNTS' },
   { k: 'issue_balance', l: 'Issue balance', area: 'Store', start: 'Short issue, rest tomorrow', due: 1, fb: 'STORE' },
@@ -35,7 +35,7 @@ const TASK_PER_DOC = [
 ];
 const TASK_DOC_KINDS = ['dsp_invoice', 'dsp_details', 'sample_approve', 'po_inw', 'ea', 'mom', 'decision'];
 // activities that have an automatic doer: picking a person makes it fixed; the setup person is the fallback otherwise
-const ACT_AUTO = { inward: 'Person who raised the PO', swatch: 'Merchant of the brand (CDB)', ppt: 'Merchant of the brand (CDB)' };
+const ACT_AUTO = { inward: 'Person who raised the PO', swatch: 'Merchant of the brand (CDB)', ppt: 'Junior merchant of the brand (CDB)' };
 ACT_FIELD.ppt = 'brand';
 const TASK_SEEN = new Set();
 const actMode = k => ((settings().act_mode || {})[k] === 'fixed' ? 'fixed' : 'auto');

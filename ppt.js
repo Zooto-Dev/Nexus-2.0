@@ -29,14 +29,14 @@ ACTIONS['ppt-map'] = el => {
     flash('PPT mapped to ' + picked.length + ' more article(s).'); VIEWS.packaging.render(); return '';
   });
 };
-// the brand's merchant does it; with none in the CDB it goes to a senior merchant
+// the brand's junior merchant does it; with none in the CDB it goes to a senior merchant
 function pptDoer(brand) {
   const c = actCond('ppt', brand); if (c) return c;
   if (actFixed('ppt')) return actDef('ppt');
   return pptAutoDoer(brand) || actDef('ppt');
 }
 function pptAutoDoer(brand) {
-  const m = brandPeople(brand).merchant;
+  const m = brandPeople(brand).junior;   // the brand's junior merchant (falls back to the merchant when the CDB has no junior)
   const u = Store.all('users').find(x => x.doer && x.active !== false && (norm(x.doer) === norm(m) || norm(String(x.name || '').split(/[\s(]/)[0]) === norm(m)));
   if (u) return u.doer;
   const sr = Store.all('users').find(x => x.doer && x.active !== false && /MERCHAND/i.test(x.department || '') && /SR|HEAD|MANAGER/i.test(x.designation || ''));
