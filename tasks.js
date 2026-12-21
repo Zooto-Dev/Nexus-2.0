@@ -263,13 +263,12 @@ const AT_UI = { src: '', st: 'open', who: '', dept: '', from: '', to: '', q: '',
 function isPcUser() { return !!(ME && ME.doer && escPc() && norm(ME.doer) === norm(escPc())); }
 function atAll() { return isAdminRole() || can('tracker', 'edit') || isPcUser(); }
 // a HOD (Head / Manager / Incharge) sees every task and score of their own department
-// a person's team = everyone below them in Team Hierarchy (Users › Reports to, all levels);
-// a HOD with nobody set under them yet falls back to their department
+// a person's team = everyone below them in Team Hierarchy (Users › Reports to, all levels).
+// Anyone with at least one person under them gets the team views; nobody else does.
 function teamOf(doer) {
   const us = Store.all('users').filter(u => u.active !== false && u.doer); const out = []; const seen = new Set([norm(doer || '')]);
   const walk = d => us.filter(u => norm(u.reports_to || '') === norm(d)).forEach(u => { if (seen.has(norm(u.doer))) return; seen.add(norm(u.doer)); out.push(String(u.doer).toUpperCase()); walk(u.doer); });
   walk(doer);
-  if (!out.length) { const me = us.find(u => norm(u.doer) === norm(doer)); if (me && typeof isHodUser === 'function' && isHodUser(me) && me.department) return deptDoers(me.department).filter(d => norm(d) !== norm(doer)); }
   return out.sort();
 }
 function myTeam() { return atAll() ? [] : teamOf(ME && ME.doer); }
