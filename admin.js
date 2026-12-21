@@ -214,14 +214,14 @@ function usDialog(u) {
   const dept = u.department || '';
   d.innerHTML = '<div class="dlg"><div class="dlg-h">' + (isNew ? 'New user' : esc(u.name)) + '</div><table class="jckv">' +
     '<tr><td class="k">Name *</td><td class="v"><input data-us="name" value="' + esc(u.name || '') + '"></td></tr>' +
-    '<tr><td class="k">Email (login)</td><td class="v"><input data-us="email" type="email" value="' + esc(u.email || '') + '"' + (isNew || !u.email ? '' : ' disabled') + '></td></tr>' +
+    '<tr><td class="k">Email (login)</td><td class="v"><input data-us="email" type="email" value="' + esc(u.email || '') + '"' + (isNew || !u.email || (isSuperAdmin() && !self) ? '' : ' disabled') + '>' + (!isNew && u.email && isSuperAdmin() && !self ? '<div class="small muted">Change it to move the login to the new email — the password stays the same.</div>' : '') + '</td></tr>' +
     '<tr><td class="k">Department *</td><td class="v"><select data-us="department">' + selOpts(deptList(), dept) + '</select></td></tr>' +
     '<tr><td class="k">Designation *</td><td class="v"><select data-us="designation">' + selOpts(desigList(dept), u.designation) + '</select></td></tr>' +
     '<tr><td class="k">Role *</td><td class="v"><select data-us="role_id"' + (self ? ' disabled' : '') + '>' + usRoleOpts(u.role_id) + '</select></td></tr>' +
     '<tr><td class="k">Password</td><td class="v"><input data-us="pin" type="text" autocomplete="off"></td></tr>' +
     '<tr><td class="k">Mobile *</td><td class="v"><input data-us="mobile" inputmode="numeric" maxlength="10" value="' + esc(u.mobile || '') + '"></td></tr>' +
     '<tr><td class="k">Status</td><td class="v"><select data-us="active"' + (self ? ' disabled' : '') + '><option value="1">Active</option><option value="0"' + (u.active === false ? ' selected' : '') + '>Inactive</option></select></td></tr>' +
-    '</table><div class="dlg-f"><span id="usMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-us-cancel>Cancel</button><button class="btn primary" data-us-save>Save</button></div></div>';
+    '</table><div class="dlg-f">' + (!isNew && !self && isSuperAdmin() ? '<button class="btn danger" data-us-del>Delete user</button>' : '') + '<span id="usMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-us-cancel>Cancel</button><button class="btn primary" data-us-save>Save</button></div></div>';
   document.body.appendChild(d);
   $('[data-us="name"]', d).focus();
   const g = k => $('[data-us="' + k + '"]', d);
@@ -229,11 +229,15 @@ function usDialog(u) {
   d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); });
   d.addEventListener('click', async ev => {
     if (ev.target.closest('[data-us-cancel]')) { d.remove(); return; }
+    if (ev.target.closest('[data-us-del]')) { usDelete(u, d); return; }
     const btn = ev.target.closest('[data-us-save]'); if (!btn) return;
     if (!requirePerm('users', 'edit')) return;
     const v = { name: g('name').value.trim(), email: norm(g('email').value), pin: g('pin').value.trim(), role_id: g('role_id').value, department: g('department').value, designation: g('designation').value, mobile: g('mobile').value.trim(), active: g('active').value === '1' };
     const hadLogin = !isNew && !!u.email;   // cloud: the server says "No login found" if there is none yet, and we create it then
-    if (!isNew && u.email) v.email = norm(u.email);
+    const oldEmail = norm(u.email || '');
+    if (!isNew && u.email && !(isSuperAdmin() && !self)) v.email = oldEmail;   // only a Super Admin moves a login to another email
+    const emailMove = !isNew && !!oldEmail && v.email !== oldEmail;
+    if (emailMove && !v.email) { $('#usMsg', d).textContent = 'Enter the new email.'; return; }
     const newLogin = !hadLogin && !!v.email;
     if (newLogin && !v.pin) v.pin = v.mobile;
     v.doer = uniqueDoer(v.name, u.id, u.doer);   // tasks and FMS steps are assigned by this name, so it must be unique
@@ -247,6 +251,8 @@ function usDialog(u) {
     if (bad) { $('#usMsg', d).textContent = bad; return; }
     btn.disabled = true; $('#usMsg', d).textContent = '';
     try {
+      if (emailMove && !confirm('Change the login of ' + v.name + ' from ' + oldEmail + ' to ' + v.email + '?\nThey will sign in with the new email from now on (same password).')) { btn.disabled = false; return; }
+      if (CLOUD && emailMove) await usCloud({ action: 'email', email: oldEmail, new_email: v.email });
       if (CLOUD) {
         const create = () => usCloud({ action: 'create', email: v.email, password: v.pin, role: cloudRole(v.role_id), name: v.name });
         if (newLogin) await create();
@@ -266,10 +272,37 @@ function usDialog(u) {
       const pin = v.pin; delete v.pin;
       Object.assign(doc, v);
       if (pin && !CLOUD) { doc.pin_hash = await hashPin(doc.email, pin); doc.pwd = pin; delete doc.pin_seed; }
-      Store.put('users', doc); audit(isNew ? 'users.create' : 'users.edit', doc.email, roleName(doc.role_id) + ' · ' + doc.department + ' · ' + doc.designation);
+      Store.put('users', doc); audit(isNew ? 'users.create' : 'users.edit', doc.email, roleName(doc.role_id) + ' · ' + doc.department + ' · ' + doc.designation + (emailMove ? ' · login email ' + oldEmail + ' → ' + doc.email : ''));
       d.remove(); flash(esc(doc.name) + (isNew ? ' added.' : ' saved.')); VIEWS.users.render();
     } catch (e) { btn.disabled = false; $('#usMsg', d).textContent = e.message; }
   });
+}
+// where a user is still named as a doer: a flow step, Doer Setup or an open task — these must move to someone else first
+function usRefs(u) {
+  const dn = norm(u.doer || ''); if (!dn) return [];
+  const out = [];
+  Store.all('processes').filter(p => p.active !== false).forEach(p => ((p.spec || {}).steps || []).forEach(st => {
+    const r = st.doer || {}; const names = [r.name, r.default].concat((r.rules || []).map(x => x.name)).filter(Boolean);
+    if (names.some(n => norm(n) === dn)) out.push('Flow "' + (p.name || p.code) + '" · step ' + st.name);
+  }));
+  Object.entries(settings().act_doer || {}).forEach(([k, rs]) => (rs || []).forEach(r => { if (norm(r.doer || '') === dn) out.push('Doer Setup · ' + ((typeof paDef === 'function' && paDef(k) && paDef(k).l) || k)); }));
+  const open = (typeof allTasks === 'function' ? allTasks(true) : []).filter(t => !t.done && norm(t.doer || '') === dn);
+  if (open.length) out.push(open.length + ' open task(s)');
+  return out;
+}
+function usDelete(u, dlg) {
+  if (!isSuperAdmin()) { flash('Only a Super Admin can delete a user.', 'err'); return; }
+  if (ME && u.id === ME.id) return;
+  const refs = usRefs(u);
+  if (refs.length) { $('#usMsg', dlg).textContent = 'Give these to someone else first: ' + refs.slice(0, 6).join('; ') + (refs.length > 6 ? ' … (+' + (refs.length - 6) + ')' : '') + '.'; return; }
+  formDialog('Delete ' + u.name, [{ k: 'what', l: 'User', type: 'static', value: u.name + ' · ' + (u.email || 'no login') + ' · ' + (u.department || '') }, { k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Delete user', async v => {
+    try {
+      if (CLOUD && u.email) await usCloud({ action: 'delete', email: norm(u.email) });
+      Store.del('users', u.id);
+      audit('users.delete', u.email || u.name, u.name + ' · ' + (u.department || '') + ' · ' + (u.designation || '') + ' · ' + v.why);
+      dlg.remove(); flash(esc(u.name) + ' deleted — the login is removed; past records keep the name.'); VIEWS.users.render();
+    } catch (e) { flash(esc(e.message), 'err'); }
+  }, true);
 }
 ACTIONS['us-new'] = () => { if (requirePerm('users', 'edit')) usDialog(null); };
 ACTIONS['us-edit'] = el => { const u = Store.get('users', el.dataset.id); if (u && usCanTouch(u) && requirePerm('users', 'edit')) usDialog(u); };
