@@ -218,6 +218,7 @@ function usDialog(u) {
     (isNew ? '' : '<tr><td class="k">Doer name (FMS)</td><td class="v"><input data-us="doer" value="' + esc(u.doer || '') + '"' + (isSuperAdmin() ? '' : ' disabled') + ' style="text-transform:uppercase"></td></tr>') +
     '<tr><td class="k">Department *</td><td class="v"><select data-us="department">' + selOpts(deptList(), dept) + '</select></td></tr>' +
     '<tr><td class="k">Designation *</td><td class="v"><select data-us="designation">' + selOpts(desigList(dept), u.designation) + '</select></td></tr>' +
+    '<tr><td class="k">Reports to</td><td class="v"><select data-us="reports_to">' + selOpts(Store.all('users').filter(x => x.active !== false && x.doer && x.id !== u.id).map(x => String(x.doer).toUpperCase()).sort(), String(u.reports_to || '').toUpperCase(), '—') + '</select></td></tr>' +
     '<tr><td class="k">Role *</td><td class="v"><select data-us="role_id"' + (self ? ' disabled' : '') + '>' + usRoleOpts(u.role_id) + '</select></td></tr>' +
     '<tr><td class="k">Password</td><td class="v"><input data-us="pin" type="text" autocomplete="off"></td></tr>' +
     '<tr><td class="k">Mobile *</td><td class="v"><input data-us="mobile" inputmode="numeric" maxlength="10" value="' + esc(u.mobile || '') + '"></td></tr>' +
@@ -233,7 +234,7 @@ function usDialog(u) {
     if (ev.target.closest('[data-us-del]')) { usDelete(u, d); return; }
     const btn = ev.target.closest('[data-us-save]'); if (!btn) return;
     if (!requirePerm('users', 'edit')) return;
-    const v = { name: g('name').value.trim(), email: norm(g('email').value), pin: g('pin').value.trim(), role_id: g('role_id').value, department: g('department').value, designation: g('designation').value, mobile: g('mobile').value.trim(), active: g('active').value === '1' };
+    const v = { name: g('name').value.trim(), email: norm(g('email').value), pin: g('pin').value.trim(), role_id: g('role_id').value, department: g('department').value, designation: g('designation').value, reports_to: g('reports_to') ? g('reports_to').value : (u.reports_to || ''), mobile: g('mobile').value.trim(), active: g('active').value === '1' };
     const hadLogin = !isNew && !!u.email;   // cloud: the server says "No login found" if there is none yet, and we create it then
     const oldEmail = norm(u.email || '');
     if (!isNew && u.email && !(isSuperAdmin() && !self)) v.email = oldEmail;   // only a Super Admin moves a login to another email
@@ -536,6 +537,8 @@ function doerRenamePlan(from, to) {
   if (hs.length) { lines.push('Holds: ' + hs.length); jobs.push(() => hs.forEach(h => { h.doer = to; Store.put('task_holds', h); })); }
   const ms = Store.all('moms').filter(m => (m.points || []).some(x => eq(x.doer)));
   if (ms.length) { lines.push('MOM points: ' + ms.length + ' MOM(s)'); jobs.push(() => ms.forEach(m => { m.points.forEach(x => { if (eq(x.doer)) x.doer = to; }); Store.put('moms', m); })); }
+  const rt = Store.all('users').filter(x => eq(x.reports_to));
+  if (rt.length) { lines.push('Reports to (hierarchy): ' + rt.length + ' user(s)'); jobs.push(() => rt.forEach(x => { x.reports_to = to; Store.put('users', x); })); }
   const ds = Store.all('decisions').filter(x => eq(x.owner));
   if (ds.length) { lines.push('Decisions: ' + ds.length); jobs.push(() => ds.forEach(x => { x.owner = to; Store.put('decisions', x); })); }
   return { lines, apply: () => { jobs.forEach(f => f()); if (typeof RES_CACHE !== 'undefined') RES_CACHE.clear(); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0; } };
@@ -546,7 +549,7 @@ const doerDupOf = u => u.doer ? Store.all('users').filter(x => x.id !== u.id && 
    only) and kept in org_chart. Shown as teams: a manager, then the people under them, nested. Nothing is
    saved until the admin has seen the list and pressed Save. ---- */
 const OH_UI = { list: null, msg: '', at: 0, q: '', view: 'list', zoom: null };
-function ohNexusUser(code) { const c = norm(code); return c ? Store.all('users').find(u => norm(u.emp_code || '') === c) || null : null; }
+function ohNexusUser(code) { const c = norm(code); return c ? Store.all('users').find(u => norm(u.doer || '') === c || norm(u.emp_code || '') === c) || null : null; }
 async function ohPull() {
   OH_UI.msg = 'Reading the hierarchy from Payroll…'; VIEWS.orgchart.render();
   try {
@@ -561,32 +564,31 @@ async function ohPull() {
 function ohTeamOf(code, all) { const out = []; const walk = c => (all || Store.all('org_chart')).filter(x => x.mgr_code === c).forEach(x => { if (!out.includes(x.code)) { out.push(x.code); walk(x.code); } }); walk(norm(code).toUpperCase()); return out; }
 VIEWS.orgchart = {
   mod: 'settings', render() {
-    const admin = isAdminRole(); const saved = Store.all('org_chart'); const list = OH_UI.list; const raw = list || saved;
-    // only people who are Nexus 2.0 users (matched by employee code); someone reporting to a non-user moves up to the next user above
-    const byRaw = {}; raw.forEach(x => { byRaw[x.code] = x; }); const isU = x => !!(x && ohNexusUser(x.code));
-    const all = raw.filter(isU).map(x => { let m = x.mgr_code, n = 0; while (m && byRaw[m] && !isU(byRaw[m]) && n++ < 50) m = byRaw[m].mgr_code; const u = ohNexusUser(x.code); return Object.assign({}, x, { name: u.name || x.name, payroll_name: x.name, mgr_code: m && isU(byRaw[m]) ? m : '' }); });
+    // the hierarchy is the Nexus 2.0 users themselves: each user's "Reports to" (Users screen) — nobody else
+    const admin = isAdminRole();
+    const users = Store.all('users').filter(u => u.active !== false && u.doer);
+    const all = users.map(u => ({ code: String(u.doer).toUpperCase(), name: u.name || u.doer, dept: u.department || '', desig: u.designation || '', mgr_code: String(u.reports_to || '').toUpperCase(), uid: u.id }));
     const byCode = {}; all.forEach(x => { byCode[x.code] = x; });
     const q = norm(OH_UI.q);
-    const unresolved = raw.filter(x => isU(x) && x.mgr_raw && !x.mgr_code);
+    const noBoss = all.filter(x => !x.mgr_code && !/\bCEO\b|DIRECTOR/i.test(x.desig));
     const kids = c => all.filter(x => x.mgr_code === c).sort((a, b) => a.name.localeCompare(b.name));
     // a root is a person whose manager is not among the staff (the top, or a manager outside the list)
     const roots = all.filter(x => !x.mgr_code || !byCode[x.mgr_code]).sort((a, b) => kids(b.code).length - kids(a.code).length || a.name.localeCompare(b.name));
     const hit = x => !q || norm(x.name + ' ' + x.code + ' ' + (x.dept || '') + ' ' + (x.desig || '')).includes(q);
-    const person = (x, depth) => { const u = ohNexusUser(x.code); const team = ohTeamOf(x.code, all).length;
-      return '<tr class="' + (depth ? '' : 'bomfirst') + '"><td style="padding-left:' + (10 + depth * 26) + 'px">' + (depth ? '<span class="muted">↳ </span>' : '') + '<b>' + esc(x.name) + '</b>' + (team ? ' <span class="cnt">' + team + '</span>' : '') + '</td><td class="mono">' + esc(x.code) + '</td><td>' + esc(x.dept || '') + '</td><td>' + esc(x.desig || '') + '</td><td>' + (x.mgr_code ? esc((byCode[x.mgr_code] || {}).name || x.mgr_code) : x.mgr_raw ? '<span class="late-txt" title="' + esc(x.mgr_raw) + '">' + esc(x.mgr_raw) + ' ?</span>' : '<span class="muted">—</span>') + '</td><td>' + (norm(x.payroll_name || x.name) !== norm(x.name) ? '<span class="late-txt">' + esc(x.payroll_name) + '</span>' : esc(x.payroll_name || x.name)) + '</td><td>' + (u ? esc(u.doer || u.name) : '<span class="muted">no login</span>') + '</td></tr>'; };
+    const person = (x, depth) => { const team = ohTeamOf(x.code, all).length;
+      return '<tr class="' + (depth ? '' : 'bomfirst') + '"><td style="padding-left:' + (10 + depth * 26) + 'px">' + (depth ? '<span class="muted">↳ </span>' : '') + '<b>' + esc(x.name) + '</b>' + (team ? ' <span class="cnt">' + team + '</span>' : '') + '</td><td>' + esc(x.code) + '</td><td>' + esc(x.dept) + '</td><td>' + esc(x.desig) + '</td><td>' + (x.mgr_code ? esc((byCode[x.mgr_code] || {}).name || x.mgr_code) : '<span class="muted">—</span>') + '</td><td>' + (admin ? '<button class="btn sm" data-act="oh-edit" data-id="' + esc(x.uid) + '">Change</button>' : '') + '</td></tr>'; };
     const tree = (x, depth, seen) => { if (seen.has(x.code)) return ''; seen.add(x.code); const sub = kids(x.code); const mine = hit(x) || sub.some(k => hit(k)); return (q && !mine ? '' : person(x, depth)) + sub.map(k => tree(k, depth + 1, seen)).join(''); };
     const seen = new Set(); let body = roots.map(r => tree(r, 0, seen)).join('');
     all.filter(x => !seen.has(x.code)).forEach(x => { body += tree(x, 0, seen); });   // anyone left out by a loop in the data
-    let h = '<div class="toolbar">' + (admin && CLOUD && !DEMO ? '<button class="btn primary" data-act="oh-pull">' + (list ? 'Refresh from Payroll' : 'Sync from Payroll') + '</button>' : '') +
-      (list && admin ? '<button class="btn" data-act="oh-save" data-confirm="Save this hierarchy?">Save hierarchy (' + list.length + ' staff)</button>' : '') +
+    let h = '<div class="toolbar">' +
       seg('ohView', [{ v: 'list', l: 'List' }, { v: 'chart', l: 'Chart' }], OH_UI.view) +
       '<input id="ohQ" placeholder="Search name / code / department…" value="' + esc(OH_UI.q) + '" style="width:240px">' +
-      '<span class="muted small">' + (list ? all.length + ' Nexus users from Payroll just now — not saved yet' : saved.length ? all.length + ' Nexus users · ' + roots.length + ' at the top' : 'Nothing saved yet') + (OH_UI.msg ? ' · <span class="late-txt">' + esc(OH_UI.msg) + '</span>' : '') + '</span><span class="grow"></span>' +
+      '<span class="muted small">' + all.length + ' users · ' + roots.length + ' at the top</span><span class="grow"></span>' +
       (all.length ? '<button class="btn" data-act="oh-csv">Export CSV</button>' : '') + '</div>';
-    if (unresolved.length) h += '<div class="panel" style="margin-bottom:10px"><b>' + unresolved.length + ' manager name(s) could not be matched</b> — Payroll has them as free text. Fix the reporting manager in Payroll (name with the code, e.g. "RAHUL (ZM01234)") and sync again:<div class="small" style="margin-top:4px">' + unresolved.slice(0, 40).map(x => esc(x.name) + ' → "' + esc(x.mgr_raw) + '"' + (x.mgr_how === 'ambiguous' ? ' (two people with that name)' : '')).join(' · ') + (unresolved.length > 40 ? ' …' : '') + '</div></div>';
-    if (OH_UI.view === 'chart' && all.length) h += '<div class="oh-chartbar"><button class="btn sm" data-act="oh-zoom" data-z="-">−</button><span id="ohZoom" class="small">100%</span><button class="btn sm" data-act="oh-zoom" data-z="+">+</button><button class="btn sm" data-act="oh-zoom" data-z="fit">Fit</button><span class="small muted">Drag to move · ' + roots.length + ' at the top · ' + all.length + ' staff</span></div><div id="ohChart" class="oh-chart">' + ohChartSvg(all, roots, kids, hit, q) + '</div>';
-    else h += '<div class="tbl-wrap"><table><tr><th>Team (Nexus name)</th><th>Code</th><th>Department</th><th>Designation</th><th>Reports to</th><th>Name in Payroll</th><th>Doer name</th></tr>' +
-      (body || '<tr><td colspan="7" class="empty">' + (admin ? 'Press "Sync from Payroll" to read who reports to whom.' : 'No hierarchy saved yet.') + '</td></tr>') + '</table></div>';
+    if (noBoss.length) h += '<div class="panel" style="margin-bottom:10px"><b>' + noBoss.length + ' user(s) have no "Reports to"</b>: ' + noBoss.map(x => esc(x.name)).join(', ') + '</div>';
+    if (OH_UI.view === 'chart' && all.length) h += '<div class="oh-chartbar"><button class="btn sm" data-act="oh-zoom" data-z="-">−</button><span id="ohZoom" class="small">100%</span><button class="btn sm" data-act="oh-zoom" data-z="+">+</button><button class="btn sm" data-act="oh-zoom" data-z="fit">Fit</button><span class="small muted">Drag to move · ' + roots.length + ' at the top · ' + all.length + ' users</span></div><div id="ohChart" class="oh-chart">' + ohChartSvg(all, roots, kids, hit, q) + '</div>';
+    else h += '<div class="tbl-wrap"><table><tr><th>Team</th><th>Doer name</th><th>Department</th><th>Designation</th><th>Reports to</th><th></th></tr>' +
+      (body || '<tr><td colspan="6" class="empty">No users</td></tr>') + '</table></div>';
     const m = setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'ohView') { OH_UI.view = e.detail; VIEWS.orgchart.render(); } });
     if (OH_UI.view === 'chart') ohChartWire();
@@ -684,5 +686,13 @@ ACTIONS['oh-save'] = () => {
   audit('org_chart.sync', '', OH_UI.list.length + ' staff from Payroll');
   OH_UI.list = null; flash('Hierarchy saved.'); VIEWS.orgchart.render();
 };
-ACTIONS['oh-csv'] = () => { const all = OH_UI.list || Store.all('org_chart'); const by = {}; all.forEach(x => { by[x.code] = x; });
-  downloadCsv('team-hierarchy-' + todayYmd() + '.csv', [['Employee', 'Code', 'Department', 'Designation', 'Reports to', 'Manager code', 'Team size', 'Nexus login']].concat(all.map(x => { const u = ohNexusUser(x.code); return [x.name, x.code, x.dept || '', x.desig || '', (by[x.mgr_code] || {}).name || x.mgr_raw || '', x.mgr_code || '', ohTeamOf(x.code, all).length, u ? u.name : '']; }))); };
+ACTIONS['oh-edit'] = el => {
+  if (!isAdminRole()) return; const u = Store.get('users', el.dataset.id); if (!u) return;
+  const opts = [''].concat(Store.all('users').filter(x => x.active !== false && x.doer && x.id !== u.id).map(x => String(x.doer).toUpperCase()).sort());
+  formDialog('Reports to · ' + u.name, [{ k: 'r', l: 'Reports to', type: 'select', options: opts, value: String(u.reports_to || '').toUpperCase() }], 'Save', v => {
+    const r = v.r || ''; let m = r, n = 0; while (m && n++ < 60) { if (norm(m) === norm(u.doer)) return 'That would make a loop.'; const mu = Store.all('users').find(x => norm(x.doer || '') === norm(m)); m = mu ? mu.reports_to : ''; }
+    const old = u.reports_to || ''; u.reports_to = r; Store.put('users', u); audit('users.reports_to', u.doer, (old || '—') + ' → ' + (r || '—')); VIEWS.orgchart.render(); return '';
+  });
+};
+ACTIONS['oh-csv'] = () => { const us = Store.all('users').filter(u => u.active !== false && u.doer); const by = {}; us.forEach(u => { by[norm(u.doer)] = u; });
+  downloadCsv('team-hierarchy-' + todayYmd() + '.csv', [['Name', 'Doer name', 'Department', 'Designation', 'Reports to']].concat(us.map(u => [u.name, u.doer, u.department || '', u.designation || '', u.reports_to ? ((by[norm(u.reports_to)] || {}).name || u.reports_to) : '']))); };

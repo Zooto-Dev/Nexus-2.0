@@ -263,14 +263,25 @@ const AT_UI = { src: '', st: 'open', who: '', dept: '', from: '', to: '', q: '',
 function isPcUser() { return !!(ME && ME.doer && escPc() && norm(ME.doer) === norm(escPc())); }
 function atAll() { return isAdminRole() || can('tracker', 'edit') || isPcUser(); }
 // a HOD (Head / Manager / Incharge) sees every task and score of their own department
-function hodDept() { if (atAll() || typeof isHodUser !== 'function' || !isHodUser(ME)) return ''; return String((ME && ME.department) || '').trim(); }
+// a person's team = everyone below them in Team Hierarchy (Users › Reports to, all levels);
+// a HOD with nobody set under them yet falls back to their department
+function teamOf(doer) {
+  const us = Store.all('users').filter(u => u.active !== false && u.doer); const out = []; const seen = new Set([norm(doer || '')]);
+  const walk = d => us.filter(u => norm(u.reports_to || '') === norm(d)).forEach(u => { if (seen.has(norm(u.doer))) return; seen.add(norm(u.doer)); out.push(String(u.doer).toUpperCase()); walk(u.doer); });
+  walk(doer);
+  if (!out.length) { const me = us.find(u => norm(u.doer) === norm(doer)); if (me && typeof isHodUser === 'function' && isHodUser(me) && me.department) return deptDoers(me.department).filter(d => norm(d) !== norm(doer)); }
+  return out.sort();
+}
+function myTeam() { return atAll() ? [] : teamOf(ME && ME.doer); }
+function hodDept() { return myTeam().length ? 'my team' : ''; }
 function deptDoers(dept) { return Array.from(new Set(Store.all('users').filter(u => u.active !== false && u.doer && norm(u.department) === norm(dept)).map(u => u.doer.toUpperCase()))).sort(); }
 VIEWS.alltasks = {
   mod: 'tasks', render(param) {
     if (param) { AT_UI.who = param; AT_UI.st = 'all'; }
     else if (!AT_UI.pcInit && isPcUser()) { AT_UI.pcInit = true; AT_UI.st = 'all'; }
     const all = atAll(); const hd = hodDept();
-    if (hd) { AT_UI.dept = hd; if (AT_UI.who && !deptDoers(hd).some(d => norm(d) === norm(AT_UI.who))) AT_UI.who = ''; }
+    const tm = hd ? [String(ME.doer || '').toUpperCase()].concat(myTeam()) : null;
+    if (tm) { AT_UI.dept = ''; if (AT_UI.who && !tm.some(d => norm(d) === norm(AT_UI.who))) AT_UI.who = ''; }
     else if (!all) AT_UI.who = ME.doer || '';
     if (!AT_UI.from) { AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 7 * 86400000)); }
     const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(isAdminRole() ? [{ v: 'setup', l: 'Task Setup' }] : []);
@@ -279,13 +290,13 @@ VIEWS.alltasks = {
     else {
       const f = new Date(AT_UI.from + 'T00:00:00'), t = new Date(AT_UI.to + 'T23:59:59'); const q = norm(AT_UI.q);
       const escBy = new Map(Store.all('escalations').map(e => [e.key, e]));
-      const rows = allTasks().filter(x => (!x.planned || (x.planned >= f && x.planned <= t)) && (!AT_UI.src || x.src === AT_UI.src) && (!AT_UI.who || norm(x.doer) === norm(AT_UI.who) || norm(x.owner) === norm(AT_UI.who)) && (!AT_UI.dept || x.dept === AT_UI.dept) &&
+      const rows = allTasks().filter(x => (!x.planned || (x.planned >= f && x.planned <= t)) && (!AT_UI.src || x.src === AT_UI.src) && (!AT_UI.who || norm(x.doer) === norm(AT_UI.who) || norm(x.owner) === norm(AT_UI.who)) && (!AT_UI.dept || x.dept === AT_UI.dept) && (!tm || tm.some(d => norm(d) === norm(x.doer) || norm(d) === norm(x.owner))) &&
         (AT_UI.st === 'all' || (AT_UI.st === 'open' ? !x.done && x.status !== 'Upcoming' : AT_UI.st === 'delayed' ? x.status === 'Delayed' : AT_UI.st === 'upcoming' ? x.status === 'Upcoming' : AT_UI.st === 'late' ? x.late : x.done)) &&
         (!q || norm([x.proc, x.task, x.ref, x.party, x.doer].join(' ')).includes(q))).sort((a, b) => (b.delay - a.delay) || ((a.planned || 0) - (b.planned || 0)));
       VIEWS.alltasks.rows = rows;
       const srcs = Array.from(new Set(allTasks().map(x => x.src))).sort(); const depts = Array.from(new Set(allTasks().map(x => x.dept).filter(Boolean))).sort();
       h += '<div class="toolbar">' + seg('atSt', [{ v: 'open', l: 'Open' }, { v: 'delayed', l: 'Delayed' }, { v: 'upcoming', l: 'Upcoming' }, { v: 'done', l: 'Done' }, { v: 'late', l: 'Late' }, { v: 'all', l: 'All' }], AT_UI.st) +
-        '<select id="atSrc">' + selOpts(srcs, AT_UI.src, 'All sources') + '</select>' + (all ? '<select id="atWho">' + doerOpts(allDoers(), AT_UI.who, 'All doers') + '</select><select id="atDept">' + selOpts(depts, AT_UI.dept, 'All departments') + '</select>' : hd ? '<select id="atWho">' + doerOpts(deptDoers(hd), AT_UI.who, 'All of ' + hd) + '</select>' : '') +
+        '<select id="atSrc">' + selOpts(srcs, AT_UI.src, 'All sources') + '</select>' + (all ? '<select id="atWho">' + doerOpts(allDoers(), AT_UI.who, 'All doers') + '</select><select id="atDept">' + selOpts(depts, AT_UI.dept, 'All departments') + '</select>' : tm ? '<select id="atWho">' + doerOpts(tm, AT_UI.who, 'Me + my team') + '</select>' : '') +
         '<input id="atFrom" type="date" value="' + esc(AT_UI.from) + '"><input id="atTo" type="date" value="' + esc(AT_UI.to) + '"><input id="atQ" placeholder="Search…" value="' + esc(AT_UI.q) + '"><span class="muted small">' + rows.length + ' task(s)</span><span class="grow"></span><button class="btn" data-act="at-csv">Export CSV</button></div>';
       // the same tasks summed up by process: how many, done, not done, late — for whatever doer / period is chosen above
       const byP = {}; rows.forEach(x => { const k = x.src + '|' + (x.proc || x.task); const p = byP[k] || (byP[k] = { src: x.src, proc: x.proc || x.task, total: 0, done: 0, pend: 0, late: 0, open: 0 }); p.total++; if (x.done) { p.done++; if (x.late) p.late++; } else { p.pend++; if (x.late) p.open++; } });
@@ -417,8 +428,8 @@ VIEWS.scorecard = {
   mod: 'tasks', render() {
     if (!SC_UI.from) { const d = new Date(); SC_UI.from = ymdOf(new Date(d.getFullYear(), d.getMonth(), 1)); SC_UI.to = todayYmd(); }
     const all = atAll();
-    const hd = hodDept(); const mineD = hd ? deptDoers(hd).map(norm) : [];
-    let rows = scoreRows(SC_UI.from, SC_UI.to); if (hd) rows = rows.filter(r => mineD.includes(norm(r.doer)) || norm(r.dept) === norm(hd)); else if (!all) rows = rows.filter(r => norm(r.doer) === norm(ME.doer || ''));
+    const hd = hodDept(); const mineD = hd ? [norm(ME.doer || '')].concat(myTeam().map(norm)) : [];
+    let rows = scoreRows(SC_UI.from, SC_UI.to); if (hd) rows = rows.filter(r => mineD.includes(norm(r.doer))); else if (!all) rows = rows.filter(r => norm(r.doer) === norm(ME.doer || ''));
     const depts = Array.from(new Set(rows.map(r => r.dept).filter(Boolean))).sort();
     if (SC_UI.dept) rows = rows.filter(r => r.dept === SC_UI.dept);
     const f1 = x => (Math.round(x * 10) / 10).toFixed(1);

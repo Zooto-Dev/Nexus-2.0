@@ -292,7 +292,7 @@ const MYT_UI = { tab: 'fms', who: '', st: 'open' };
 function mtScope() {
   const me = String((ME && ME.doer) || '').toUpperCase();
   if (atAll()) return { me, list: allDoers(), all: true, label: 'Everyone' };
-  const hd = hodDept(); if (hd) return { me, list: deptDoers(hd), all: false, label: 'All of ' + hd };
+  const tm = myTeam(); if (tm.length) return { me, list: [me].concat(tm), all: false, label: 'Me + my team' };
   return { me, list: [me], all: false, label: '' };
 }
 VIEWS.tasks = {
