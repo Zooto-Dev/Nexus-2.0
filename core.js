@@ -1169,6 +1169,7 @@ async function boot() {
   $('#login').classList.remove('hidden');
   const f0 = $('#loginForm'); let rem = ''; try { rem = localStorage.getItem(DEMO ? 'nexus2_demo_email' : 'nexus2_email') || ''; } catch (e) { }
   if (rem) { f0.email.value = rem; f0.pin.focus(); }
+  if (CLOUD && !DEMO) otpLoginUi();
   $('#lgEye').addEventListener('click', () => { const show = f0.pin.type === 'password'; f0.pin.type = show ? 'text' : 'password'; $('#lgEye').classList.toggle('on', show); f0.pin.focus(); });
   f0.addEventListener('submit', async ev => {
     ev.preventDefault(); const f = ev.target; const btn = $('#lgGo'); $('#loginMsg').textContent = ''; btn.disabled = true; btn.classList.add('busy'); btn.firstChild.textContent = 'Signing in…';
@@ -1179,6 +1180,58 @@ async function boot() {
     } catch (e) { $('#loginMsg').innerHTML = '<span class="lg-err">' + esc(e.message) + '</span>'; f.pin.select(); }
     btn.disabled = false; btn.classList.remove('busy'); btn.firstChild.textContent = 'Sign in';
   });
+}
+
+/* Sign in with a mobile number: a 6-digit OTP comes on WhatsApp (template otp_verification). The server function
+   nx-login checks the number and the code and hands back a normal login session — no key is in the browser.
+   Its answer to "Send OTP" is the same for every number, so nobody can find out who is a Nexus user. */
+async function otpCall(body) {
+  const { data, error } = await SB.functions.invoke('nx-login', { body });
+  if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) { } throw new Error(m); }
+  if (data && data.error) throw new Error(data.error);
+  return data || {};
+}
+function otpLoginUi() {
+  const f = $('#loginForm'); if (!f || $('#otpCard')) return;
+  f.insertAdjacentHTML('beforeend', '<div class="lg-alt"><a href="#" id="lgOtpGo">Sign in with mobile number (WhatsApp OTP)</a></div>');
+  f.insertAdjacentHTML('afterend', '<form id="otpCard" class="lg-card hidden" autocomplete="off"><div class="lg-h">Sign in with mobile</div>' +
+    '<label class="lg-f"><span>Mobile number</span><div class="lg-in"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18h2" stroke="currentColor" stroke-width="1.8"/></svg><input id="otpMob" inputmode="numeric" maxlength="10" placeholder="10-digit mobile number" autocomplete="tel-national"></div></label>' +
+    '<div id="otpStep2" class="hidden"><label class="lg-f"><span>OTP from WhatsApp</span><div class="lg-in"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><input id="otpCode" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" autocomplete="one-time-code"></div></label></div>' +
+    '<button class="lg-btn" type="submit" id="otpGo"><span>Send OTP</span></button>' +
+    '<div id="otpMsg" class="lg-msg"></div><div class="lg-alt"><a href="#" id="otpResend" class="hidden">Send the OTP again</a> <a href="#" id="otpBack">Back to email sign in</a></div></form>');
+  const card = $('#otpCard'), btn = $('#otpGo'), msg = t => { $('#otpMsg').innerHTML = t; };
+  let step = 1, wait = 0, timer = null;
+  const setBtn = t => { btn.firstChild.textContent = t; };
+  const tick = () => { clearInterval(timer); wait = 30; const r = $('#otpResend'); r.classList.add('hidden');
+    timer = setInterval(() => { if (--wait <= 0) { clearInterval(timer); r.classList.remove('hidden'); } }, 1000); };
+  const send = async () => {
+    const mob = $('#otpMob').value.replace(/\D/g, '');
+    if (!/^[6-9]\d{9}$/.test(mob)) { msg('<span class="lg-err">Enter your 10-digit mobile number.</span>'); return; }
+    btn.disabled = true; setBtn('Sending…');
+    try { const r = await otpCall({ action: 'send', mobile: mob }); step = 2; $('#otpStep2').classList.remove('hidden'); $('#otpMob').readOnly = true; setBtn('Verify & sign in'); msg(esc(r.message || 'OTP sent on WhatsApp.') + ' It is valid for ' + (r.ttl || 3) + ' minutes.'); $('#otpCode').value = ''; $('#otpCode').focus(); tick(); }
+    catch (e) { msg('<span class="lg-err">' + esc(e.message) + '</span>'); setBtn(step === 2 ? 'Verify & sign in' : 'Send OTP'); }
+    btn.disabled = false;
+  };
+  const verify = async () => {
+    const mob = $('#otpMob').value.replace(/\D/g, ''), code = $('#otpCode').value.replace(/\D/g, '');
+    if (code.length !== 6) { msg('<span class="lg-err">Enter the 6-digit OTP from WhatsApp.</span>'); return; }
+    btn.disabled = true; setBtn('Signing in…');
+    try {
+      const r = await otpCall({ action: 'verify', mobile: mob, code });
+      const { error } = await SB.auth.setSession({ access_token: r.access_token, refresh_token: r.refresh_token }); if (error) throw new Error(error.message);
+      await cloudLoad();
+      const u = Store.all('users').find(x => norm(x.email) === norm(r.email));
+      if (!u) throw new Error('This login is not linked to a Nexus user. Ask an admin.');
+      if (u.active === false) throw new Error('This user is deactivated.');
+      clearInterval(timer); startApp(u);
+    } catch (e) { msg('<span class="lg-err">' + esc(e.message) + '</span>'); setBtn('Verify & sign in'); }
+    btn.disabled = false;
+  };
+  card.addEventListener('submit', ev => { ev.preventDefault(); step === 1 ? send() : verify(); });
+  $('#otpResend').addEventListener('click', ev => { ev.preventDefault(); send(); });
+  $('#lgOtpGo').addEventListener('click', ev => { ev.preventDefault(); f.classList.add('hidden'); card.classList.remove('hidden'); $('#otpMob').focus(); });
+  $('#otpBack').addEventListener('click', ev => { ev.preventDefault(); clearInterval(timer); card.classList.add('hidden'); f.classList.remove('hidden');
+    step = 1; $('#otpStep2').classList.add('hidden'); $('#otpMob').readOnly = false; setBtn('Send OTP'); msg(''); });
 }
 
 /* fresh #main per render, so listeners never pile up across screens */

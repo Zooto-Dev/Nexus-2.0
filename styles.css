@@ -1252,3 +1252,10 @@ table.sh thead tr:nth-child(2) th .sh-fbtn{position:absolute;right:2px;top:50%;t
 .jckv .kr-tbl tr.kr-more td{border-top:1px dashed var(--line,#e3e6ea)}
 .jckv .kr-tbl tr.kr-first td{border-top:2px solid var(--line,#d5dade)}
 .jckv .kr-tbl td[rowspan]{background:var(--panel,#fff)}
+
+/* sign in with mobile (WhatsApp OTP) */
+.lg-alt { text-align: center; margin-top: 12px; font-size: 13px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+.lg-alt a { color: #1557e0; text-decoration: none; font-weight: 600; }
+.lg-alt a:hover { text-decoration: underline; }
+#otpCard { display: flex; flex-direction: column; gap: 16px; }
+#otpCard.hidden { display: none; }
