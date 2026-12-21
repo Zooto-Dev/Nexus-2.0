@@ -351,11 +351,20 @@ async function sbRetry(fn, tries) {
    background right after the app opens. */
 const LOG_COLS = ['audit', 'wa_log', 'mail_queue'];
 let LOGS_LOADED = false, LOGS_BUSY = false;
+// full-screen loader while the data comes in (sign-in and page reload): the Nexus mark with a turning ring,
+// a moving bar and a few friendly lines — no counters
+const NX_LOAD_LINES = ['Getting your workspace ready…', 'Loading orders and job cards…', 'Loading stock and purchase…', 'Loading your tasks…', 'Almost there…'];
+let NX_LOAD_T = null;
 function bootMsg(t) {
   let el = document.getElementById('nxBoot');
-  if (!t) { if (el) el.remove(); return; }
-  if (!el) { el = document.createElement('div'); el.id = 'nxBoot'; el.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(244,247,252,.92);z-index:9999;font:600 15px Arial,sans-serif;color:#0b2a7a'; document.body.appendChild(el); }
-  el.textContent = t;
+  if (!t) { clearInterval(NX_LOAD_T); NX_LOAD_T = null; if (el) { el.classList.add('out'); setTimeout(() => el.remove(), 260); } return; }
+  if (el) return;
+  el = document.createElement('div'); el.id = 'nxBoot'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+  el.innerHTML = '<div class="nxl-card"><div class="nxl-orb"><span class="nxl-ring"></span><span class="nxl-ring r2"></span><img src="nexus-mark.png" alt=""></div>' +
+    '<div class="nxl-name">Nexus <b>2.0</b></div><div class="nxl-bar"><i></i></div><div class="nxl-txt">' + NX_LOAD_LINES[0] + '</div></div>';
+  document.body.appendChild(el);
+  let i = 0; const tx = el.querySelector('.nxl-txt');
+  NX_LOAD_T = setInterval(() => { i = Math.min(i + 1, NX_LOAD_LINES.length - 1); tx.classList.add('sw'); setTimeout(() => { tx.textContent = NX_LOAD_LINES[i]; tx.classList.remove('sw'); }, 180); }, 1600);
 }
 async function cloudLoadLogs() {
   if (LOGS_LOADED || LOGS_BUSY || !CLOUD || !SB) return; LOGS_BUSY = true;
@@ -379,7 +388,7 @@ async function cloudLoad() {
   try {
   for (;;) {
     // a fixed order, so pages never skip or repeat rows while others are saving; each page tried again on a blip
-    part++; bootMsg('Loading Nexus… (' + part + ')');
+    part++; bootMsg(true);
     const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').not('collection', 'in', '(' + LOG_COLS.join(',') + ')').order('collection').order('id').range(from, from + page - 1));
     if (error) throw new Error('Signed in, but the data did not load (part ' + part + '): ' + (error.message || error) + '. Check the internet and try again.');
     data.forEach(r => { CL_VER.set(r.collection + '|' + r.id, r.updated_at); if (r.collection === 'settings') out.settings = r.data; else if (out[r.collection]) out[r.collection].push(r.data); });
@@ -1193,7 +1202,7 @@ async function boot() {
   }
   const saved = localStorage.getItem(ME_KEY);
   if (saved) {
-    if (CLOUD && !DEMO) { const { data } = await SB.auth.getSession(); if (data && data.session) { try { await cloudLoad(); } catch (e) { loadFailed(e); return; } } else localStorage.removeItem(ME_KEY); }
+    if (CLOUD && !DEMO) { bootMsg(true); const { data } = await SB.auth.getSession(); if (data && data.session) { try { await cloudLoad(); } catch (e) { bootMsg(''); loadFailed(e); return; } } else { bootMsg(''); localStorage.removeItem(ME_KEY); } }
     const u = (!CLOUD || CLOUD_OK) && Store.get('users', localStorage.getItem(ME_KEY));
     if (u && u.active !== false) return startApp(u);
   }
@@ -1224,7 +1233,8 @@ async function otpCall(body) {
 }
 function otpLoginUi() {
   const f = $('#loginForm'); if (!f || $('#otpCard')) return;
-  f.insertAdjacentHTML('beforeend', '<div class="lg-alt"><a href="#" id="lgOtpGo">Sign in with mobile number (WhatsApp OTP)</a></div>');
+  const alt = '<div class="lg-alt"><a href="#" id="lgOtpGo">Sign in with mobile number (WhatsApp OTP)</a></div>';
+  const ft = $('#buildTagLogin', f); if (ft) ft.insertAdjacentHTML('beforebegin', alt); else f.insertAdjacentHTML('beforeend', alt);
   f.insertAdjacentHTML('afterend', '<form id="otpCard" class="lg-card hidden" autocomplete="off"><div class="lg-h">Sign in with mobile</div>' +
     '<label class="lg-f"><span>Mobile number</span><div class="lg-in"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18h2" stroke="currentColor" stroke-width="1.8"/></svg><input id="otpMob" inputmode="numeric" maxlength="10" placeholder="10-digit mobile number" autocomplete="tel-national"></div></label>' +
     '<div id="otpStep2" class="hidden"><label class="lg-f"><span>OTP from WhatsApp</span><div class="lg-in"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><input id="otpCode" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" autocomplete="one-time-code"></div></label></div>' +
