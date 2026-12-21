@@ -135,10 +135,10 @@ function bldSide() {
   // preview instance controls
   const selFields = bldFields(['select']).filter(f => f.key !== 'priority' || true);
   $('#bPv').innerHTML = '<span class="muted small">Preview for:</span>' + selFields.map(f => { const o = fieldOpts(f.key); if (!o.length || o.length > 6) return ''; if (B.pv[f.key] == null) B.pv[f.key] = f.key === 'priority' ? '' : o[0]; return seg('pv_' + f.key, (f.key === 'priority' ? [{ v: '', l: 'Normal' }] : []).concat(o.map(x => ({ v: x, l: x }))), B.pv[f.key]); }).join('') +
-    (() => { const bs = condBrands(d); if (!bs.length) return ''; if (B.pv.brand == null || (B.pv.brand && !bs.includes(B.pv.brand))) B.pv.brand = ''; return seg('pv_brand', [{ v: '', l: 'Other brands' }].concat(bs.map(x => ({ v: x, l: x }))), B.pv.brand); })();
+    (() => { const bs = condBrands(d); if (!bs.length) return ''; if (B.pv.brand == null || (B.pv.brand && B.pv.brand !== '*if' && !bs.includes(B.pv.brand))) B.pv.brand = '*if'; return seg('pv_brand', [{ v: '*if', l: 'IF / ELSE (both)' }, { v: '', l: 'Other brands' }].concat(bs.map(x => ({ v: x, l: x }))), B.pv.brand); })();
   // chart
   let svg = '';
-  try { svg = bldChart(d, order); } catch (e) { svg = '<div class="empty">Chart unavailable: ' + esc(e.message) + '</div>'; }
+  try { svg = B.pv.brand === '*if' && bldBrandCond(d) ? bldIfElse(d, order) : bldChart(d, order); } catch (e) { svg = '<div class="empty">Chart unavailable: ' + esc(e.message) + '</div>'; }
   const box = $('#bChart'), had = !!box.querySelector('svg'), sl = box.scrollLeft, sT = box.scrollTop;
   box.innerHTML = svg; fcApply();
   if (had) { box.scrollLeft = sl; box.scrollTop = sT; } else box.scrollLeft = Math.max(0, (box.scrollWidth - box.clientWidth) / 2);   // keep the view while editing; centre the first time
@@ -167,8 +167,51 @@ function bldActiveTrig(st, fields) {
   }
   return { first: first < 0 ? 0 : first, on: new Set(on.length ? on : [0]) };
 }
-function bldChart(spec, order) {
-  const fields = Object.assign({ created_at: new Date().toISOString(), delivery_date: ymdOf(new Date(Date.now() + 10 * 86400000)) }, B.pv);
+// the first step condition that names a brand (e.g. Brand RARE RABBIT and Category Shoes) — the IF of the IF / ELSE view
+function bldBrandCond(spec) {
+  const has = c => !!c && (Array.isArray(c) ? c.some(has) : c.all ? c.all.some(has) : c.any ? c.any.some(has) : c.not ? has(c.not) : c.field === 'brand');
+  for (const st of spec.steps || []) { if (has(st.applies)) return st.applies; for (const t of (Array.isArray(st.trigger) ? st.trigger : [st.trigger])) if (t && has(t.when)) return t.when; }
+  return null;
+}
+// field values that make a condition true (first listed value of each field)
+function bldFieldsFor(c, out) {
+  out = out || {}; if (!c) return out;
+  if (Array.isArray(c)) c.forEach(x => bldFieldsFor(x, out)); else if (c.all) c.all.forEach(x => bldFieldsFor(x, out)); else if (c.any) bldFieldsFor(c.any[0], out);
+  else if (c.field) { const v = c.in ? c.in[0] : c.eq; if (v != null) out[c.field] = v; }
+  return out;
+}
+/* IF / ELSE view: one decision on top ("Brand = … and Category = …?"), the YES route on the left and the ELSE route
+   (every other order) on the right — each drawn whole, so every link is visible; steps that run differently are outlined */
+function bldIfElse(spec, order) {
+  const cond = bldBrandCond(spec); const yes = bldFieldsFor(cond, { brand: '' }); const no = { brand: '' };
+  const base = Object.assign({ created_at: new Date().toISOString() }, B.pv);
+  const fy = Object.assign({}, base, yes), fn = Object.assign({}, base, no);
+  const diff = new Set(spec.steps.filter(st => { const a = bldActiveTrig(st, fy), b = bldActiveTrig(st, fn);
+    return a.first !== b.first || FMSEngine.evalCondition(st.applies, fy) !== FMSEngine.evalCondition(st.applies, fn); }).map(st => st.id));
+  const strip = x => x.replace('class="fc-svg"', 'class="fc-sub"');
+  // a step only the YES route has is left out of the ELSE route (and the other way round), so no box hangs unlinked
+  const only = f => Object.assign({}, spec, { steps: spec.steps.filter(st => !(diff.has(st.id) && !FMSEngine.evalCondition(st.applies, f))) });
+  const L = strip(bldChart(only(fy), order, yes, diff)), R = strip(bldChart(only(fn), order, no, diff));
+  const dim = x => [+x.match(/data-w="([\d.]+)"/)[1], +x.match(/data-h="([\d.]+)"/)[1]];
+  const [lw, lh] = dim(L), [rw, rh] = dim(R); const GAP = 40, TOP = 150;
+  const W = lw + GAP + rw, H = TOP + Math.max(lh, rh); const cx = W / 2;
+  const q = condText(cond).replace(/ is /g, ' = '); const dw = Math.max(320, q.length * 7.2 + 80);
+  let s = '<svg xmlns="http://www.w3.org/2000/svg" class="fc-svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" data-w="' + W + '" data-h="' + H + '">' +
+    '<rect width="' + W + '" height="' + H + '" fill="#f7f9fd"/>' +
+    '<polygon points="' + cx + ',14 ' + (cx + dw / 2) + ',50 ' + cx + ',86 ' + (cx - dw / 2) + ',50" fill="#fdf3e2" stroke="#b26a00" stroke-width="1.6"/>' +
+    '<text x="' + cx + '" y="46" text-anchor="middle" class="fc-name" fill="#7a4a00">IF ' + esc(q) + '?</text>' +
+    '<text x="' + cx + '" y="64" text-anchor="middle" class="fc-who" fill="#7a4a00">(checked for every order)</text>' +
+    '<path d="M' + (cx - dw / 2) + ',50 H' + (lw / 2) + ' V' + (TOP - 8) + '" fill="none" stroke="#13795b" stroke-width="2" marker-end="url(#arY)"/>' +
+    '<path d="M' + (cx + dw / 2) + ',50 H' + (lw + GAP + rw / 2) + ' V' + (TOP - 8) + '" fill="none" stroke="#1a56c8" stroke-width="2" marker-end="url(#arN)"/>' +
+    '<defs><marker id="arY" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1,1 L9,5 L1,9 z" fill="#13795b"/></marker><marker id="arN" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1,1 L9,5 L1,9 z" fill="#1a56c8"/></marker></defs>' +
+    '<rect x="' + (lw / 2 - 70) + '" y="' + (TOP - 64) + '" width="140" height="26" rx="13" fill="#13795b"/><text x="' + (lw / 2) + '" y="' + (TOP - 46) + '" text-anchor="middle" fill="#fff" class="fc-pill">YES</text>' +
+    '<rect x="' + (lw + GAP + rw / 2 - 110) + '" y="' + (TOP - 64) + '" width="220" height="26" rx="13" fill="#1a56c8"/><text x="' + (lw + GAP + rw / 2) + '" y="' + (TOP - 46) + '" text-anchor="middle" fill="#fff" class="fc-pill">ELSE · all other orders</text>' +
+    '<line x1="' + (lw + GAP / 2) + '" y1="' + (TOP - 20) + '" x2="' + (lw + GAP / 2) + '" y2="' + H + '" stroke="#c3cad6" stroke-dasharray="6 6"/>';
+  s += L.replace('<svg ', '<svg x="0" y="' + TOP + '" ') + R.replace('<svg ', '<svg x="' + (lw + GAP) + '" y="' + TOP + '" ');
+  return s + '</svg>';
+}
+function bldChart(spec, order, pvOver, diff) {
+  const fields = Object.assign({ created_at: new Date().toISOString(), delivery_date: ymdOf(new Date(Date.now() + 10 * 86400000)) }, B.pv, pvOver || {});
   let res = null; try { res = FMSEngine.resolveInstance(Object.assign({}, spec, { calendar: calendar() }), { fields, actuals: {} }); } catch (e) { }
   const W = 234, H = 78, GX = 262, GY = 124, PILL = 34, PAD = 28;
   const act = Object.fromEntries(spec.steps.map(s => [s.id, bldActiveTrig(s, fields)]));
@@ -288,7 +331,7 @@ function bldChart(spec, order) {
     let cx = p.x + 14, chipSvg = '';
     chips.forEach(c => { const w = Math.round(c.t.length * 6.1 + 14); if (cx + w > p.x + W - 8) return; chipSvg += '<rect x="' + cx + '" y="' + (p.y + H - 26) + '" width="' + w + '" height="18" rx="9" fill="' + c.bg + '"/><text x="' + (cx + w / 2) + '" y="' + (p.y + H - 13.5) + '" text-anchor="middle" fill="' + c.fg + '" class="fc-chip">' + esc(c.t) + '</text>'; cx += w + 5; });
     s += '<g data-act="bld-sel" data-s="' + esc(id) + '" class="fc-node" opacity="' + (applies ? 1 : .45) + '">' +
-      '<rect x="' + p.x + '" y="' + p.y + '" width="' + W + '" height="' + H + '" rx="12" fill="' + (on ? '#eef4ff' : C.card) + '" stroke="' + (on ? C.blue : C.stroke) + '" stroke-width="' + (on ? 2 : 1) + '" filter="url(#sh)"/>' +
+      '<rect x="' + p.x + '" y="' + p.y + '" width="' + W + '" height="' + H + '" rx="12" fill="' + (on ? '#eef4ff' : C.card) + '" stroke="' + (on ? C.blue : diff && diff.has(id) && applies ? C.amber : C.stroke) + '" stroke-width="' + (on ? 2 : diff && diff.has(id) && applies ? 2.2 : 1) + '"' + (diff && diff.has(id) && applies && !on ? ' stroke-dasharray="6 3"' : '') + ' filter="url(#sh)"/>' +
       '<path d="M' + (p.x + 12) + ',' + p.y + ' H' + (p.x + W - 12) + ' Q' + (p.x + W) + ',' + p.y + ' ' + (p.x + W) + ',' + (p.y + 12) + ' V' + (p.y + 4) + ' H' + p.x + ' V' + (p.y + 12) + ' Q' + p.x + ',' + p.y + ' ' + (p.x + 12) + ',' + p.y + ' Z" fill="' + bar + '"/>' +
       '<circle cx="' + (p.x + 22) + '" cy="' + (p.y + 24) + '" r="10" fill="' + bar + '" opacity=".14"/><text x="' + (p.x + 22) + '" y="' + (p.y + 28) + '" text-anchor="middle" fill="' + bar + '" class="fc-num">' + (num0[id] || '') + '</text>' +
       '<text x="' + (p.x + 39) + '" y="' + (p.y + 28) + '" fill="' + C.txt + '" class="fc-name">' + esc(cut(st.name || '(unnamed)', 23)) + '</text>' +
