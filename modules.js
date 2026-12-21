@@ -1676,7 +1676,7 @@ ACTIONS['bom-draft-restore'] = () => {
   const set = (id, val) => { const el = $('#' + id); if (el) el.value = val || ''; };
   const br = $('#nbBrand'); if (br) { if (d.brand && !Array.from(br.options).some(o => o.value === d.brand)) br.insertAdjacentHTML('beforeend', '<option>' + esc(d.brand) + '</option>'); br.value = d.brand || ''; br.dispatchEvent(new Event('change', { bubbles: true })); }
   const ar = $('#nbArt'); if (ar && d.article) { if (!Array.from(ar.options).some(o => o.value === d.article)) ar.insertAdjacentHTML('beforeend', '<option value="' + esc(d.article) + '">' + esc(d.article) + '</option>'); ar.disabled = false; ar.value = d.article; }
-  set('nbStyle', d.style); set('nbCol', d.colour); set('nbGen', d.gender); set('nbCat', d.category); set('nbRun', d.run); set('nbMould', d.mould); set('nbRem', d.remark);
+  const sty = $('#nbStyle'); if (sty) sty.innerHTML = styleOpts(d.style || ''); set('nbCol', d.colour); set('nbGen', d.gender); set('nbCat', d.category); set('nbRun', d.run); set('nbMould', d.mould); set('nbRem', d.remark);
   if (d.photo) { window.NBF = window.NBF || {}; NBF.photo = d.photo; const t = $('#nbPhotoTag'); if (t) t.innerHTML = '<img src="' + d.photo + '">'; }
   bomSetRows(d.rows || []); const b = $('#nbDraftBar'); if (b) b.remove(); MAIN_DIRTY = true;
   flash('Draft restored — ' + (d.rows || []).length + ' row(s). Check it and Save BOM.');
@@ -1704,7 +1704,7 @@ VIEWS.bom = {
       '<div class="jcl"><table class="jckv">' +
       '<tr><td class="k">Brand *</td><td><select id="nbBrand"><option value="">Select brand…</option>' + pendBrands.map(x => '<option>' + esc(x) + '</option>').join('') + '</select></td></tr>' +
       '<tr><td class="k">Article Name *</td><td><select id="nbArt" disabled><option value="">—</option></select></td></tr>' +
-      '<tr><td class="k">Style Name</td><td>' + kvIn('nbStyle') + '</td></tr>' +
+      '<tr><td class="k">Style Name</td><td><select id="nbStyle">' + styleOpts('') + '</select></td></tr>' +
       '<tr><td class="k">Colour Wise</td><td>' + kvIn('nbCol', '', 'blank = all colours') + '</td></tr>' +
       '<tr><td class="k">Gender</td><td><select id="nbGen"><option value=""></option>' + GENDERS_().map(g => '<option>' + g + '</option>').join('') + '</select></td></tr>' +
       '<tr><td class="k">Category</td><td>' + kvIn('nbCat', 'dlCatB') + '</td></tr>' +
@@ -1735,7 +1735,7 @@ VIEWS.bom = {
       }
       if (e.target.id === 'nbArt') {
         const opt = e.target.selectedOptions[0]; const p = pend.find(x => x.key === (opt ? opt.dataset.k : ''));
-        if (p) { $('#nbStyle').value = p.style; $('#nbCol').value = p.colour; $('#nbGen').value = p.gender; $('#nbCat').value = p.category; $('#nbRun').value = p.run; $('#nbMould').value = p.mould; }
+        if (p) { $('#nbStyle').innerHTML = styleOpts(p.style); $('#nbCol').value = p.colour; $('#nbGen').value = p.gender; $('#nbCat').value = p.category; $('#nbRun').value = p.run; $('#nbMould').value = p.mould; }
       }
     });
     m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); ACTIONS['bom-save'](); } });

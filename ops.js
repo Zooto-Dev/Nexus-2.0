@@ -388,7 +388,7 @@ VIEWS.punch = {
       P.lines.map((l, i) => {
         let row = '<tr data-i="' + i + '"><td class="muted">' + (i + 1) + '</td>' +
           '<td><input data-f="article" list="dlArt" value="' + esc(l.article) + '" autocomplete="off"></td>' +
-          '<td><input data-f="style" value="' + esc(l.style) + '"></td>' +
+          '<td><select data-f="style">' + styleOpts(l.style) + '</select></td>' +
           '<td><input data-f="colour" value="' + esc(l.colour) + '"></td>' +
           '<td>' + lineSel('gender', GENDERS_(), l.gender) + '</td>' +
           '<td><input data-f="size_run" placeholder="6-10" value="' + esc(l.size_run || l.size || '') + '" title="Enter size run (6-10 or 6X10)"></td>' +
@@ -463,7 +463,7 @@ function punchLineChange(e) {
   const it = Store.all('items').find(x => norm(x.code) === norm(v) || norm(x.name) === norm(v));
   if (!it) return;
   e.target.value = it.code;
-  const st = $('[data-f="style"]', tr); if (!st.value) st.value = it.name || '';
+  const st = $('[data-f="style"]', tr); if (!st.value && it.name && optList('style').some(x => norm(x) === norm(it.name))) st.value = optList('style').find(x => norm(x) === norm(it.name));
   const g = $('[data-f="gender"]', tr); if (!g.value && it.gender) g.value = it.gender;
   const cat = $('#pCat');
   if (cat && !cat.value && it.group && optList('category').some(x => norm(x) === norm(it.group))) cat.value = it.group;

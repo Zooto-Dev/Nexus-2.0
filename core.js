@@ -430,6 +430,8 @@ function doerOpts(list, val, ph) {
   return '<option value="">' + esc(ph || '— select —') + '</option>' + list.map(x => { const u = Store.all('users').find(y => y.doer && norm(y.doer) === norm(x));
     return '<option value="' + esc(x) + '"' + (norm(x) === norm(val || '') ? ' selected' : '') + '>' + esc(u ? doerLabel(u) : x) + '</option>'; }).join('');
 }
+// the Style dropdown (Settings › Options › Style); a value saved earlier that is not in the list still shows
+function styleOpts(val) { const l = optList('style'); return selOpts(val && !l.some(x => norm(x) === norm(val)) ? [val].concat(l) : l, val, 'Select style…'); }
 function selOpts(list, val, ph) { return '<option value="">' + esc(ph || '— select —') + '</option>' + list.map(x => '<option' + (norm(x) === norm(val || '') ? ' selected' : '') + '>' + esc(x) + '</option>').join(''); }
 
 /* ================= RBAC ================= */
