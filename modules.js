@@ -1659,14 +1659,14 @@ const bomDraftKey = () => 'nx_bom_draft_' + ((typeof ME !== 'undefined' && ME &&
 let BOM_DRAFT_T = 0;
 function bomDraftCollect() {
   const v = id => { const el = $('#' + id); return el ? String(el.value || '').trim() : ''; };
-  const rows = $$('#nbTable tr[data-bline]').map(tr => ({ process: $('[data-nb="process"]', tr).value, section: $('[data-nb="section"]', tr).value, category: $('[data-nb="cat"]', tr).value.trim(), material: ($('[data-nb-code]', tr).textContent || '').trim() || $('[data-nb="mat"]', tr).value.trim(), qty: $('[data-nb="qty"]', tr).value, supplier: $('[data-nb="sup"]', tr).value, remark: ($('[data-nb="rem"]', tr) || {}).value || '' }))
+  const rows = bomRows().map(r => ({ process: r.process || '', section: r.section || '', category: r.category || '', material: r.material || r.item || '', qty: r.qty, supplier: r.supplier || '', remark: r.remark || '' }))
     .filter(r => r.material || r.qty || r.section || r.category);
   const d = { at: nowIso(), brand: v('nbBrand'), article: v('nbArt'), style: v('nbStyle'), colour: v('nbCol'), gender: v('nbGen'), category: v('nbCat'), run: v('nbRun'), mould: v('nbMould'), remark: v('nbRem'), rows };
   const ph = (window.NBF || {}).photo || ''; if (ph && ph.length < 1500000) d.photo = ph;
   return d;
 }
 const bomDraftHas = d => !!(d && (d.brand || d.article || (d.rows || []).length));
-function bomDraftSave() { try { if (curView().v !== 'bom' || !$('#nbTable')) return; const d = bomDraftCollect(); if (bomDraftHas(d)) localStorage.setItem(bomDraftKey(), JSON.stringify(d)); else localStorage.removeItem(bomDraftKey()); } catch (e) { console.warn(e); } }
+function bomDraftSave() { try { if (curView().v !== 'bom' || !$('#nbSheet')) return; const d = bomDraftCollect(); if (bomDraftHas(d)) localStorage.setItem(bomDraftKey(), JSON.stringify(d)); else localStorage.removeItem(bomDraftKey()); } catch (e) { console.warn(e); } }
 function bomDraftQueue() { clearTimeout(BOM_DRAFT_T); BOM_DRAFT_T = setTimeout(bomDraftSave, 400); }
 function bomDraftLoad() { try { const d = JSON.parse(localStorage.getItem(bomDraftKey()) || 'null'); return bomDraftHas(d) ? d : null; } catch (e) { return null; } }
 function bomDraftClear() { clearTimeout(BOM_DRAFT_T); try { localStorage.removeItem(bomDraftKey()); } catch (e) { } }
@@ -1678,9 +1678,7 @@ ACTIONS['bom-draft-restore'] = () => {
   const ar = $('#nbArt'); if (ar && d.article) { if (!Array.from(ar.options).some(o => o.value === d.article)) ar.insertAdjacentHTML('beforeend', '<option value="' + esc(d.article) + '">' + esc(d.article) + '</option>'); ar.disabled = false; ar.value = d.article; }
   set('nbStyle', d.style); set('nbCol', d.colour); set('nbGen', d.gender); set('nbCat', d.category); set('nbRun', d.run); set('nbMould', d.mould); set('nbRem', d.remark);
   if (d.photo) { window.NBF = window.NBF || {}; NBF.photo = d.photo; const t = $('#nbPhotoTag'); if (t) t.innerHTML = '<img src="' + d.photo + '">'; }
-  $$('#nbTable tr[data-bline]').forEach(tr => tr.remove());
-  (d.rows || []).forEach(l => { $('#nbTable').insertAdjacentHTML('beforeend', bomRow(l)); const tr = $('#nbTable tr[data-bline]:last-child'); if (tr && !matBy(l.material)) $('[data-nb="mat"]', tr).value = l.material || ''; });
-  bomRecalc(); const b = $('#nbDraftBar'); if (b) b.remove(); MAIN_DIRTY = true;
+  bomSetRows(d.rows || []); const b = $('#nbDraftBar'); if (b) b.remove(); MAIN_DIRTY = true;
   flash('Draft restored — ' + (d.rows || []).length + ' row(s). Check it and Save BOM.');
 };
 VIEWS.bom = {
@@ -1718,36 +1716,16 @@ VIEWS.bom = {
       '<div class="toolbar" style="margin-top:10px"><a class="small" data-act="bom-line">+ Add Row</a><a class="small" data-act="bom-paste-t">Bulk Paste</a>' +
       '<label class="small" style="flex-direction:row;align-items:center;gap:4px">Copy items from <select id="nbCopy" style="height:26px"><option value="">—</option>' + Store.all('boms').map(x => '<option value="' + esc(x.id) + '">' + esc(x.article + (x.colour ? ' · ' + x.colour : '') + ' v' + x.version) + '</option>').join('') + '</select></label><span class="grow"></span><span id="nbRmc" class="small"></span></div>' +
       '<div id="nbPasteBox" class="hidden"><textarea id="nbPaste" rows="5" class="mono" placeholder="PROCESS | SECTION | CATEGORY | ITEM NAME | NORMS | PRICE | SUPPLIER | REMARK  (Tab or | separated — Excel/Sheets paste works directly; you can also paste straight into the table below)"></textarea> <button class="btn sm" data-act="bom-paste-go">Import</button></div>' +
-      '<table id="nbTable" class="jcbom"><tr class="hd"><th style="width:36px">Sr No</th><th style="width:95px">Process</th><th style="width:100px">Section</th><th style="width:110px">Category</th><th>Item Name</th><th style="width:85px">Item Code</th><th style="width:55px">UOM</th><th style="width:80px">Norms</th><th style="width:80px">Price</th><th style="width:85px">Cost</th><th style="width:140px">Supplier</th><th style="width:120px">Remark</th><th style="width:40px">Action</th></tr>' +
-      '</table></div>' +
+      '<div id="nbSheet" class="bom-sheet"></div><div class="small muted" style="margin-top:4px">Works like Excel: click and drag to select, type to overwrite, Ctrl+C / Ctrl+V to and from Excel, right click for more, F1 for all keys. Item Code, UOM, Price and Cost fill themselves.</div></div>' +
       '</div><div class="card-f"><button class="btn primary" data-act="bom-save">Save BOM</button><span id="nbMsg" class="small"></span></div></div>';
     setMain(h);
-    for (let i = 0; i < 5; i++) $('#nbTable').insertAdjacentHTML('beforeend', bomRow());
     const m = $('#main'); window.NBF = { photo: '' };
     const dr = bomDraftLoad();
     if (dr) m.insertAdjacentHTML('afterbegin', '<div class="panel" id="nbDraftBar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>Unsaved BOM</b> from ' + fmtDT(dr.at) + (dr.brand || dr.article ? ' · ' + esc([dr.brand, dr.article, dr.colour].filter(Boolean).join(' · ')) : '') + ' · ' + (dr.rows || []).length + ' row(s)<span class="grow"></span><button class="btn sm primary" data-act="bom-draft-restore">Restore</button><button class="btn sm" data-act="bom-draft-discard">Discard</button></div>');
     m.addEventListener('input', bomDraftQueue); m.addEventListener('change', bomDraftQueue);
-    m.addEventListener('input', e => { if (e.target.closest('#nbTable')) bomRecalc(); });
     m.addEventListener('change', e => {
-      if (e.target.dataset.nb === 'mat') {
-        const mt = Store.all('materials').find(x => norm(x.name) === norm(e.target.value) || norm(x.code) === norm(e.target.value)); const tr = e.target.closest('tr');
-        const c = $('[data-nb="cat"]', tr);
-        // an item from another category does not go on this row
-        if (mt && c.value.trim() && norm(mt.group) !== norm(c.value)) {
-          flash(esc(mt.name) + ' is a ' + esc(mt.group) + ' item — this row is ' + esc(c.value.trim()) + '. Change the category or pick a ' + esc(c.value.trim()) + ' item.', 'err');
-          e.target.value = ''; $('[data-nb-code]', tr).textContent = ''; $('[data-nb-uom]', tr).textContent = ''; $('[data-nb="price"]', tr).value = ''; bomRecalc(); return;
-        }
-        if (mt) { e.target.value = mt.name; $('[data-nb-code]', tr).textContent = mt.code; $('[data-nb-uom]', tr).textContent = mt.uom; const pr = $('[data-nb="price"]', tr); pr.value = mt.price || ''; if (!c.value) c.value = mt.group || ''; }
-        bomRecalc();
-      }
-      // the category changed under an item of another category: the item goes, the row stays
-      if (e.target.dataset.nb === 'section') { const pr = $('[data-nb="process"]', e.target.closest('tr')); const p = bomProcessOf(e.target.value); if (p) pr.value = p; }
-      if (e.target.dataset.nb === 'cat') {
-        const tr = e.target.closest('tr'); const mi = $('[data-nb="mat"]', tr); const mt = matBy(mi.value);
-        if (mt && e.target.value.trim() && norm(mt.group) !== norm(e.target.value)) { mi.value = ''; $('[data-nb-code]', tr).textContent = ''; $('[data-nb-uom]', tr).textContent = ''; $('[data-nb="price"]', tr).value = ''; bomRecalc(); }
-      }
       if (e.target.id === 'nbPhoto') readImg(e.target.files[0], src => { NBF.photo = src; $('#nbPhotoTag').innerHTML = '<img src="' + src + '">'; });
-      if (e.target.id === 'nbCopy' && e.target.value) { const src = Store.get('boms', e.target.value); $$('#nbTable tr[data-bline]').forEach(tr => tr.remove()); src.lines.forEach(l => $('#nbTable').insertAdjacentHTML('beforeend', bomRow(l))); bomRecalc(); }
+      if (e.target.id === 'nbCopy' && e.target.value) { const src = Store.get('boms', e.target.value); bomSetRows(src.lines || []); bomDraftQueue(); }
       if (e.target.id === 'nbBrand') {
         const sel = $('#nbArt'); const mine = pend.filter(p => p.brand === e.target.value);
         sel.disabled = !mine.length;
@@ -1760,11 +1738,8 @@ VIEWS.bom = {
         if (p) { $('#nbStyle').value = p.style; $('#nbCol').value = p.colour; $('#nbGen').value = p.gender; $('#nbCat').value = p.category; $('#nbRun').value = p.run; $('#nbMould').value = p.mould; }
       }
     });
-    // while an item is being picked, its list holds only that row's category
-    m.addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.nb === 'mat') bomMatList(($('[data-nb="cat"]', e.target.closest('tr')) || {}).value || ''); });
     m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); ACTIONS['bom-save'](); } });
-    excelGrid($('#nbTable'), { rowSel: 'tr[data-bline]', addRow: () => $('#nbTable').insertAdjacentHTML('beforeend', bomRow()), importText: bomImportText });
-    bomRecalc();
+    bomSheet([]);
     $('#nbBrand').focus();
     // #/bom/<brand>|<article>: the form opens on that article (from a flow step or a job card)
     if (param && param.includes('|')) {
@@ -1813,25 +1788,64 @@ function bomMatList(cat) {
   const list = Store.all('materials').filter(m => !cat || norm(m.group) === norm(cat));
   dl.innerHTML = list.map(m => '<option value="' + esc(m.code) + '">' + esc(m.name + ' · ' + m.uom) + '</option>').join('');
 }
-function bomRow(l) {
-  l = l || {}; const m = matBy(l.material) || {};
-  return '<tr data-bline><td class="c" data-sr></td><td>' + bomSel('process', bomProcesses(), l.process) + '</td><td>' + bomSel('section', bomSections().map(r => r.section), l.section) + '</td><td><input data-nb="cat" list="dlCatJc2" value="' + esc(l.category || m.group || '') + '"></td><td><input data-nb="mat" list="dlMatB" value="' + esc(m.name || '') + '"></td><td class="c muted" data-nb-code>' + esc(l.material || '') + '</td><td class="c muted" data-nb-uom>' + esc(l.uom || '') + '</td>' +
-    '<td><input data-nb="qty" type="number" min="0" step="any" class="right" value="' + esc(l.qty || '') + '"></td><td><input data-nb="price" type="number" class="right" readonly tabindex="-1" value="' + esc(l.material && matBy(l.material) ? (matBy(l.material).price || '') : (l.price || '')) + '"></td><td class="c muted" data-nb-cost>0</td><td>' + vendorSel('data-nb="sup"', l.supplier || '') + '</td><td><input data-nb="rem" value="' + esc(l.remark || '') + '"></td><td class="c"><a data-act="bom-line-del" title="Remove">×</a></td></tr>';
+/* ---- the BOM lines are an Excel-like sheet (the same one as Production / Dispatch). One row = one BOM line:
+   Process, Section, Category, Item Name, Norms, Supplier, Remark are typed; Item Code, UOM, Price and Cost fill themselves.
+   Same rules as before: a section sets its process, an item must be of the row's category, the price is the approved one. */
+let BOM_GRID = null;
+const bomRows = () => (BOM_GRID ? BOM_GRID.rows() : []).filter(r => [r.process, r.section, r.category, r.item, r.qty, r.supplier, r.remark].some(v => String(v == null ? '' : v).trim() !== ''));
+const bomMatOf = v => { v = String(v || '').trim(); return v ? Store.all('materials').find(x => norm(x.name) === norm(v) || norm(x.code) === norm(v)) || null : null; };
+function bomRowFrom(l) {
+  l = l || {}; const m = matBy(l.material) || bomMatOf(l.material) || null;
+  return { id: uid(), process: String(l.process || '').toUpperCase(), section: String(l.section || '').toUpperCase(), category: l.category || (m ? m.group || '' : ''),
+    item: m ? m.name : (l.material || ''), material: m ? m.code : '', qty: l.qty == null || l.qty === '' ? '' : num(l.qty), supplier: l.supplier || '', remark: l.remark || '' };
 }
+const bomPlain = r => ({ process: r.process, section: r.section, category: r.category, material: r.material || r.item, qty: r.qty, supplier: r.supplier, remark: r.remark });
+function bomSheet(lines) {
+  const host = $('#nbSheet'); if (!host) return;
+  const rows = (lines || []).map(bomRowFrom);
+  BOM_GRID = sheetGrid(host, {
+    freeze: 0, minRows: Math.max(15, rows.length + 5), rows,
+    blank: () => ({ id: uid(), process: '', section: '', category: '', item: '', material: '', qty: '', supplier: '', remark: '' }),
+    cols: [
+      { key: 'process', label: 'Process *', w: 110, choices: () => bomProcesses() },
+      { key: 'section', label: 'Section *', w: 130, choices: () => bomSections().map(r => r.section) },
+      { key: 'category', label: 'Category', w: 130, choices: () => itemCats() },
+      { key: 'item', label: 'Item Name *', w: 260, choices: () => Store.all('materials').flatMap(m => [m.name, m.code]).filter(Boolean) },
+      { key: 'material', label: 'Item Code', w: 95, ro: true },
+      { key: 'uom', label: 'UOM', w: 60, ro: true, fmt: r => (matBy(r.material) || {}).uom || '' },
+      { key: 'qty', label: 'Norms *', w: 80, type: 'number', num: true },
+      { key: 'price', label: 'Price', w: 80, ro: true, num: true, fmt: r => { const m = matBy(r.material); return m && num(m.price) > 0 ? num(m.price) : ''; } },
+      { key: 'cost', label: 'Cost', w: 90, ro: true, num: true, fmt: r => { const m = matBy(r.material); const c = m ? num(r.qty) * num(m.price) : 0; return c ? Math.round(c * 100) / 100 : ''; } },
+      { key: 'supplier', label: 'Supplier', w: 170, choices: () => Store.all('vendors').map(v => String(v.name || '').trim()).filter(Boolean) },
+      { key: 'remark', label: 'Remark', w: 160 }
+    ],
+    onEdit: (row, key, val) => {
+      if (key === 'section') { const p = bomProcessOf(val); if (p) row.process = p; }
+      if (key === 'item') {
+        const m = bomMatOf(val);
+        if (!m) { row.material = ''; return; }
+        if (row.category && norm(m.group) !== norm(row.category)) { flash(esc(m.name) + ' is a ' + esc(m.group) + ' item — this row is ' + esc(row.category) + '. Change the category or pick a ' + esc(row.category) + ' item.', 'err'); row.item = ''; row.material = ''; return; }
+        row.item = m.name; row.material = m.code; if (!row.category) row.category = m.group || '';
+      }
+      if (key === 'category') { const m = matBy(row.material); if (m && val && norm(m.group) !== norm(val)) { row.item = ''; row.material = ''; } }
+    },
+    onDirty: () => { bomRecalc(); bomDraftQueue(); MAIN_DIRTY = true; setTimeout(() => BOM_GRID && BOM_GRID.redraw(), 0); }
+  });
+  bomRecalc();
+}
+function bomSetRows(lines) { bomSheet(lines); }
 function bomRecalc() {
-  let rmc = 0;
-  $$('#nbTable tr[data-bline]').forEach((tr, i) => { $('[data-sr]', tr).textContent = i + 1; const c = num($('[data-nb="qty"]', tr).value) * num($('[data-nb="price"]', tr).value); $('[data-nb-cost]', tr).textContent = c ? money(c) : '0'; rmc += c; });
-  const noPrice = $$('#nbTable tr[data-bline]').filter(tr => { const v = $('[data-nb="mat"]', tr).value.trim(); return v && !(num($('[data-nb="price"]', tr).value) > 0); })
-    .map(tr => (matBy($('[data-nb="mat"]', tr).value) || {}).code).filter(Boolean);
+  const rows = bomRows();
+  let rmc = 0; rows.forEach(r => { const m = matBy(r.material); if (m) rmc += num(r.qty) * num(m.price); });
+  const noPrice = rows.filter(r => r.material && !(num((matBy(r.material) || {}).price) > 0)).map(r => r.material);
   $('#nbRmc').innerHTML = (rmc ? '<b>Total RMC/Pair: ₹' + money(rmc) + '</b>' : '') +
     (noPrice.length ? '<div class="small late-txt">' + noPrice.length + ' item(s) have no approved price yet — ask for it and the COGS fills itself once the Super Admin approves. <button class="btn sm" data-act="bom-ask-price" data-c="' + esc(noPrice.join(',')) + '">Ask price</button></div>' : '');
 }
 ACTIONS['bom-ask-price'] = el => { const codes = String(el.dataset.c || '').split(',').filter(Boolean); if (codes.length && typeof prDialog === 'function') prDialog(codes, 'BOM', '', 'Price for BOM items'); };
-ACTIONS['bom-line'] = () => { $('#nbTable').insertAdjacentHTML('beforeend', bomRow()); bomRecalc(); };
-ACTIONS['bom-line-del'] = el => { el.closest('tr').remove(); bomRecalc(); bomDraftQueue(); };
+ACTIONS['bom-line'] = () => { if (BOM_GRID) bomSheet(bomRows().map(bomPlain).concat(Array.from({ length: 10 }, () => ({})))); };
 ACTIONS['bom-paste-t'] = () => $('#nbPasteBox').classList.toggle('hidden');
 function bomImportText(text) {
-  let ok = 0, bad = [], badSup = [];
+  let ok = 0, bad = [], badSup = []; const added = [];
   const matOf = c => Store.all('materials').find(x => norm(x.name) === norm(c) || norm(x.code) === norm(c));
   const isNum = c => /^\d*\.?\d+$/.test(c);
   text.split(/\r?\n/).forEach(line => {
@@ -1845,7 +1859,7 @@ function bomImportText(text) {
     const before = cells.slice(0, mi), after = cells.slice(mi + 1);
     const nums = [], txts = [];
     after.forEach(c => { if (c === '') return; if (isNum(c)) nums.push(c); else txts.push(c); });
-    $('#nbTable').insertAdjacentHTML('beforeend', bomRow({
+    added.push(({
       process: before.length >= 3 ? before[before.length - 3] : '',
       section: before.length >= 2 ? before[before.length - 2] : '',
       category: before.length >= 1 ? before[before.length - 1] : (m.group || ''),
@@ -1853,8 +1867,7 @@ function bomImportText(text) {
       supplier: supplierOf(txts[0] || '', badSup), remark: txts[1] || ''
     })); ok++;
   });
-  if (ok) $$('#nbTable tr[data-bline]').forEach(tr => { if (!$('[data-nb="mat"]', tr).value.trim() && !$('[data-nb="qty"]', tr).value) tr.remove(); });
-  bomRecalc();
+  if (ok) { bomSheet(bomRows().filter(r => r.item || r.qty).map(bomPlain).concat(added)); bomDraftQueue(); }
   flash(ok + ' items imported.' + (bad.length ? ' Not matched: ' + esc(bad.join(', ')) : '') + (badSup.length ? ' Supplier left blank, not in Vendors: ' + esc(Array.from(new Set(badSup)).join(', ')) : ''), (bad.length || badSup.length) ? 'err' : '');
 }
 ACTIONS['bom-paste-go'] = () => { $('#nbPasteBox').classList.add('hidden'); bomImportText($('#nbPaste').value); };
@@ -1863,11 +1876,11 @@ ACTIONS['bom-save'] = () => {
   const brand = $('#nbBrand').value.trim(); const artIn = $('#nbArt').value.trim().toUpperCase();
   const art = (Store.all('items').find(i => norm(i.code) === norm(artIn) || norm(i.name) === norm(artIn)) || { code: artIn }).code;
   const style = $('#nbStyle').value.trim(), col = $('#nbCol').value.trim(), gen = $('#nbGen').value, cat = $('#nbCat').value.trim();
-  const badItem = badItemRows($$('#nbTable tr[data-bline]'), '[data-nb="mat"]');
+  const badItem = bomRows().filter(r => String(r.item || '').trim() && !bomMatOf(r.item)).map(r => r.item);
   if (badItem.length) { $('#nbMsg').innerHTML = '<span class="late-txt">Not in the Item master: ' + esc(badItem.join(', ')) + ' — select the item from the list; names cannot be typed or changed here.</span>'; return; }
-  const lines = $$('#nbTable tr[data-bline]').map(tr => {
-    const m = Store.all('materials').find(x => norm(x.name) === norm($('[data-nb="mat"]', tr).value) || norm(x.code) === norm($('[data-nb="mat"]', tr).value));
-    return m ? { process: $('[data-nb="process"]', tr).value.trim(), section: $('[data-nb="section"]', tr).value.trim(), category: $('[data-nb="cat"]', tr).value.trim() || m.group || '', material: m.code, uom: m.uom, qty: num($('[data-nb="qty"]', tr).value), price: num(m.price), supplier: $('[data-nb="sup"]', tr).value.trim(), remark: $('[data-nb="rem"]', tr).value.trim() } : null;
+  const lines = bomRows().map(r => {
+    const m = matBy(r.material) || bomMatOf(r.item);
+    return m ? { process: String(r.process || '').trim(), section: String(r.section || '').trim(), category: String(r.category || '').trim() || m.group || '', material: m.code, uom: m.uom, qty: num(r.qty), price: num(m.price), supplier: String(r.supplier || '').trim(), remark: String(r.remark || '').trim() } : null;
   }).filter(l => l && l.qty > 0);
   if (!brand || !art || !lines.length) { $('#nbMsg').innerHTML = '<span class="late-txt">Brand, Article and at least one item line (Norms > 0) are required.</span>'; return; }
   const bad = m2 => { $('#nbMsg').innerHTML = '<span class="late-txt">' + m2 + '</span>'; };
