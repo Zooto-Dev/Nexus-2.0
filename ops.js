@@ -204,7 +204,7 @@ VIEWS.home = {
 
     // the team of a head of department: score and what is still open with each person
     const tmList = typeof teamOf === 'function' ? teamOf(who) : [];
-    if (tmList.length) S.team = HT_UI.tab === 'team' ? sxTeamHtml(who, tmList) : ' ';   // the Score view of the Super Admin, for me + the people under me
+    if (tmList.length) S.team = HT_UI.tab === 'team' ? sxTeamHtml(who, tmList) + (SX_UI.open ? '' : teamCard(who)) : ' ';   // score view + every person's open work (the score only counts tasks whose plan date has come)   // the Score view of the Super Admin, for me + the people under me
     // requests this person sent for approval
     S.req += myRequestsCard(names);
     if (typeof feedbackCard === 'function') S.req += feedbackCard(names);
