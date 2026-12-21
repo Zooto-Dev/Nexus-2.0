@@ -235,6 +235,21 @@ VIEWS.alltasks = {
 ACTIONS['at-csv'] = () => downloadCsv('all-tasks-' + todayYmd() + '.csv', [['Source', 'Process', 'Task', 'Reference', 'Party', 'Doer', 'Department', 'Planned', 'Actual', 'Status', 'Delay (min)']]
   .concat((VIEWS.alltasks.rows || []).map(x => [x.src, x.proc || '', x.task, x.ref, x.party, x.doer, x.dept, x.planned ? fmtDT(x.planned) : '', x.actual ? fmtDT(x.actual) : '', x.status, x.delay || 0])));
 
+/* ---------- PC Home: every doer's tasks — upcoming, pending, delayed, done (30 days) ---------- */
+function pcTeamCard() {
+  const since = new Date(Date.now() - 30 * 86400000); const by = {};
+  allTasks().forEach(x => { if (!x.doer) return; const d = String(x.doer).toUpperCase(); const r = by[d] || (by[d] = { doer: d, dept: x.dept || deptOfDoer(d), up: 0, pend: 0, late: 0, done: 0, dl: 0 });
+    if (x.done) { if (x.actual && new Date(x.actual) >= since) { r.done++; if (x.late) r.dl++; } } else if (x.status === 'Upcoming') r.up++; else if (x.status === 'Delayed') r.late++; else r.pend++; });
+  const rows = Object.values(by).filter(r => r.up + r.pend + r.late + r.done).sort((a, b) => b.late - a.late || b.pend - a.pend || a.doer.localeCompare(b.doer));
+  const tot = k => rows.reduce((a, r) => a + r[k], 0);
+  const c = (r, k, st, cls) => '<td class="num"><a data-act="pc-open" data-d="' + esc(r ? r.doer : '') + '" data-st="' + st + '"' + (cls && (r ? r[k] : tot(k)) ? ' class="' + cls + '"' : '') + '>' + (r ? r[k] : tot(k)) + '</a></td>';
+  return '<div class="dcard" style="margin-bottom:14px"><div class="dh3">Team tasks<span class="n' + (tot('late') ? ' red' : '') + '">' + rows.length + '</span><span class="grow"></span><a class="small" href="#/alltasks">Task Tracker</a></div>' +
+    '<div class="tbl-wrap"><table class="bomflat nopage nofilter"><tr><th>Doer</th><th>Department</th><th class="num">Upcoming</th><th class="num">Pending</th><th class="num">Delayed</th><th class="num">Done (30 days)</th><th class="num">Done late (30 days)</th></tr>' +
+    rows.map(r => '<tr><td><b><a data-act="pc-open" data-d="' + esc(r.doer) + '" data-st="all">' + esc(r.doer) + '</a></b></td><td>' + esc(r.dept) + '</td>' + c(r, 'up', 'upcoming') + c(r, 'pend', 'open') + c(r, 'late', 'delayed', 'late-txt') + c(r, 'done', 'done') + c(r, 'dl', 'late', 'late-txt') + '</tr>').join('') +
+    '<tr class="bomfirst"><td><b>Total</b></td><td></td>' + c(null, 'up', 'upcoming') + c(null, 'pend', 'open') + c(null, 'late', 'delayed', 'late-txt') + c(null, 'done', 'done') + c(null, 'dl', 'late', 'late-txt') + '</tr></table></div></div>';
+}
+ACTIONS['pc-open'] = el => { AT_UI.tab = 'tasks'; AT_UI.who = el.dataset.d || ''; AT_UI.st = el.dataset.st || 'all'; AT_UI.pcInit = true; AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 30 * 86400000)); go('alltasks'); };
+
 /* ================= Escalations screen ================= */
 const ESC_UI = { f: 'open', tab: 'list' };
 VIEWS.escalations = {

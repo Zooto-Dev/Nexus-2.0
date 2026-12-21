@@ -180,6 +180,7 @@ VIEWS.home = {
       '<a class="dk-c" data-act="ht-held"><span class="l">Held up</span><span class="v ' + (D.held.length ? 'late-txt' : '') + '">' + D.held.length + '</span><span class="s">others waiting on ' + (self ? 'you' : esc(who)) + '</span></a></div>';
 
     // main grid: tasks | score, held up, escalations
+    if (self && typeof pcTeamCard === 'function' && isPcUser()) h += pcTeamCard();
     if (typeof escL1Card === 'function' && Store.all('escalations').some(e => e.status === 'Open' && e.level === 1 && norm(e.l1 || '') === norm(who))) h += escL1Card(who);
     if (self && typeof sampleApprCard === 'function') h += sampleApprCard(false);
     if (self && typeof sadjHomeCard === 'function' && typeof sadjCanApprove === 'function' && sadjCanApprove()) h += sadjHomeCard();
