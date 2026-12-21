@@ -384,90 +384,75 @@ VIEWS.punch = {
       extra.map(f => '<label>' + esc(f.label) + (f.options && f.options.length <= 4 ? seg('x_' + f.key, f.options, (P.extra || {})[f.key]) :
         '<input data-extra="' + esc(f.key) + '" type="' + (f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text') + '" value="' + esc((P.extra || {})[f.key]) + '"' + (f.options ? ' list="dl_' + esc(f.key) + '"' : '') + '>' + (f.options ? '<datalist id="dl_' + esc(f.key) + '">' + f.options.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist>' : '')) + '</label>').join('') +
       '</div>';
-    h += '<table class="lines"><tr><th style="width:28px">#</th><th style="min-width:260px">Article</th><th style="width:150px">Style</th><th style="width:100px">Colour</th><th style="width:95px">Gender</th><th style="width:95px">Size Run</th><th class="num" style="width:80px">Total Qty</th><th style="width:115px">Packing</th><th style="width:170px">Asst/Solid Qty</th><th style="width:30px"></th></tr>' +
-      P.lines.map((l, i) => {
-        let row = '<tr data-i="' + i + '"><td class="muted">' + (i + 1) + '</td>' +
-          '<td><input data-f="article" list="dlArt" value="' + esc(l.article) + '" title="' + esc(l.article) + '" autocomplete="off"></td>' +
-          '<td><select data-f="style">' + styleOpts(l.style) + '</select></td>' +
-          '<td><input data-f="colour" value="' + esc(l.colour) + '"></td>' +
-          '<td>' + lineSel('gender', GENDERS_(), l.gender) + '</td>' +
-          '<td><input data-f="size_run" placeholder="6-10" value="' + esc(l.size_run || l.size || '') + '" title="Enter size run (6-10 or 6X10)"></td>' +
-          '<td class="num"><b data-lq>' + (lineQty(l) ? qtyFmt(lineQty(l)) : '') + '</b></td>' +
-          '<td>' + lineSel('pack', PACKS_(), l.pack) + '</td>' +
-          '<td class="small" data-lsum>' + (l.sizes && l.sizes.length && !l._szo
-            ? '<a data-act="punch-sz-toggle" data-i="' + i + '" title="Edit size-wise qty">' + esc(sizeSummary(l) || 'sizes') + ' ✎</a>'
-            : '<span class="muted">' + esc(sizeSummary(l)) + '</span>') + '</td>' +
-          '<td><button class="btn ghost sm" data-act="punch-del" data-i="' + i + '" title="Remove">×</button></td></tr>';
-        // size-wise entry row: open while entering; collapses once done so the next article is safe to type
-        if (l.sizes && l.sizes.length && !l._szo) return row;
-        row += '<tr class="szrow" data-sz-for="' + i + '"><td></td><td colspan="9">' +
-          ((l.sizes && l.sizes.length) ? '<div class="szgrid"><span class="muted small" style="align-self:center">Asst/Solid Qty \u2014 size-wise:</span>' +
-            l.sizes.map((sz, k) => '<span class="szbox"><input data-szl data-i="' + i + '" data-k="' + k + '" value="' + esc(sz.size) + '" title="Size"><input type="number" min="0" data-szq data-i="' + i + '" data-k="' + k + '" value="' + (sz.qty || '') + '" placeholder="qty" title="Qty for size ' + esc(sz.size) + '"></span>').join('') +
-            '<a data-act="punch-size-add" data-i="' + i + '" class="small">+ size</a>' +
-            '<button class="btn sm" data-act="punch-sz-done" data-i="' + i + '">Done ✓</button></div>'
-            : '') + '</td></tr>';
-        return row;
-      }).join('') +
-      '<tr><td></td><td colspan="4"><a data-act="punch-add">+ Add article</a></td><td></td><td class="num"><b id="pTq"></b></td><td></td><td></td><td></td></tr></table>';
+    h += '<div id="pSheet"></div><div class="toolbar" style="margin:6px 0 0"><span class="grow"></span><span class="muted small">Total Qty</span> <b id="pTq"></b></div>';
     h += '<div class="toolbar" style="margin:12px 0 0"><button class="btn primary" data-save data-act="punch-save">' + (P.id ? 'Save changes' : 'Save order') + '</button>' +
       (P.id ? '<a href="#/order/' + esc(P.id) + '" data-act="punch-cancel">Cancel</a>' : '<button class="btn" data-act="punch-draft">' + (P.draft_no ? 'Update draft ' + esc(P.draft_no) : 'Keep as draft') + '</button><a data-act="punch-clear">Clear</a>') + '<span id="pMsg" class="small"></span></div></div>' + (P.id || typeof draftsHtml !== 'function' ? '' : draftsHtml());
-    const m = setMain(h);
+    setMain(h);
+    punchSheet();
     punchTotals();
-    m.addEventListener('input', e => {
-      if (e.target.dataset.szq != null) { const l = PUNCH.lines[+e.target.dataset.i]; l.sizes[+e.target.dataset.k].qty = num(e.target.value); const tr = $('tr[data-i="' + e.target.dataset.i + '"]'); $('[data-lq]', tr).textContent = lineQty(l) ? qtyFmt(lineQty(l)) : ''; const sm = $('[data-lsum]', tr); if (sm) sm.textContent = sizeSummary(l); punchTotals(); }
-      if (e.target.dataset.szl != null) { PUNCH.lines[+e.target.dataset.i].sizes[+e.target.dataset.k].size = e.target.value.trim().toUpperCase(); }
-    });
-    m.addEventListener('change', e => {
-      punchLineChange(e);
-      if (e.target.dataset.f === 'size_run') {
-        punchCollect();
-        const i = +e.target.closest('tr').dataset.i; const l = PUNCH.lines[i];
-        const run = parseSizeRun(e.target.value);
-        if (l._szo && l.sizes && l.sizes.length === run.length && run.every((szn, k) => norm(l.sizes[k].size) === norm(szn))) return; // same run fired again — skip re-render
-        l.size_run = e.target.value.trim().toUpperCase();
-        l.sizes = run.map(szn => { const ex = (l.sizes || []).find(x => norm(x.size) === norm(szn)); return { size: szn, qty: ex ? ex.qty : '' }; });
-        l._szo = true;
-        VIEWS.punch.render(PUNCH.id);
-        const first = $('tr[data-sz-for="' + i + '"] [data-szq]'); if (first) first.focus();
-      }
-    });
-    m.addEventListener('keydown', e => {
-      if (e.key !== 'Enter') return;
-      if (e.target.dataset.szq != null) {
-        e.preventDefault();
-        const boxes = $$('[data-szq][data-i="' + e.target.dataset.i + '"]'); const at = boxes.indexOf(e.target);
-        if (at < boxes.length - 1) return boxes[at + 1].focus();
-        // last size box done: close this line's size grid and move to the next article
-        const i2 = +e.target.dataset.i;
-        punchCollect(); PUNCH.lines[i2]._szo = false;
-        if (i2 === PUNCH.lines.length - 1) PUNCH.lines.push(blankLine());
-        VIEWS.punch.render(PUNCH.id);
-        const nx = $('tr[data-i="' + (i2 + 1) + '"] [data-f="article"]'); if (nx) nx.focus();
-        return;
-      }
-      if (!e.target.dataset.f) return;
-      e.preventDefault(); punchCollect();
-      const tr = e.target.closest('tr'); const i = +tr.dataset.i;
-      if (e.target.dataset.f === 'size_run') { e.target.dispatchEvent(new Event('change', { bubbles: true })); return; }
-      const flat = $$('[data-f]', tr); const at = flat.indexOf(e.target);
-      if (at < flat.length - 1) return flat[at + 1].focus();
-      if (i === PUNCH.lines.length - 1) { PUNCH.lines.push(blankLine()); VIEWS.punch.render(PUNCH.id); }
-      const next = $('tr[data-i="' + (i + 1) + '"] [data-f="article"]'); if (next) next.focus();
-    });
     if (!P.brand && !P.customer_name) $('#pBrand').focus();
   }
 };
-function punchLineChange(e) {
-  if (e.target.dataset.f !== 'article') return;
-  e.target.title = e.target.value;
-  const tr = e.target.closest('tr[data-i]'); const v = e.target.value.trim();
-  const it = Store.all('items').find(x => norm(x.code) === norm(v) || norm(x.name) === norm(v));
-  if (!it) return;
-  e.target.value = it.code;
-  const st = $('[data-f="style"]', tr); if (!st.value && it.name && optList('style').some(x => norm(x) === norm(it.name))) st.value = optList('style').find(x => norm(x) === norm(it.name));
-  const g = $('[data-f="gender"]', tr); if (!g.value && it.gender) g.value = it.gender;
-  const cat = $('#pCat');
-  if (cat && !cat.value && it.group && optList('category').some(x => norm(x) === norm(it.group))) cat.value = it.group;
+/* article lines: an Excel-like sheet (same grid as BOM / production); the rows ARE PUNCH.lines */
+let PUNCH_GRID = null;
+const punchBlank = l => !String(l.article || '').trim() && !lineQty(l) && !String(l.colour || '').trim() && !String(l.style || '').trim();
+const szText = l => (l.sizes || []).filter(x => String(x.size).trim() !== '').map(x => x.size + ':' + (x.qty === '' || x.qty == null ? '' : qtyFmt(x.qty))).join('  ');
+// "10 20 20 20 10" (qty in size-run order) or "6:10 7:20" (size:qty)
+function parseSzQty(l, txt) {
+  const t = String(txt || '').trim(); if (!t) { (l.sizes || []).forEach(x => { x.qty = ''; }); return ''; }
+  if (t.includes(':')) {
+    const pairs = t.split(/[\s,;·]+/).filter(Boolean).map(x => x.split(':')); if (pairs.some(x => x.length !== 2 || x[1] === '' || isNaN(+x[1]))) return 'Write it as size:qty, e.g. 6:10 7:20';
+    l.sizes = pairs.map(([sz, q]) => ({ size: sz.trim().toUpperCase(), qty: num(q) })); return '';
+  }
+  const qs = t.split(/[\s,;\/\-]+/).filter(Boolean); if (qs.some(x => isNaN(+x))) return 'Only numbers, e.g. 10 20 20 20 10';
+  const run = (l.sizes || []).length ? l.sizes.map(x => x.size) : parseSizeRun(l.size_run);
+  if (!run.length) return 'Enter the Size Run first (e.g. 6-10)';
+  if (qs.length !== run.length) return 'Size Run ' + l.size_run + ' has ' + run.length + ' sizes (' + run.join(', ') + ') — give ' + run.length + ' quantities, you gave ' + qs.length;
+  l.sizes = run.map((sz, k) => ({ size: sz, qty: num(qs[k]) })); return '';
+}
+function punchSizeDialog(l) {
+  if (!(l.sizes || []).length) { flash('Enter the Size Run first (e.g. 6-10).', 'err'); return; }
+  formDialog('Asst/Solid Qty · ' + (l.article || 'row') + (l.colour ? ' · ' + l.colour : ''), l.sizes.map((x, k) => ({ k: 's' + k, l: 'Size ' + x.size, type: 'number', value: x.qty })), 'OK', v => {
+    l.sizes.forEach((x, k) => { x.qty = v['s' + k] === '' ? '' : num(v['s' + k]); }); l.qty = lineQty(l);
+    if (PUNCH_GRID) PUNCH_GRID.redraw(); punchTotals(); MAIN_DIRTY = true; return '';
+  });
+}
+function punchSheet() {
+  const host = $('#pSheet'); if (!host) return;
+  PUNCH.lines = PUNCH.lines.filter(l => !punchBlank(l));
+  PUNCH_GRID = sheetGrid(host, {
+    freeze: 1, minRows: Math.max(12, PUNCH.lines.length + 5), rows: PUNCH.lines, blank: blankLine,
+    cols: [
+      { key: 'article', label: 'Article *', w: 240, list: 'dlArt' },
+      { key: 'style', label: 'Style', w: 140, choices: () => optList('style') },
+      { key: 'colour', label: 'Colour', w: 120 },
+      { key: 'gender', label: 'Gender', w: 95, choices: () => GENDERS_() },
+      { key: 'size_run', label: 'Size Run *', w: 90 },
+      { key: 'total', label: 'Total Qty', w: 85, ro: true, num: true, fmt: l => lineQty(l) || '' },
+      { key: 'pack', label: 'Packing', w: 120, choices: () => PACKS_() },
+      { key: 'qtytxt', label: 'Asst/Solid Qty *', w: 230, fmt: l => szText(l) },
+      { key: 'szbtn', label: '', w: 34, btn: true, fmt: () => '✎', onClick: l => punchSizeDialog(l) },
+      { key: 'jc_no', label: 'Job Card No.', w: 100, ro: true }
+    ],
+    onEdit: (l, key, val) => {
+      if (key === 'article') {
+        l.article = String(val || '').trim().toUpperCase();
+        const it = Store.all('items').find(x => norm(x.code) === norm(l.article) || norm(x.name) === norm(l.article)); if (!it) return;
+        l.article = it.code;
+        if (!l.style && it.name) { const st = optList('style').find(x => norm(x) === norm(it.name)); if (st) l.style = st; }
+        if (!l.gender && it.gender) l.gender = it.gender;
+        const cat = $('#pCat'); if (cat && !cat.value && it.group && optList('category').some(x => norm(x) === norm(it.group))) cat.value = optList('category').find(x => norm(x) === norm(it.group));
+      }
+      if (key === 'colour') l.colour = String(val || '').trim().toUpperCase();
+      if (key === 'size_run') {
+        l.size_run = String(val || '').trim().toUpperCase();
+        l.sizes = parseSizeRun(l.size_run).map(sz => { const ex = (l.sizes || []).find(x => norm(x.size) === norm(sz)); return { size: sz, qty: ex ? ex.qty : '' }; });
+      }
+      if (key === 'qtytxt') { const err = parseSzQty(l, val); l.qtytxt = ''; if (err) flash(esc(err), 'err'); }
+      l.qty = lineQty(l);
+    },
+    onDirty: () => { punchTotals(); MAIN_DIRTY = true; setTimeout(() => PUNCH_GRID && PUNCH_GRID.redraw(), 0); }
+  });
 }
 function punchTotals() { const q = (PUNCH.lines || []).reduce((a, l) => a + lineQty(l), 0); if ($('#pTq')) $('#pTq').textContent = q ? qtyFmt(q) : ''; }
 function punchCollect() {
@@ -479,20 +464,13 @@ function punchCollect() {
   P.extra = P.extra || {};
   $$('[data-extra]').forEach(i => P.extra[i.dataset.extra] = i.value.trim());
   $$('[data-seg^="x_"]').forEach(sg => P.extra[sg.dataset.seg.slice(2)] = segVal(sg));
-  $$('tr[data-i]').forEach(tr => {
-    const l = P.lines[+tr.dataset.i]; if (!l) return;
-    const g = f => { const el = $('[data-f="' + f + '"]', tr); return el ? el.value.trim() : ''; };
-    l.article = g('article').toUpperCase(); l.style = g('style'); l.colour = g('colour'); l.gender = g('gender');
-    l.size_run = g('size_run').toUpperCase(); l.pack = g('pack');
+  P.lines.forEach(l => {
+    l.article = String(l.article || '').trim().toUpperCase(); l.style = String(l.style || '').trim(); l.colour = String(l.colour || '').trim(); l.gender = String(l.gender || '').trim();
+    l.size_run = String(l.size_run || '').trim().toUpperCase(); l.pack = String(l.pack || '').trim(); delete l.qtytxt; delete l._szo;
     l.sizes = (l.sizes || []).filter(x => String(x.size).trim() !== '');
     l.qty = lineQty(l);
   });
 }
-ACTIONS['punch-add'] = () => { punchCollect(); PUNCH.lines.forEach(l => { l._szo = false; }); PUNCH.lines.push(blankLine()); VIEWS.punch.render(PUNCH.id); $('tr[data-i="' + (PUNCH.lines.length - 1) + '"] input').focus(); };
-ACTIONS['punch-sz-done'] = el => { punchCollect(); PUNCH.lines[+el.dataset.i]._szo = false; VIEWS.punch.render(PUNCH.id); };
-ACTIONS['punch-sz-toggle'] = el => { punchCollect(); const l = PUNCH.lines[+el.dataset.i]; l._szo = !l._szo; VIEWS.punch.render(PUNCH.id); const f = $('tr[data-sz-for="' + el.dataset.i + '"] [data-szq]'); if (f) f.focus(); };
-ACTIONS['punch-size-add'] = el => { punchCollect(); const l = PUNCH.lines[+el.dataset.i]; l.sizes = l.sizes || []; l.sizes.push({ size: '', qty: '' }); VIEWS.punch.render(PUNCH.id); const boxes = $$('[data-szl][data-i="' + el.dataset.i + '"]'); if (boxes.length) boxes[boxes.length - 1].focus(); };
-ACTIONS['punch-del'] = el => { punchCollect(); PUNCH.lines.splice(+el.dataset.i, 1); if (!PUNCH.lines.length) PUNCH.lines.push(blankLine()); VIEWS.punch.render(PUNCH.id); };
 ACTIONS['punch-clear'] = () => { newPunch(); VIEWS.punch.render(); };
 ACTIONS['punch-cancel'] = el => { PUNCH = null; go('order', el.getAttribute('href').split('/').pop()); };
 let PUNCH_BUSY = false;
