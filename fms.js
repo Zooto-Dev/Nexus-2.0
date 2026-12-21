@@ -134,7 +134,8 @@ function bldSide() {
   $('#bSteps').innerHTML = d.steps.map(s => '<a data-act="bld-sel" data-s="' + esc(s.id) + '" class="' + (s.id === B.sel ? 'on' : '') + '">' + esc(s.name || '(unnamed)') + '<div class="muted">' + esc(doerText(s.doer)) + ' · ' + esc(tatStr(s.tat)) + '</div></a>').join('');
   // preview instance controls
   const selFields = bldFields(['select']).filter(f => f.key !== 'priority' || true);
-  $('#bPv').innerHTML = '<span class="muted small">Preview for:</span>' + selFields.map(f => { const o = fieldOpts(f.key); if (!o.length || o.length > 6) return ''; if (B.pv[f.key] == null) B.pv[f.key] = f.key === 'priority' ? '' : o[0]; return seg('pv_' + f.key, (f.key === 'priority' ? [{ v: '', l: 'Normal' }] : []).concat(o.map(x => ({ v: x, l: x }))), B.pv[f.key]); }).join('');
+  $('#bPv').innerHTML = '<span class="muted small">Preview for:</span>' + selFields.map(f => { const o = fieldOpts(f.key); if (!o.length || o.length > 6) return ''; if (B.pv[f.key] == null) B.pv[f.key] = f.key === 'priority' ? '' : o[0]; return seg('pv_' + f.key, (f.key === 'priority' ? [{ v: '', l: 'Normal' }] : []).concat(o.map(x => ({ v: x, l: x }))), B.pv[f.key]); }).join('') +
+    (() => { const bs = condBrands(d); if (!bs.length) return ''; if (B.pv.brand == null || (B.pv.brand && !bs.includes(B.pv.brand))) B.pv.brand = ''; return seg('pv_brand', [{ v: '', l: 'Other brands' }].concat(bs.map(x => ({ v: x, l: x }))), B.pv.brand); })();
   // chart
   let svg = '';
   try { svg = bldChart(d, order); } catch (e) { svg = '<div class="empty">Chart unavailable: ' + esc(e.message) + '</div>'; }
@@ -147,16 +148,36 @@ function bldSide() {
     '<div class="muted" style="margin-top:6px">' + d.steps.length + ' steps · Only actuals move the chain · Delay counted in working time</div>';
   const saveBtn = $('[data-act="bld-save"]'); if (saveBtn) saveBtn.disabled = !!v.errors.length;
 }
+// the brands that steps name in their conditions (e.g. a separate route for one brand) — offered in "Preview for"
+function condBrands(spec) {
+  const out = new Set();
+  const walk = c => { if (!c) return; if (Array.isArray(c)) return c.forEach(walk); if (c.all) return c.all.forEach(walk); if (c.any) return c.any.forEach(walk); if (c.not) return walk(c.not);
+    if (c.field === 'brand') (c.in || (c.eq != null ? [c.eq] : [])).forEach(v => out.add(String(v))); };
+  (spec.steps || []).forEach(s => { walk(s.applies); (Array.isArray(s.trigger) ? s.trigger : [s.trigger]).forEach(t => t && walk(t.when)); });
+  return Array.from(out).sort();
+}
+// which trigger lines a step uses for the previewed order: the first whose condition fits; the lines after it only
+// if it says "if this step is not done yet, use the next line" — lines that never apply to this order are not drawn
+function bldActiveTrig(st, fields) {
+  const list = (Array.isArray(st.trigger) ? st.trigger : [st.trigger]);
+  const on = []; let first = -1;
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i]; if (!t || (t.when && !FMSEngine.evalCondition(t.when, fields))) continue;
+    on.push(i); if (first < 0) first = i; if (!t.orNext) break;
+  }
+  return { first: first < 0 ? 0 : first, on: new Set(on.length ? on : [0]) };
+}
 function bldChart(spec, order) {
   const fields = Object.assign({ created_at: new Date().toISOString(), delivery_date: ymdOf(new Date(Date.now() + 10 * 86400000)) }, B.pv);
   let res = null; try { res = FMSEngine.resolveInstance(Object.assign({}, spec, { calendar: calendar() }), { fields, actuals: {} }); } catch (e) { }
   const W = 234, H = 78, GX = 262, GY = 124, PILL = 34, PAD = 28;
-  const trig0 = st => (Array.isArray(st.trigger) ? st.trigger[0] : st.trigger) || {};
+  const act = Object.fromEntries(spec.steps.map(s => [s.id, bldActiveTrig(s, fields)]));
+  const trig0 = st => (Array.isArray(st.trigger) ? st.trigger[act[st.id] ? act[st.id].first : 0] : st.trigger) || {};
   const ids = spec.steps.map(s => s.id); const byId = Object.fromEntries(spec.steps.map(s => [s.id, s]));
   const num0 = {}; (order || ids).forEach((id, i) => { num0[id] = i + 1; });
   // one graph: step links + dashed links from the step that asks a date to the steps that run on that date
   const edges = [];
-  spec.steps.forEach(s => (Array.isArray(s.trigger) ? s.trigger : [s.trigger]).forEach((t, i) => { if (t && t.type === 'afterStep' && byId[t.step]) edges.push({ from: t.step, to: s.id, kind: i === 0 ? 'primary' : 'fallback' }); }));
+  spec.steps.forEach(s => (Array.isArray(s.trigger) ? s.trigger : [s.trigger]).forEach((t, i) => { if (t && t.type === 'afterStep' && byId[t.step] && act[s.id].on.has(i)) edges.push({ from: t.step, to: s.id, kind: i === act[s.id].first ? 'primary' : 'fallback' }); }));
   spec.steps.forEach(s => { const t = trig0(s); if (['beforeDate', 'afterDate', 'external'].includes(t.type)) { const src = spec.steps.find(x => x.capture && x.capture.field === t.field); if (src) edges.push({ from: src.id, to: s.id, kind: t.type === 'beforeDate' ? 'before' : 'date' }); } });
   const rank = {}; ids.forEach(id => rank[id] = 0);
   const relax = skip => { for (let n = 0; n < ids.length + 2; n++) { let ch = false; edges.forEach(e => { if (e.kind === 'fallback' || e.kind === 'before' || skip.has(e.to) || skip.has(e.from)) return; if (rank[e.to] < rank[e.from] + 1) { rank[e.to] = rank[e.from] + 1; ch = true; } }); if (!ch) break; } };
