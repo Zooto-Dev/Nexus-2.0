@@ -187,10 +187,13 @@ const scoreCls = s => s == null ? '' : s >= -10 ? 'done-txt' : s >= -30 ? 'pend-
 
 /* ================= Task Tracker screen ================= */
 const AT_UI = { src: '', st: 'open', who: '', dept: '', from: '', to: '', q: '', tab: 'tasks' };
-function atAll() { return isAdminRole() || can('tracker', 'edit'); }
+// the PC (designation PC) follows up everyone's work: she sees every task of every doer — upcoming, pending, done
+function isPcUser() { return !!(ME && ME.doer && escPc() && norm(ME.doer) === norm(escPc())); }
+function atAll() { return isAdminRole() || can('tracker', 'edit') || isPcUser(); }
 VIEWS.alltasks = {
   mod: 'tasks', render(param) {
     if (param) { AT_UI.who = param; AT_UI.st = 'all'; }
+    else if (!AT_UI.pcInit && isPcUser()) { AT_UI.pcInit = true; AT_UI.st = 'all'; }
     const all = atAll(); if (!all) AT_UI.who = ME.doer || '';
     if (!AT_UI.from) { AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 7 * 86400000)); }
     const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(isAdminRole() ? [{ v: 'setup', l: 'Task Setup' }] : []);
