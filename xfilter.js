@@ -274,7 +274,9 @@ function xfApply(T, resetPage) {
   const size = typeof pageSizeOf === 'function' && !tbl.classList.contains('nopage') ? pageSizeOf(tbl) : 0;
   const pages = size ? Math.max(1, Math.ceil(groups.length / size)) : 1;
   const pk = location.hash + '|' + T.ti;
-  if (!resetPage && T.page === 1 && typeof PAGER_STATE !== 'undefined' && PAGER_STATE.get(pk)) T.page = PAGER_STATE.get(pk);
+  // the saved page comes back once, when the table is drawn again (after a save); never on a Prev click to page 1
+  if (!resetPage && !T.pgRestored && T.page === 1 && typeof PAGER_STATE !== 'undefined' && PAGER_STATE.get(pk)) T.page = PAGER_STATE.get(pk);
+  T.pgRestored = true;
   T.page = Math.min(Math.max(1, T.page), pages);
   if (typeof PAGER_STATE !== 'undefined') PAGER_STATE.set(pk, T.page);
   const onPage = new Set();
