@@ -356,25 +356,23 @@ function hodDept() { return myTeam().length ? 'my team' : ''; }
 function deptDoers(dept) { return Array.from(new Set(Store.all('users').filter(u => u.active !== false && u.doer && norm(u.department) === norm(dept)).map(u => u.doer.toUpperCase()))).sort(); }
 VIEWS.alltasks = {
   mod: 'tasks', render(param) {
-    if (param) { AT_UI.who = param; AT_UI.st = 'all'; }
-    else if (!AT_UI.pcInit && isPcUser()) { AT_UI.pcInit = true; AT_UI.st = 'all'; }
+    // no doer / source / department / status boxes above the table: its column filters do that. A link that opens one person's
+    // tasks sets the Doer column filter instead (xfPreset).
+    if (param) xfPreset('alltasks', { Doer: [String(param).toUpperCase()] });
     const all = atAll(); const hd = hodDept();
     const tm = hd ? [String(ME.doer || '').toUpperCase()].concat(myTeam()) : null;
-    if (tm) { AT_UI.dept = ''; if (AT_UI.who && !tm.some(d => norm(d) === norm(AT_UI.who))) AT_UI.who = ''; }
-    else if (!all) AT_UI.who = ME.doer || '';
+    const mine = !all && !tm ? (ME.doer || '') : '';
     const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(isAdminRole() ? [{ v: 'setup', l: 'Task Setup' }] : []);
     let h = '<div class="toolbar">' + seg('atTab', tabs, AT_UI.tab) + '</div>';
     if (AT_UI.tab === 'setup' && isAdminRole()) h += atSetupHtml();
     else {
       const q = norm(AT_UI.q);   // no date range here: every task is listed; the Planned column's filter narrows it
       const escBy = new Map(Store.all('escalations').map(e => [e.key, e]));
-      const rows = allTasks().filter(x => (!AT_UI.src || x.src === AT_UI.src) && (!AT_UI.who || norm(x.doer) === norm(AT_UI.who) || norm(x.owner) === norm(AT_UI.who)) && (!AT_UI.dept || x.dept === AT_UI.dept) && (!tm || tm.some(d => norm(d) === norm(x.doer) || norm(d) === norm(x.owner))) &&
-        (AT_UI.st === 'all' || (AT_UI.st === 'open' ? !x.done && x.status !== 'Upcoming' : AT_UI.st === 'delayed' ? x.status === 'Delayed' : AT_UI.st === 'upcoming' ? x.status === 'Upcoming' : AT_UI.st === 'late' ? x.late : x.done)) &&
-        (!q || norm([x.proc, x.task, x.ref, x.party, x.doer].join(' ')).includes(q))).sort((a, b) => (b.delay - a.delay) || ((a.planned || 0) - (b.planned || 0)));
+      const rows = allTasks().filter(x => (!mine || norm(x.doer) === norm(mine) || norm(x.owner) === norm(mine)) && (!tm || tm.some(d => norm(d) === norm(x.doer) || norm(d) === norm(x.owner))) &&
+        (!q || norm([x.proc, x.task, x.ref, x.party, x.doer].join(' ')).includes(q))).sort((a, b) => ((a.done ? 1 : 0) - (b.done ? 1 : 0)) || (b.delay - a.delay) || ((a.planned || 0) - (b.planned || 0)));
       VIEWS.alltasks.rows = rows;
       const srcs = Array.from(new Set(allTasks().map(x => x.src))).sort(); const depts = Array.from(new Set(allTasks().map(x => x.dept).filter(Boolean))).sort();
-      h += '<div class="toolbar">' + seg('atSt', [{ v: 'open', l: 'Open' }, { v: 'delayed', l: 'Delayed' }, { v: 'upcoming', l: 'Upcoming' }, { v: 'done', l: 'Done' }, { v: 'late', l: 'Late' }, { v: 'all', l: 'All' }], AT_UI.st) +
-        '<select id="atSrc">' + selOpts(srcs, AT_UI.src, 'All sources') + '</select>' + (all ? '<select id="atWho">' + doerOpts(allDoers(), AT_UI.who, 'All doers') + '</select><select id="atDept">' + selOpts(depts, AT_UI.dept, 'All departments') + '</select>' : tm ? '<select id="atWho">' + doerOpts(tm, AT_UI.who, 'Me + my team') + '</select>' : '') +
+      h += '<div class="toolbar">' +
         '<input id="atQ" placeholder="Search…" value="' + esc(AT_UI.q) + '"><span class="muted small">' + rows.length + ' task(s)</span><span class="grow"></span><button class="btn" data-act="at-csv">Export CSV</button></div>';
       // the same tasks summed up by process: how many, done, not done, late — for whatever doer / period is chosen above
       const byP = {}; rows.forEach(x => { const k = x.src + '|' + (x.proc || x.task); const p = byP[k] || (byP[k] = { src: x.src, proc: x.proc || x.task, total: 0, done: 0, pend: 0, late: 0, open: 0 }); p.total++; if (x.done) { p.done++; if (x.late) p.late++; } else { p.pend++; if (x.late) p.open++; } });
@@ -389,10 +387,9 @@ VIEWS.alltasks = {
           : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div>';
     }
     setMain(h);
-    onSeg(e => { const s = e.target.dataset.seg; if (s === 'atTab') AT_UI.tab = e.detail; if (s === 'tsArea') TS_UI.area = e.detail; if (s === 'atSt') AT_UI.st = e.detail; VIEWS.alltasks.render(); });
+    onSeg(e => { const s = e.target.dataset.seg; if (s === 'atTab') AT_UI.tab = e.detail; if (s === 'tsArea') TS_UI.area = e.detail; VIEWS.alltasks.render(); });
     const m = $('#main');
     m.addEventListener('change', e => {
-      const k = { atSrc: 'src', atWho: 'who', atDept: 'dept' }[e.target.id]; if (k) { AT_UI[k] = e.target.value; VIEWS.alltasks.render(); return; }
       if (e.target.dataset.ts != null) tsChange(e.target);
     });
     const qi = $('#atQ'); if (qi) qi.addEventListener('input', e => { AT_UI.q = e.target.value; clearTimeout(AT_UI.t); AT_UI.t = setTimeout(() => { VIEWS.alltasks.render(); const i = $('#atQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); });
@@ -414,7 +411,7 @@ function pcTeamCard() {
     rows.map(r => '<tr><td><b><a data-act="pc-open" data-d="' + esc(r.doer) + '" data-st="all">' + esc(r.doer) + '</a></b></td><td>' + esc(r.dept) + '</td>' + c(r, 'up', 'upcoming') + c(r, 'pend', 'open') + c(r, 'late', 'delayed', 'late-txt') + c(r, 'done', 'done') + c(r, 'dl', 'late', 'late-txt') + '</tr>').join('') +
     '<tr class="bomfirst"><td><b>Total</b></td><td></td>' + c(null, 'up', 'upcoming') + c(null, 'pend', 'open') + c(null, 'late', 'delayed', 'late-txt') + c(null, 'done', 'done') + c(null, 'dl', 'late', 'late-txt') + '</tr></table></div></div>';
 }
-ACTIONS['pc-open'] = el => { AT_UI.tab = 'tasks'; AT_UI.who = el.dataset.d || ''; AT_UI.st = el.dataset.st || 'all'; AT_UI.pcInit = true; AT_UI.from = ymdOf(new Date(Date.now() - 30 * 86400000)); AT_UI.to = ymdOf(new Date(Date.now() + 30 * 86400000)); go('alltasks'); };
+ACTIONS['pc-open'] = el => { AT_UI.tab = 'tasks'; const f = {}; if (el.dataset.d) f.Doer = [el.dataset.d.toUpperCase()]; const sv = { delayed: ['Delayed'], open: ['Pending', 'Delayed'], upcoming: ['Upcoming'], done: ['Done on time', 'Done late'], late: ['Done late', 'Delayed'] }[el.dataset.st]; if (sv) f.Status = sv; xfPreset('alltasks', f); go('alltasks'); };
 
 /* ================= PC Desk (Operations): tickets, every open task with Hold, holds, team ================= */
 const PCD_UI = { tab: 'tickets', f: 'open', st: 'Delayed', who: '' };
@@ -432,11 +429,8 @@ VIEWS.pcdesk = {
     } else if (PCD_UI.tab === 'tasks') {
       const all = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
       const escBy = new Map(open.map(e => [e.key, e]));
-      const doers = Array.from(new Set(all.map(t => t.doer).filter(Boolean))).sort();
-      const rows = all.filter(t => (!PCD_UI.st || t.status === PCD_UI.st) && (!PCD_UI.who || norm(t.doer) === norm(PCD_UI.who))).sort((a, b) => (b.delay - a.delay) || (a.planned - b.planned));
-      const n = st => all.filter(t => t.status === st && (!PCD_UI.who || norm(t.doer) === norm(PCD_UI.who))).length;
-      h += '<div class="toolbar">' + seg('pcdSt', ['Delayed', 'Pending', 'Upcoming', 'On hold'].map(x => ({ v: x, l: x + ' · ' + n(x) })).concat([{ v: '', l: 'All open' }]), PCD_UI.st) +
-        '<select id="pcdWho">' + doerOpts(doers, PCD_UI.who, 'All doers') + '</select><span class="muted small">' + rows.length + ' task(s)</span></div>' +
+      const rows = all.slice().sort((a, b) => (b.delay - a.delay) || (a.planned - b.planned));
+      h += '<div class="toolbar"><span class="muted small">' + rows.length + ' open task(s)</span></div>' +
         bulkBar('pct', PCT_SEL.size, [['hold', 'Hold'], ['unhold', 'Release hold']]) +
         '<div class="tbl-wrap"><table class="bomflat"><tr><th><input type="checkbox" class="pctsel-all" title="Select all"></th><th>Doer</th><th>Department</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
         (rows.length ? rows.slice(0, 500).map(t => { const e = escBy.get(t.key);
@@ -452,8 +446,7 @@ VIEWS.pcdesk = {
           : '<tr><td colspan="12" class="empty">Nothing on hold</td></tr>') + '</table></div>';
     } else h += pcTeamCard();
     setMain(h);
-    onSeg(e => { const k = e.target.dataset.seg; if (k === 'pcdTab') PCD_UI.tab = e.detail; else if (k === 'pcdF') PCD_UI.f = e.detail; else if (k === 'pcdSt') PCD_UI.st = e.detail; else return; VIEWS.pcdesk.render(); });
-    $('#main').addEventListener('change', e => { if (e.target.id === 'pcdWho') { PCD_UI.who = e.target.value; VIEWS.pcdesk.render(); } });
+    onSeg(e => { const k = e.target.dataset.seg; if (k === 'pcdTab') PCD_UI.tab = e.detail; else if (k === 'pcdF') PCD_UI.f = e.detail; else return; VIEWS.pcdesk.render(); });
   }
 };
 
@@ -522,7 +515,7 @@ VIEWS.scorecard = {
     $('#main').addEventListener('change', e => { const k = { scFrom: 'from', scTo: 'to', scDept: 'dept' }[e.target.id]; if (k) { SC_UI[k] = e.target.value; VIEWS.scorecard.render(); } });
   }
 };
-ACTIONS['sc-open'] = el => { AT_UI.who = el.dataset.d; AT_UI.st = 'all'; AT_UI.from = curView().v === 'home' ? SA_UI.from : SC_UI.from || AT_UI.from; AT_UI.to = curView().v === 'home' ? SA_UI.to : SC_UI.to || AT_UI.to; AT_UI.tab = 'tasks'; go('alltasks'); };
+ACTIONS['sc-open'] = el => { AT_UI.tab = 'tasks'; xfPreset('alltasks', el.dataset.d ? { Doer: [String(el.dataset.d).toUpperCase()] } : {}); go('alltasks'); };
 ACTIONS['sc-csv'] = () => downloadCsv('scorecard-' + todayYmd() + '.csv', [['Doer', 'Department', 'Total', 'Done', 'On Time', 'Late', 'Pending', 'Overdue', 'Completion %', 'On-time %', 'Volume', 'Consistency', 'Score', 'Escalations', 'Level 2']]
   .concat((VIEWS.scorecard.rows || []).map(r => [r.doer, r.dept, r.total, r.completed, r.onTime, r.late, r.pending, r.overdue, r.completionPct.toFixed(1), r.onTimePct.toFixed(1), r.volumePct.toFixed(1), r.consistencyPct.toFixed(1), r.score.toFixed(2), r.esc1, r.esc2])));
 

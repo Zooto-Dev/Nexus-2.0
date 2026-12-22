@@ -1148,16 +1148,12 @@ const ACT_UI = { act: '', by: '', from: '', to: '' };
 VIEWS.activity = {
   mod: 'audit', render() {
     const all = activityRows(); const U = ACT_UI;
-    const acts = ['PO Raised', 'PO Approval', 'Gate Entry', 'Invoice Approval', 'QC Check', 'Swatch Approval', 'GRN', 'Excess Approval'];
-    const people = Array.from(new Set(all.map(r => r.by).filter(Boolean))).sort();
-    const rows = all.filter(r => (!U.act || r.act === U.act) && (!U.by || r.by === U.by) && (!U.from || String(r.at).slice(0, 10) >= U.from) && (!U.to || String(r.at).slice(0, 10) <= U.to));
-    const sel = (id, list, val, ph) => '<select id="' + id + '"><option value="">' + ph + '</option>' + list.map(x => '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select>';
-    setMain('<div class="toolbar">' + sel('acAct', acts, U.act, 'All activities') + sel('acBy', people, U.by, 'Everyone') + '<input id="acFrom" type="date" value="' + esc(U.from) + '"><input id="acTo" type="date" value="' + esc(U.to) + '"><span class="muted small">' + rows.length + ' record(s)</span><span class="grow"></span><button class="btn" data-act="act-csv">Export CSV</button></div>' +
+    const rows = all;   // Activity, Done By and Date columns filter the table
+    setMain('<div class="toolbar">' + '<span class="muted small">' + rows.length + ' record(s)</span><span class="grow"></span><button class="btn" data-act="act-csv">Export CSV</button></div>' +
       '<div class="tbl-wrap"><table><tr><th>Date &amp; Time</th><th>Activity</th><th>Reference</th><th>Vendor</th><th>Detail</th><th>Result</th><th>Done By</th></tr>' +
       (rows.length ? rows.map(r => '<tr><td>' + fmtDT(r.at) + '</td><td>' + esc(r.act) + '</td><td><b>' + esc(r.ref) + '</b></td><td>' + esc(r.party) + '</td><td>' + esc(r.detail) + '</td><td>' + esc(r.result) + '</td><td>' + esc(r.by) + '</td></tr>').join('') : '<tr><td colspan="7" class="empty">No activity</td></tr>') + '</table></div>');
     VIEWS.activity.rows = rows;
     const m = $('#main');
-    m.addEventListener('change', e => { const k = { acAct: 'act', acBy: 'by', acFrom: 'from', acTo: 'to' }[e.target.id]; if (k) { U[k] = e.target.value; VIEWS.activity.render(); } });
   }
 };
 ACTIONS['act-csv'] = () => downloadCsv('activity-' + todayYmd() + '.csv', [['Date & Time', 'Activity', 'Reference', 'Vendor', 'Detail', 'Result', 'Done By']].concat((VIEWS.activity.rows || []).map(r => [fmtDT(r.at), r.act, r.ref, r.party, r.detail, r.result, r.by])));

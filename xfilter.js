@@ -212,6 +212,10 @@ function xfSpecLabel(spec) {
 // a table you type into (inputs, dropdowns) keeps its own nofilter / nopage choice; every other table gets filter and paging
 const xfEditable = tbl => !!tbl.querySelector('td input:not([type=checkbox]):not([type=radio]):not([type=hidden]), td select, td textarea');
 const xfNo = (tbl, cls) => tbl.classList.contains(cls) && (tbl._xfEd != null ? tbl._xfEd : (tbl._xfEd = xfEditable(tbl)));
+// open a screen with some column filters already set (a link to one person's tasks): { 'Doer': ['ASHISH'], 'Status': [...] }
+// used once, by the first table on that screen that has every named column; it replaces that table's saved filters
+let XF_PRESET = null;
+function xfPreset(view, f) { XF_PRESET = { view, f: f || {} }; }
 function xTable(tbl, ti) {
   if (xfNo(tbl, 'nofilter') && xfNo(tbl, 'nopage')) return;
   const md = xfModel(tbl);
@@ -219,6 +223,10 @@ function xTable(tbl, ti) {
   const key = (typeof curView === 'function' ? curView().v : '') + '|' + ti + '|' + md.cols.map(c => c.label).join('~');
   const st = XF_STATE.get(key) || { f: {}, sort: null };
   const canFilter = md.hdr && !xfNo(tbl, 'nofilter') && md.units.filter(u => !u.pinned).length > 1;
+  if (XF_PRESET && canFilter && XF_PRESET.view === (typeof curView === 'function' ? curView().v : '')) {
+    const want = Object.keys(XF_PRESET.f); const at = want.map(l => md.cols.findIndex(c => c.label === l));
+    if (at.every(i => i >= 0) && (want.length || md.cols.some(c => c.label === 'Doer'))) { st.f = {}; st.sort = null; want.forEach((l, k) => { st.f[at[k]] = { vals: XF_PRESET.f[l].slice() }; }); XF_PRESET = null; }
+  }
   const T = { tbl, md, key, st, page: 1, ti };
   tbl._xf = T;
   if (canFilter) {

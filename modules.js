@@ -2222,7 +2222,7 @@ VIEWS.tickets = {
     const all = Store.all('tickets').slice().sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
     const nAcc = all.filter(t => t.status === 'Pending approval').length;
     let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'open', l: 'Open' }, { v: 'acc', l: 'Access approval' + (nAcc ? ' · ' + nAcc : '') }, { v: 'esc', l: 'Escalated' }, { v: 'closed', l: 'Closed' }, { v: 'all', l: 'All' }, { v: 'stats', l: 'By person' }], TKT_UI.f) +
-      (TKT_UI.f !== 'stats' ? '<select id="tkType">' + selOpts(TKT_ABOUT, TKT_UI.type || '', 'All types') + '</select>' : '') + '<span class="grow"></span>' + (edit ? newBtn('Raise ticket', 'home-ticket') : '') + '</div>';
+      '<span class="grow"></span>' + (edit ? newBtn('Raise ticket', 'home-ticket') : '') + '</div>';
     if (TKT_UI.f === 'stats') {
       // who raises how many of which type
       const by = {}; all.forEach(t => { const k = t.by || '—'; const r = by[k] || (by[k] = { by: k, n: 0 }); r.n++; r[tktType(t)] = (r[tktType(t)] || 0) + 1; });
@@ -2236,7 +2236,7 @@ VIEWS.tickets = {
       onSeg(e => { if (e.target.dataset.seg === 'f') { TKT_UI.f = e.detail; VIEWS.tickets.render(); } });
       return;
     }
-    const rows = all.filter(t => (!TKT_UI.type || tktType(t) === TKT_UI.type) && (TKT_UI.f === 'all' || (TKT_UI.f === 'open' ? t.status !== 'Closed' : TKT_UI.f === 'acc' ? t.status === 'Pending approval' : TKT_UI.f === 'esc' ? ticketEscalated(t) : t.status === 'Closed')));
+    const rows = all.filter(t => (TKT_UI.f === 'all' || (TKT_UI.f === 'open' ? t.status !== 'Closed' : TKT_UI.f === 'acc' ? t.status === 'Pending approval' : TKT_UI.f === 'esc' ? ticketEscalated(t) : t.status === 'Closed')));
     h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Ticket</th><th>Type</th><th>Reference</th><th>Subject</th><th>Detail</th><th>Dept</th><th>Priority</th><th>Raised By</th><th>Age</th><th>Assigned to</th><th>Due</th><th>Escalated</th><th>Status</th><th>Result</th><th>Last Comment</th><th>Comment By</th>' + (edit ? '<th>Comment</th><th></th>' : '') + '</tr>' +
       (rows.length ? rows.map(t => {
         const esc48 = ticketEscalated(t); const age = Math.floor((Date.now() - new Date(t.at)) / 3600000);
@@ -2250,7 +2250,6 @@ VIEWS.tickets = {
       }).join('') : '<tr><td colspan="18" class="empty">No tickets</td></tr>') + '</table></div>';
     setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'f') { TKT_UI.f = e.detail; VIEWS.tickets.render(); } });
-    const ty = $('#tkType'); if (ty) ty.addEventListener('change', () => { TKT_UI.type = ty.value; VIEWS.tickets.render(); });
   }
 };
 ACTIONS['tkt-comment'] = el => { const note = $('[data-tk-note]', el.closest('tr')).value.trim(); if (!note) return; const t = Store.get('tickets', el.dataset.id); t.comments = t.comments || []; t.comments.push({ at: nowIso(), by: ME.name, note }); Store.put('tickets', t); VIEWS.tickets.render(); };

@@ -279,15 +279,13 @@ VIEWS.checklist = {
     setMain(h);
     onSeg(e => {
       const s = e.target.dataset.seg;
-      if (s === 'clTab') CHK_UI.tab = e.detail; if (s === 'clSt') CHK_UI.st = e.detail;
+      if (s === 'clTab') CHK_UI.tab = e.detail; 
       if (s === 'clType') CHK_UI.type = e.detail;
       VIEWS.checklist.render();
     });
     const m = $('#main');
     m.addEventListener('change', e => {
       const t = e.target;
-      if (t.id === 'clWho') { CHK_UI.who = t.value; VIEWS.checklist.render(); }
-      if (t.id === 'clFrom' || t.id === 'clTo') { CHK_UI[t.id === 'clFrom' ? 'from' : 'to'] = t.value; VIEWS.checklist.render(); }
       if (t.id === 'clFreq') { clKeepForm(); CHK_UI.freq = t.value; VIEWS.checklist.render(); }
       if (t.id === 'clDoer') { const u = clUserOf(t.value); $('#clDept').value = u.department || ''; $('#clEmail').value = u.email || ''; }
     });
@@ -298,12 +296,10 @@ function clDoerList() { return Array.from(new Set(Store.all('users').filter(u =>
 const clSpan = () => [ymdOf(new Date(Date.now() - 90 * CL_DAY)), ymdOf(new Date(Date.now() + 7 * CL_DAY))];
 function clTasksHtml(all) {
   const [cf, ct] = clSpan();
-  const rows = clRows(cf, ct, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).filter(r =>
-    CHK_UI.st === 'all' || (CHK_UI.st === 'open' ? r.status === 'Overdue' || r.status === 'Pending' : r.status.toLowerCase() === CHK_UI.st));
+  // no status / doer boxes: the Status and Name columns filter; open ones first
+  const rows = clRows(cf, ct, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).sort((a, b) => ((a.actual ? 1 : 0) - (b.actual ? 1 : 0)) || (a.actual ? b.planned - a.planned : a.planned - b.planned));
   VIEWS.checklist.rows = rows;
-  const nNot = clRows(cf, ct, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).filter(r => r.kind === 'blocked' && !r.ok).length;
-  let h = '<div class="toolbar">' + seg('clSt', [{ v: 'open', l: 'Open' }, { v: 'overdue', l: 'Overdue' }, { v: 'upcoming', l: 'Upcoming' }, { v: 'not done', l: 'Not done' + (nNot ? ' (' + nNot + ')' : '') }, { v: 'excused', l: 'Excused' }, { v: 'done', l: 'Done' }, { v: 'all', l: 'All' }], CHK_UI.st) +
-    (all ? '<select id="clWho">' + doerOpts(clDoerList(), CHK_UI.who, 'All doers') + '</select>' : '') +
+  let h = '<div class="toolbar">' +
     '<span class="muted small">' + rows.length + ' task(s)</span><span class="grow"></span><button class="btn" data-act="cl-csv">Export CSV</button></div>';
   h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Type</th><th>Name</th><th>Department</th><th>Frequency</th><th>Task</th><th>Planned</th><th>Actual</th><th class="num">Time Delay</th><th>Status</th><th>Done By</th><th>Remark</th><th>Photo</th><th></th></tr>' +
     (rows.length ? rows.map(r => '<tr><td>' + esc(r.type) + '</td><td>' + esc(r.doer) + '</td><td>' + esc(r.dept) + '</td><td>' + esc(r.freq) + '</td><td>' + esc(r.task) + taskExtraHtml(r.t.id) + '</td><td class="nowrap">' + fmtDT(r.planned) + '</td><td class="nowrap">' + (r.actual ? fmtDT(r.actual) : '') + '</td>' +
