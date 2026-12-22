@@ -83,7 +83,7 @@ async function kraSync(force) {
     for (let i = 0; i < rows.length; i += 100) {
       const part = rows.slice(i, i + 100);
       const { data, error } = await SB.functions.invoke('nx-hr', { body: { action: 'kra_push', rows: part.map(r => ({ code: r.code, data: r.data })) } });
-      if (error || (data && data.error)) { console.warn('KRA push', error || data.error); return; }
+      if (error || (data && data.error)) { console.warn('KRA push', error || data.error); KRA_T = Date.now() - KRA_EVERY + 5 * 60000; return; }   // try again in 5 minutes
       part.forEach(r => { last[r.code] = r.sig; last[r.code + '@'] = Date.now(); });
     }
     try { localStorage.setItem('nx_kra_sent', JSON.stringify(last)); } catch (e) { }
