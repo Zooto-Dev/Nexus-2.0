@@ -380,7 +380,7 @@ VIEWS.alltasks = {
       // the same tasks summed up by process: how many, done, not done, late — for whatever doer / period is chosen above
       const byP = {}; rows.forEach(x => { const k = x.src + '|' + (x.proc || x.task); const p = byP[k] || (byP[k] = { src: x.src, proc: x.proc || x.task, total: 0, done: 0, pend: 0, late: 0, open: 0 }); p.total++; if (x.done) { p.done++; if (x.late) p.late++; } else { p.pend++; if (x.late) p.open++; } });
       const pRows = Object.values(byP).sort((a, b) => (b.open + b.late) - (a.open + a.late) || b.total - a.total);
-      if (pRows.length) h += '<div class="dcard" style="margin-bottom:12px"><div class="dh3">By process' + (AT_UI.who ? ' · ' + esc(AT_UI.who) : '') + '<span class="n">' + pRows.length + '</span></div><div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Process</th><th>Source</th><th class="num">Total</th><th class="num">Done</th><th class="num">Not done</th><th class="num">Done late</th><th class="num">Open late</th></tr>' +
+      if (pRows.length) h += '<div class="dcard" style="margin-bottom:12px"><div class="dh3">By process' + (AT_UI.who ? ' · ' + esc(AT_UI.who) : '') + '<span class="n">' + pRows.length + '</span></div><div class="tbl-wrap"><table class="nopage"><tr><th>Process</th><th>Source</th><th class="num">Total</th><th class="num">Done</th><th class="num">Not done</th><th class="num">Done late</th><th class="num">Open late</th></tr>' +
         pRows.map(p => '<tr><td><b>' + esc(p.proc) + '</b></td><td>' + esc(p.src) + '</td><td class="num">' + p.total + '</td><td class="num">' + p.done + '</td><td class="num' + (p.pend ? ' late-txt' : '') + '">' + p.pend + '</td><td class="num">' + p.late + '</td><td class="num' + (p.open ? ' late-txt' : '') + '">' + p.open + '</td></tr>').join('') + '</table></div></div>';
       h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Department</th><th>Planned</th><th>Actual</th><th>Status</th><th class="num">Delay</th><th>Escalation</th><th></th></tr>' +
         (rows.length ? rows.map(x => { const e = escBy.get(x.key);
@@ -595,7 +595,7 @@ function saHomeHtml(names) {
   const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length + l1mine, exc: exN, dly: delayed.length });
   let h = h0;
 
-  const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="nofilter nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
+  const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="' + (pg === 'sa_proc' ? '' : 'nofilter ') + 'nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
   const dl = m => m ? '<span class="late-txt">' + fmtDelay(m) + '</span>' : '';
 
   // ---- Approvals: only the ones the Super Admin gives ----
