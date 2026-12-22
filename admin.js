@@ -434,7 +434,7 @@ VIEWS.settings = {
     // rows per page for every table
     const pgs = s.page_size || {}; const PG_OPTS = [['', 'Default'], ['10', '10'], ['15', '15'], ['20', '20'], ['25', '25'], ['50', '50'], ['100', '100'], ['0', 'All']];
     const pgSel = k => '<select data-pgs="' + esc(k) + '"' + dis + '>' + PG_OPTS.filter(o => k !== '_default' || o[0]).map(([v, l]) => '<option value="' + v + '"' + (String(pgs[k] == null ? (k === '_default' ? '20' : '') : pgs[k]) === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
-    const screens = []; NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && !screens.some(x => x[0] === i.v)) screens.push([i.v, (g.menu ? g.menu + ' · ' : '') + i.l]); }));
+    const screens = []; NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && !screens.some(x => x[0] === i.v)) screens.push([i.v, (g.menu ? g.menu + ' · ' : '') + (i.tl || i.l)]); }));
     h += '<div class="panel" style="margin-top:12px"><h2 style="margin-top:0">Rows per page</h2><div class="tbl-wrap"><table class="nopage"><tr><th>Table</th><th>Rows</th></tr>' +
       '<tr><td><b>All tables (default)</b></td><td>' + pgSel('_default') + '</td></tr>' +
       Object.entries(PG_NAMED).map(([k, l]) => '<tr><td>' + esc(l) + '</td><td>' + pgSel(k) + '</td></tr>').join('') +

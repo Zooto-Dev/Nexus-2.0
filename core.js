@@ -529,7 +529,7 @@ const RIGHT_SCREENS = [
   { v: 'issue_approve', l: 'Requisition issue approval (Store Incharge)', mod: 'issue_approve' },
   { v: 'excess', l: 'Excess material approval', mod: 'excess' },
   { v: 'bom_approve', l: 'BOM approval (Development Head)', mod: 'bom_approve' }];
-function navScreens() { const out = []; NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && i.mod && !out.some(x => x.v === i.v)) out.push({ v: i.v, l: i.l, mod: i.mod, menu: g.menu || '' }); })); RIGHT_SCREENS.forEach(r => out.push(Object.assign({ menu: 'Approvals' }, r))); return out; }
+function navScreens() { const out = []; NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && i.mod && !out.some(x => x.v === i.v)) out.push({ v: i.v, l: i.tl || i.l, mod: i.mod, menu: g.menu || '' }); })); RIGHT_SCREENS.forEach(r => out.push(Object.assign({ menu: 'Approvals' }, r))); return out; }
 function screenMod(v) { const s = navScreens().find(x => x.v === v); return s ? s.mod : (VIEWS[v] || {}).mod; }
 function screenAccess(dept, desig, v, mod) {
   const a = accessOf(); const g = (a.desig || {})[(dept || '') + '|' + (desig || '')] || {}; const d = (a.dept || {})[dept || ''] || {}; const k = 's:' + v;
@@ -949,16 +949,17 @@ const NAV = [
     { v: 'ea', l: 'EA', mod: 'ea' },
     { v: 'planactual', l: 'Plan vs Actual', mod: 'audit' },
     { v: 'tickets', l: 'Raise Ticket', mod: 'tickets' },
-    { v: 'users', l: 'Manage Users', mod: 'users' },
-    { v: 'roles', l: 'Access', mod: 'roles' },
-    { v: 'settings', l: 'Settings', mod: 'settings' },
-    { v: 'bomsections', l: 'BOM Sections', mod: 'settings' },
-    { v: 'orgchart', l: 'Team Hierarchy', mod: 'settings' },
-    { v: 'prodlines', l: 'Production Lines', mod: 'settings' },
-    { v: 'audit', l: 'Audit Log', mod: 'audit' },
-    { v: 'history', l: 'Change History', mod: 'audit', sa: true },
-    { v: 'wainbox', l: 'WhatsApp', mod: 'audit' },
-    { v: 'maillog', l: 'Mail Log', mod: 'audit' }] },
+    // grp: one menu entry for several screens, shown as tabs on top of each of them (hide: reached only through those tabs)
+    { v: 'users', l: 'Users & Access', tl: 'Manage Users', mod: 'users', grp: ['users', 'roles'] },
+    { v: 'roles', l: 'Access', mod: 'roles', hide: true },
+    { v: 'settings', l: 'Settings', mod: 'settings', grp: ['settings', 'bomsections', 'orgchart', 'prodlines'] },
+    { v: 'bomsections', l: 'BOM Sections', mod: 'settings', hide: true },
+    { v: 'orgchart', l: 'Team Hierarchy', mod: 'settings', hide: true },
+    { v: 'prodlines', l: 'Production Lines', mod: 'settings', hide: true },
+    { v: 'audit', l: 'Audit Log & History', tl: 'Audit Log', mod: 'audit', grp: ['audit', 'history'] },
+    { v: 'history', l: 'Change History', mod: 'audit', sa: true, hide: true },
+    { v: 'wainbox', l: 'WhatsApp & Mail Log', tl: 'WhatsApp', mod: 'audit', grp: ['wainbox', 'maillog'] },
+    { v: 'maillog', l: 'Mail Log', mod: 'audit', hide: true }] },
   { menu: 'Dispatch', cnt: 'dispatch', items: [
     { v: 'rfd', l: 'RFD & Dispatch Tracker', mod: 'dispatch' },
     { v: 'dispatch', l: 'Ready to Dispatch', mod: 'dispatch' },
@@ -996,11 +997,21 @@ const NAV_IC = {
   Task: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12.5 3 3 5.5-6"/>'
 };
 function navIc(name) { const p = NAV_IC[name]; return p ? '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>' : ''; }
+// one screen's menu item, and whether this person may open it
+function navItem(v) { for (const g of NAV) for (const i of (g.items || [g])) if (i.v === v) return i; return null; }
+function navItemOk(n) { return (!n.sa || isSuperAdmin()) && (!n.pc || isSuperAdmin() || (typeof isPcUser === 'function' && isPcUser())) && canScreen(n.v, n.edit ? 'edit' : 'view'); }
+function navGroupFirst(n) { return (n.grp || []).find(v => { const i = navItem(v); return i && navItemOk(i); }) || ''; }
+// the tabs on top of a grouped screen (Settings, Users & Access, Audit Log & History, WhatsApp & Mail Log)
+function navGroupTabs(v) {
+  const lead = (function () { for (const g of NAV) for (const i of (g.items || [g])) if (i.grp && i.grp.includes(v)) return i; return null; })(); if (!lead) return '';
+  const tabs = lead.grp.map(navItem).filter(i => i && navItemOk(i)); if (tabs.length < 2) return '';
+  return '<div class="tabs host-tabs">' + tabs.map(i => '<a href="#/' + i.v + '" class="' + (i.v === v ? 'on' : '') + '">' + esc(i.tl || i.l) + '</a>').join('') + '</div>';
+}
 function renderNav() {
   const { v: cur, param: curP } = curView(); const c = navCounts();
   const cntHtml = k => k && k.n ? '<span class="cnt' + (k.late ? ' late' : '') + '">' + k.n + '</span>' : '';
-  const itemOk = n => (!n.sa || isSuperAdmin()) && (!n.pc || isSuperAdmin() || (typeof isPcUser === 'function' && isPcUser())) && canScreen(n.v, n.edit ? 'edit' : 'view');
-  const itemOn = n => cur === n.v && (n.v === 'dispatch' ? (n.p || '') === (curP || '') : true);
+  const itemOk = n => !n.hide && (n.grp ? !!navGroupFirst(n) : navItemOk(n));
+  const itemOn = n => n.grp ? n.grp.includes(cur) : cur === n.v && (n.v === 'dispatch' ? (n.p || '') === (curP || '') : true);
   let html = '<div class="brand"><img class="logo-mark" src="nexus-mark.png" alt="">Nexus <b>2.0</b></div>';
   NAV.forEach(n => {
     if (!n.menu) {
@@ -1012,9 +1023,9 @@ function renderNav() {
       ? Store.all('processes').filter(p => p.active).map(p => ({ v: 'tracker', p: p.code, l: 'FMS · ' + p.name, mod: 'tracker' }))
       : [i]).filter(itemOk);
     if (!items.length) return;
-    const on = items.some(i => cur === i.v);
+    const on = items.some(i => cur === i.v || (i.grp && i.grp.includes(cur)));
     html += '<div class="menu"><a data-act="menu" class="mbtn ' + (on ? 'on' : '') + '">' + navIc(n.menu) + n.menu + cntHtml(n.cnt && c[n.cnt]) + '<span class="caret">▾</span></a><div class="mdrop">' +
-      items.map(i => '<a href="#/' + i.v + (i.p ? '/' + i.p : '') + '" class="' + (itemOn(i) ? 'on' : '') + '">' + i.l + '</a>').join('') + '</div></div>';
+      items.map(i => '<a href="#/' + (i.grp ? navGroupFirst(i) : i.v) + (i.p ? '/' + i.p : '') + '" class="' + (itemOn(i) ? 'on' : '') + '">' + i.l + '</a>').join('') + '</div></div>';
   });
   $('#nav').innerHTML = html;
 }
@@ -1287,7 +1298,7 @@ document.addEventListener('change', e => { if (e.target && e.target.closest && e
 function cloudRefreshOk() { const a = document.activeElement; return !MAIN_DIRTY && (!a || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)); }
 function setMain(html) {
   MAIN_DIRTY = false;
-  const old = $('#main'); const m = old.cloneNode(false); m.innerHTML = html;
+  const old = $('#main'); const m = old.cloneNode(false); m.innerHTML = (typeof navGroupTabs === 'function' && typeof NAV !== 'undefined' && ME ? navGroupTabs(curView().v) : '') + html;
   try { old.replaceWith(m); }
   catch (e) { const cur = document.getElementById('main'); if (cur && cur !== m) cur.replaceWith(m); }
   SEG_HANDLER = null; applyPagination(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;

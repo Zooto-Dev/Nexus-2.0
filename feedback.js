@@ -6,7 +6,7 @@ const FB_UI = { f: 'open' };
 const FB_KINDS = ['Something is wrong', 'Suggestion', 'Hard to use', 'Missing feature', 'Praise'];
 function fbScreens() {
   const out = [['', '']];
-  NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && i.l) out.push([i.v, (g.menu ? g.menu + ' › ' : '') + i.l]); }));
+  NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && i.l) out.push([i.v, (g.menu ? g.menu + ' › ' : '') + (i.tl || i.l)]); }));
   out.push(['general', 'General / whole system']);
   return out;
 }
