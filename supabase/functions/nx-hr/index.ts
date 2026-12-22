@@ -1,6 +1,6 @@
 // Nexus 2.0 ↔ Nexus_Payroll bridge: who is present today (for EA → MOM / Meetings attendees).
 // Reads only today's attendance names from the payroll project; nothing else is exposed.
-// Secrets (Supabase → Edge Functions → Secrets): PAYROLL_KEY — a key of the Nexus_Payroll project. Actions: present (EA), hierarchy (admin).
+// Secrets (Supabase → Edge Functions → Secrets): PAYROLL_KEY — a key of the Nexus_Payroll project. Actions: present (EA), hierarchy (admin), kra_push (Nexus work → Payroll ESS My KRA).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -42,6 +42,23 @@ Deno.serve(async (req) => {
     const meUser = users.find((u) => String(u.email || '').toLowerCase() === String(me.email || '').toLowerCase()) || {};
     const lv = (o: Doc | undefined) => (o && (o.ea || o['s:ea'])) || '';
     const eaLevel = lv((acc.user || {})[meUser.id]) || lv((acc.desig || {})[(meUser.department || '') + '|' + (meUser.designation || '')]) || lv((acc.dept || {})[meUser.department || '']) || lv(acc.role_user) || 'none';
+    // Nexus → Payroll: each employee's work in Nexus (responsibilities, current tasks, MIS score) for the ESS "My KRA" page.
+    // Only Nexus data goes across; nothing is read from Payroll. Admin pushes everyone; anyone else only their own row.
+    if (b.action === 'kra_push') {
+      const key0 = Deno.env.get('PAYROLL_KEY') || '';
+      if (!key0) return out({ error: 'Payroll link is not set up (PAYROLL_KEY secret missing)' }, 400);
+      const rows = Array.isArray(b.rows) ? b.rows.slice(0, 300) : [];
+      const mine = String(meUser.emp_code || '').trim().toUpperCase();
+      const ok = rows.map((r: Doc) => ({ employee_code: String(r && r.code || '').trim().toUpperCase(), data: r && r.data }))
+        .filter((r: Doc) => /^[A-Z]{1,4}\d{2,7}$/.test(r.employee_code) && r.data && typeof r.data === 'object' && JSON.stringify(r.data).length < 120000)
+        .filter((r: Doc) => isAdmin || (mine && r.employee_code === mine))
+        .map((r: Doc) => ({ ...r, updated_at: new Date().toISOString() }));
+      if (!ok.length) return out({ ok: true, saved: 0 });
+      const hr = createClient(PAYROLL_URL, key0, { auth: { persistSession: false } });
+      const { error } = await hr.from('nexus_work').upsert(ok, { onConflict: 'employee_code' });
+      if (error) return out({ error: 'Payroll database: ' + error.message }, 500);
+      return out({ ok: true, saved: ok.length });
+    }
     if (!isAdmin && eaLevel !== 'edit') return out({ error: 'Only Admin or a user with EA edit access can see who is present' }, 403);
 
     const key = Deno.env.get('PAYROLL_KEY') || '';
