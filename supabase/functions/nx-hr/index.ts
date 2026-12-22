@@ -1,6 +1,7 @@
 // Nexus 2.0 ↔ Nexus_Payroll bridge: who is present today (for EA → MOM / Meetings attendees).
 // Reads only today's attendance names from the payroll project; nothing else is exposed.
-// Secrets (Supabase → Edge Functions → Secrets): PAYROLL_KEY — a key of the Nexus_Payroll project. Actions: present (EA), hierarchy (admin), kra_push (Nexus work → Payroll ESS My KRA).
+// Secrets (Supabase → Edge Functions → Secrets): PAYROLL_KEY — a key of the Nexus_Payroll project. Actions: present (EA), hierarchy (admin), kra_push (Nexus work → Payroll ESS My KRA),
+// presence (checklist: on which dates each Nexus user punched in — yes/no only, nothing else).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -58,6 +59,33 @@ Deno.serve(async (req) => {
       const { error } = await hr.from('nexus_work').upsert(ok, { onConflict: 'employee_code' });
       if (error) return out({ error: 'Payroll database: ' + error.message }, 500);
       return out({ ok: true, saved: ok.length });
+    }
+    // Checklist: a daily task is not due on a day its doer did not punch in. Only Nexus users' employee codes,
+    // only the dates they punched in (no times, no names, nothing else), at most 62 days up to today. Not stored in Nexus.
+    if (b.action === 'presence') {
+      const key1 = Deno.env.get('PAYROLL_KEY') || '';
+      if (!key1) return out({ error: 'Payroll link is not set up (PAYROLL_KEY secret missing)' }, 400);
+      const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+      const ymd = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '';
+      let to = ymd(b.to) || today; if (to > today) to = today;
+      let from = ymd(b.from) || to; const min = new Date(Date.parse(to + 'T00:00:00Z') - 61 * 86400000).toISOString().slice(0, 10); if (from < min) from = min; if (from > to) from = to;
+      const codes = [...new Set(users.filter((u) => u.active !== false && u.doer).map((u) => String(u.emp_code || '').trim().toUpperCase()).filter((c) => /^[A-Z]{1,4}\d{2,7}$/.test(c)))];
+      if (!codes.length) return out({ ok: true, from, to, codes: 0, days: {}, valid: [] });
+      const hr = createClient(PAYROLL_URL, key1, { auth: { persistSession: false } });
+      const days: Record<string, Set<string>> = {};
+      for (let i = 0; i < codes.length; i += 200) {
+        for (let off = 0; ; off += 1000) {
+          const { data, error } = await hr.from('attendance').select('employee_code, date').gte('date', from).lte('date', to).not('in_time', 'is', null).in('employee_code', codes.slice(i, i + 200)).range(off, off + 999);
+          if (error) return out({ error: 'Payroll database: ' + error.message }, 500);
+          (data || []).forEach((a: Doc) => { const d = String(a.date || '').slice(0, 10), c = String(a.employee_code || '').trim().toUpperCase(); if (d && c) (days[d] = days[d] || new Set()).add(c); });
+          if (!data || data.length < 1000) break;
+        }
+      }
+      // a date counts only when attendance for it is really in (at least 10% of these people punched in); otherwise nothing is hidden that day
+      const need = Math.max(1, Math.ceil(codes.length * 0.1));
+      const valid = Object.keys(days).filter((d) => days[d].size >= need).sort();
+      const outDays: Record<string, string[]> = {}; valid.forEach((d) => { outDays[d] = [...days[d]]; });
+      return out({ ok: true, from, to, codes: codes.length, days: outDays, valid });
     }
     if (!isAdmin && eaLevel !== 'edit') return out({ error: 'Only Admin or a user with EA edit access can see who is present' }, 403);
 

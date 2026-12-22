@@ -95,8 +95,39 @@ function clDates(t, from, to) {
     let a = new Date(d); for (let k = 0; skip(a) && k < 15; k++) a = new Date(a.getTime() - CL_DAY);
     const y = clYmd(a); if (y >= from) out.add(y);
   }
-  return Array.from(out).sort();
+  // a daily task is not due on a day its doer was absent (no punch in Payroll attendance), unless it was done anyway
+  const list = Array.from(out).sort();
+  return daily ? list.filter(y => clDoneOf(t, y) || !clAbsent(t.doer, y)) : list;
 }
+/* Payroll attendance (via nx-hr 'presence'): on which dates each Nexus user punched in. Only yes/no per date, kept in memory,
+   never saved. A date with no attendance loaded yet, a user without an employee code, and today before the shift ends never hide a task. */
+const CL_PRES = { at: 0, busy: false, queued: false, days: null, valid: null, err: '' };
+async function clPresLoad(force) {
+  if (typeof CLOUD === 'undefined' || !CLOUD || typeof SB === 'undefined' || !SB || !ME || CL_PRES.busy) return;
+  if (!force && Date.now() - CL_PRES.at < (CL_PRES.err ? 5 : 30) * 60000) return;
+  CL_PRES.busy = true;
+  try {
+    const to = todayYmd(), from = ymdOf(new Date(Date.now() - 61 * CL_DAY));
+    const { data, error } = await SB.functions.invoke('nx-hr', { body: { action: 'presence', from, to } });
+    let msg = data && data.error; if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (e) { } }
+    if (msg) CL_PRES.err = msg;
+    else {
+      CL_PRES.days = new Map(Object.keys(data.days || {}).map(d => [d, new Set((data.days[d] || []).map(norm))]));
+      CL_PRES.valid = new Set(data.valid || []); CL_PRES.err = '';
+      if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
+      if (!document.querySelector('#fxDlg') && typeof curView === 'function' && ['checklist', 'alltasks', 'tasks', 'home', 'pcdesk', 'scorecard'].includes(curView().v)) route();
+    }
+  } catch (e) { CL_PRES.err = e.message; }
+  CL_PRES.at = Date.now(); CL_PRES.busy = false;
+}
+function clAbsent(doer, ymd) {
+  if (!CL_PRES.valid) { if (!CL_PRES.queued) { CL_PRES.queued = true; setTimeout(clPresLoad, 0); } return false; }
+  if (!CL_PRES.valid.has(ymd)) return false;
+  if (ymd === todayYmd() && new Date() < new Date(ymd + 'T' + (CL_SHIFTS.G || '17:30') + ':00')) return false;
+  const code = norm(clUserOf(doer).emp_code || ''); if (!code) return false;
+  return !CL_PRES.days.get(ymd).has(code);
+}
+setInterval(() => { try { clPresLoad(); } catch (e) { } }, 5 * 60000);
 function clPlanned(t, ymd) {
   if (t.planned && (t.freq === 'Once' || t.type === 'Delegation')) return new Date(t.planned);
   const hm = t.time || CL_SHIFTS[t.shift || 'G'] || '17:30';
