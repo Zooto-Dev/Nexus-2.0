@@ -2257,10 +2257,13 @@ ACTIONS['tkt-comment'] = el => { const note = $('[data-tk-note]', el.closest('tr
 ACTIONS['tkt-status'] = el => { const t = Store.get('tickets', el.dataset.id); if (!t || t.status === 'Pending approval') return; t.status = el.dataset.s; if (el.dataset.s === 'Closed') { t.closed_by = ME.name; t.closed_at = nowIso(); } Store.put('tickets', t); audit('ticket.' + el.dataset.s.toLowerCase().replace(' ', ''), t.no, ''); VIEWS.tickets.render(); };
 
 /* ================= Vendors master ================= */
+const VND_UI = { nogst: false };
+ACTIONS['vnd-nogst'] = () => { VND_UI.nogst = !VND_UI.nogst; VIEWS.vendors.render(); };
 VIEWS.vendors = {
   mod: 'purchase', render() {
     masterView({
       col: 'vendors', mod: 'purchase', title: 'Vendors', view: VIEWS.vendors, sort: 'name', paste: true,
+      rowCls: d => !String(d.gstin || '').trim() ? 'nogst' : '', rowFilter: d => !VND_UI.nogst || !String(d.gstin || '').trim(),
       cols: [{ k: 'name', l: 'Vendor Name', ph: 'e.g. ABC Textiles' }, { k: 'address', l: 'Address' }, { k: 'gstin', l: 'GST No', w: 160, upper: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'state', l: 'State', w: 150, opts: () => [{ v: '', l: '' }].concat(stateNames().map(n => ({ v: n, l: n }))) }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: 'real_email', l: 'Real Email', w: 180, noPaste: true }, { k: 'real_mobile', l: 'Real Mobile', w: 120, noPaste: true }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
       emailKey: 'email',
       // the state comes from the GST No (first 2 digits)
@@ -2273,7 +2276,8 @@ VIEWS.vendors = {
     });
     if (CLOUD && can('purchase', 'edit')) {
       const tb = $('#main .toolbar');
-      if (tb) tb.insertAdjacentHTML('beforeend', '<span class="muted small">' + gstLeft().length + ' still to verify</span>' +
+      const noG = Store.all('vendors').filter(x => !String(x.gstin || '').trim()).length;
+      if (tb) tb.insertAdjacentHTML('beforeend', '<button class="btn' + (VND_UI.nogst ? ' primary' : '') + '" data-act="vnd-nogst">No GST No · ' + noG + '</button><span class="muted small">' + gstLeft().length + ' still to verify</span>' +
         '<button class="btn" data-act="gst-verify">Verify on GST</button><button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
     }
   }
@@ -2305,32 +2309,47 @@ ACTIONS['gst-verify'] = () => {
   const left = gstLeft(); const bad = Store.all('vendors').filter(v => v.gstin_raw && !v.gstin);
   if (!left.length) { flash('Every vendor with a GST No has been checked.' + (bad.length ? ' ' + bad.length + ' still have no usable GST No — fix those numbers first.' : '')); return; }
   formDialog('Verify vendors on GST', [
-    { k: 'n', l: 'How many now', type: 'number', value: Math.min(50, left.length), req: true },
+    { k: 'n', l: 'How many now', type: 'number', value: left.length, req: true },
+    { k: 'rename', l: 'Vendor name', type: 'select', options: ['Use the name on the GST record', 'Keep our name'], value: 'Use the name on the GST record' },
     { k: 'note', l: 'Waiting', type: 'static', value: left.length + ' vendor(s) still to check. Each one costs a credit.' +
       (bad.length ? ' ' + bad.length + ' more have a GST No that is not usable — they are left out.' : '') }
   ], 'Start', v => {
     const n = Math.max(1, Math.min(num(v.n) || 1, left.length));
-    gstVerifyRun(left.slice(0, n));
+    gstVerifyRun(left.slice(0, n), v.rename !== 'Keep our name');
     return '';
   });
 };
-async function gstVerifyRun(list) {
-  let ok = 0, fail = 0; const cancelled = [], renamed = [], errs = [];
+async function gstVerifyRun(list, useGstName) {
+  let ok = 0, fail = 0; const cancelled = [], renamed = [], errs = [], kept = [];
   for (let i = 0; i < list.length; i++) {
     const v = list[i];
     flash('Verifying ' + (i + 1) + ' of ' + list.length + ' — ' + esc(v.name) + '…');
     const r = await gstVerifyOne(v);
     if (r.err) { fail++; errs.push(v.name + ': ' + r.err); if (fail >= 3 && ok === 0) break; }
-    else { ok++; if (r.cancelled) cancelled.push(v.name + ' (' + v.gst_status + ')'); if (r.nameDiff) renamed.push(v.name + ' → ' + v.gst_name); }
+    else { ok++; if (r.cancelled) cancelled.push(v.name + ' (' + v.gst_status + ')');
+      if (r.nameDiff) { if (useGstName) { const rn = vendorRename(v, v.gst_name); if (rn) renamed.push(rn); else kept.push(v.name + ' (' + v.gst_name + ' is already another vendor)'); } else renamed.push(v.name + ' → ' + v.gst_name); } }
     await new Promise(res => setTimeout(res, 250));
   }
   audit('vendors.gst_verify_run', '', list.length + ' asked · ' + ok + ' verified · ' + fail + ' failed');
   const left = gstLeft().length;
   flash('<b>' + ok + ' verified</b>' + (fail ? ', ' + fail + ' failed' : '') + '. ' + left + ' still to go.' +
     (cancelled.length ? '<br><span class="late-txt">GST not active: ' + esc(cancelled.slice(0, 10).join(', ')) + (cancelled.length > 10 ? ' and ' + (cancelled.length - 10) + ' more' : '') + '</span>' : '') +
-    (renamed.length ? '<br>GST record has a different name for ' + renamed.length + ' vendor(s) — see the Real/GST columns.' : '') +
+    (renamed.length ? '<br>' + (useGstName ? renamed.length + ' vendor name(s) set from the GST record.' : 'GST record has a different name for ' + renamed.length + ' vendor(s) — see the Real/GST columns.') : '') +
+    (kept.length ? '<br><span class="late-txt">Not renamed (name taken): ' + esc(kept.slice(0, 5).join(', ')) + (kept.length > 5 ? ' and ' + (kept.length - 5) + ' more' : '') + '</span>' : '') +
     (errs.length ? '<br>' + esc(errs.slice(0, 3).join(' | ')) : ''), (fail || cancelled.length) ? 'err' : '');
   VIEWS.vendors.render();
+}
+// rename a vendor to the name on its GST record, and move every place that names it (BOM / job card supplier,
+// item sourcing). POs, inwards and GRNs keep the name they were made with. Returns 'old → new', or '' if the name is taken.
+function vendorRename(v, to) {
+  to = String(to || '').trim(); const from = v.name; if (!to || norm(to) === norm(from)) return '';
+  if (Store.all('vendors').some(x => x.id !== v.id && norm(x.name) === norm(to))) return '';
+  const fix = (col, fn) => Store.all(col).forEach(d => { if (fn(d)) Store.put(col, d); });
+  const lines = d => { let ch = false; (d.lines || []).forEach(l => { if (norm(l.supplier || '') === norm(from)) { l.supplier = to; ch = true; } }); return ch; };
+  fix('boms', lines); fix('job_cards', lines);
+  fix('materials', m => { let ch = false; ['vendor', 'supplier'].forEach(k => { if (m[k] && norm(m[k]) === norm(from)) { m[k] = to; ch = true; } }); return ch; });
+  v.name_before = v.name_before || from; v.name = to; Store.put('vendors', v);
+  audit('vendors.rename', from, from + ' → ' + to + ' (name on the GST record)'); return from + ' → ' + to;
 }
 // the lookup itself: the GST number goes to the nx-gst function, the provider key stays there
 async function gstLookup(gstin, debug) {

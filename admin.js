@@ -6,7 +6,7 @@ const MT_UI = {};
 function masterView(cfg) {
   const ui = MT_UI[cfg.col] || (MT_UI[cfg.col] = { q: '', paste: false });
   const edit = can(cfg.mod, 'edit'); const q = norm(ui.q);
-  const rows = Store.all(cfg.col).filter(d => !q || norm(cfg.cols.map(c => d[c.k]).join(' ')).includes(q)).sort((a, b) => String(a[cfg.sort] || '').localeCompare(String(b[cfg.sort] || '')));
+  const rows = Store.all(cfg.col).filter(d => (!cfg.rowFilter || cfg.rowFilter(d)) && (!q || norm(cfg.cols.map(c => d[c.k]).join(' ')).includes(q))).sort((a, b) => String(a[cfg.sort] || '').localeCompare(String(b[cfg.sort] || '')));
   const cell = (c, d) => {
     const v = d ? d[c.k] : (cfg.defaults || {})[c.k];
     if (!edit || (d && c.lock)) return '<td>' + esc(c.fmt ? c.fmt(v) : v) + '</td>';
@@ -19,7 +19,7 @@ function masterView(cfg) {
   if (edit && cfg.paste && ui.paste) h += '<div class="panel" style="margin-bottom:10px"><div class="small muted">Copy rows from Excel with columns: <b>' + cfg.cols.filter(c => !c.noPaste).map(c => c.l).join(' · ') + '</b>. Existing ' + esc(cfg.cols[0].l) + ' = update, new = add.</div><textarea id="mtPaste" rows="6" class="mono"></textarea><div class="toolbar" style="margin-top:6px"><button class="btn primary" data-act="mt-paste" data-col="' + cfg.col + '">Import</button></div></div>';
   h += '<div class="tbl-wrap"><table><tr>' + cfg.cols.map(c => '<th' + (c.type === 'number' ? ' class="num"' : '') + '>' + esc(c.l) + '</th>').join('') + '<th></th></tr>';
   if (edit) h += '<tr data-new="1" style="background:#fafbfc">' + cfg.cols.map(c => cell(c, null)).join('') + '<td><button class="btn sm primary" data-act="mt-add" data-col="' + cfg.col + '">Add</button></td></tr>';
-  h += rows.map(d => '<tr data-id="' + esc(d.id) + '">' + cfg.cols.map(c => cell(c, d)).join('') + '<td class="right nowrap">' + (cfg.extra ? cfg.extra(d) : '') + (edit && (!cfg.canDelete || cfg.canDelete(d) === true) ? '<button class="btn ghost sm danger" data-act="mt-del" data-col="' + cfg.col + '" data-id="' + esc(d.id) + '" data-confirm="Delete?">×</button>' : '') + '</td></tr>').join('');
+  h += rows.map(d => '<tr data-id="' + esc(d.id) + '"' + (cfg.rowCls && cfg.rowCls(d) ? ' class="' + esc(cfg.rowCls(d)) + '"' : '') + '>' + cfg.cols.map(c => cell(c, d)).join('') + '<td class="right nowrap">' + (cfg.extra ? cfg.extra(d) : '') + (edit && (!cfg.canDelete || cfg.canDelete(d) === true) ? '<button class="btn ghost sm danger" data-act="mt-del" data-col="' + cfg.col + '" data-id="' + esc(d.id) + '" data-confirm="Delete?">×</button>' : '') + '</td></tr>').join('');
   h += (rows.length ? '' : '<tr><td colspan="' + (cfg.cols.length + 1) + '" class="empty">No records</td></tr>') + '</table></div>';
   const m = setMain(h); MT_CFG[cfg.col] = cfg;
   $('#mtQ').addEventListener('input', e => { ui.q = e.target.value; clearTimeout(ui.t); ui.t = setTimeout(() => { cfg.view.render(); const i = $('#mtQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });

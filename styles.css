@@ -1299,3 +1299,7 @@ table.sh thead tr:nth-child(2) th .sh-fbtn{position:absolute;right:2px;top:50%;t
 .oh-svg .oh-s { font: 700 10.5px Arial, Helvetica, sans-serif; letter-spacing: .3px; }
 .oh-svg .oh-t { font: 10px Arial, Helvetica, sans-serif; fill: #34446a; }
 .oh-svg .oh-card rect:first-of-type { filter: drop-shadow(0 2px 4px rgba(11,31,77,.08)); }
+
+/* vendors without a GST No */
+tr.nogst td { background: #fff1f2; }
+tr.nogst td:first-child { box-shadow: inset 3px 0 0 #e11d48; }
