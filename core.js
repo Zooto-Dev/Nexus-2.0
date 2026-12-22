@@ -1315,8 +1315,18 @@ function pageSizeOf(tbl) {
 }
 const PAGER_STATE = new Map();   // hash|tableIndex -> current page
 // every list table gets Excel-style filter / sort on its header and paging (xfilter.js)
+// Every list table, wrapped or not. Left alone: key-value tables (jckv/kv), tables inside another table, dialogs, the sheet grid.
 function applyPagination(root) {
-  root.querySelectorAll('.tbl-wrap > table').forEach((tbl, ti) => { try { xTable(tbl, ti); } catch (e) { console.error(e); } });
+  root.querySelectorAll('table').forEach((tbl, ti) => {
+    try {
+      if (tbl.closest('.dlg, .xf-pop, .no-xf') || (tbl.parentElement && tbl.parentElement.closest('table')) || /\b(jckv|kv|no-xf)\b/.test(tbl.className)) return;
+      if (!tbl.closest('.tbl-wrap')) {
+        const r = tbl.rows; if (!r.length || r[0].querySelector('td') || !r[0].querySelector('th') || r.length < 3) return;
+        const w = document.createElement('div'); w.className = 'tbl-wrap xf-auto'; tbl.parentNode.insertBefore(w, tbl); w.appendChild(tbl);
+      }
+      xTable(tbl, ti);
+    } catch (e) { console.error(e); }
+  });
 }
 function onSeg(fn) { SEG_HANDLER = fn; }
 document.addEventListener('segchange', e => { if (SEG_HANDLER && e.target.closest('#main') && !e.target.hasAttribute('data-own')) SEG_HANDLER(e); });

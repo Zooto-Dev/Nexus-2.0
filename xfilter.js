@@ -209,13 +209,16 @@ function xfSpecLabel(spec) {
 }
 
 /* ---------- enhance a table: header buttons, filter, sort, paging ---------- */
+// a table you type into (inputs, dropdowns) keeps its own nofilter / nopage choice; every other table gets filter and paging
+const xfEditable = tbl => !!tbl.querySelector('td input:not([type=checkbox]):not([type=radio]):not([type=hidden]), td select, td textarea');
+const xfNo = (tbl, cls) => tbl.classList.contains(cls) && (tbl._xfEd != null ? tbl._xfEd : (tbl._xfEd = xfEditable(tbl)));
 function xTable(tbl, ti) {
-  if (tbl.classList.contains('nofilter') && tbl.classList.contains('nopage')) return;
+  if (xfNo(tbl, 'nofilter') && xfNo(tbl, 'nopage')) return;
   const md = xfModel(tbl);
   if (!md.units.length || md.empty) return;
   const key = (typeof curView === 'function' ? curView().v : '') + '|' + ti + '|' + md.cols.map(c => c.label).join('~');
   const st = XF_STATE.get(key) || { f: {}, sort: null };
-  const canFilter = md.hdr && !tbl.classList.contains('nofilter') && md.units.filter(u => !u.pinned).length > 1;
+  const canFilter = md.hdr && !xfNo(tbl, 'nofilter') && md.units.filter(u => !u.pinned).length > 1;
   const T = { tbl, md, key, st, page: 1, ti };
   tbl._xf = T;
   if (canFilter) {
@@ -271,7 +274,7 @@ function xfApply(T, resetPage) {
   const groups = [];
   vis.forEach(u => { const g = groups[groups.length - 1]; if (md.docRows && g && g.doc === u.doc && !u.pinned) g.units.push(u); else groups.push({ doc: u.doc, units: [u] }); });
   const total = md.units.filter(u => !u.pinned).length, shown = vis.filter(u => !u.pinned).length;
-  const size = typeof pageSizeOf === 'function' && !tbl.classList.contains('nopage') ? pageSizeOf(tbl) : 0;
+  const size = typeof pageSizeOf === 'function' && !xfNo(tbl, 'nopage') ? pageSizeOf(tbl) : 0;
   const pages = size ? Math.max(1, Math.ceil(groups.length / size)) : 1;
   const pk = location.hash + '|' + T.ti;
   // the saved page comes back once, when the table is drawn again (after a save); never on a Prev click to page 1
