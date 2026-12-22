@@ -2324,11 +2324,17 @@ async function gstVerifyRun(list, useGstName) {
   for (let i = 0; i < list.length; i++) {
     const v = list[i];
     flash('Verifying ' + (i + 1) + ' of ' + list.length + ' — ' + esc(v.name) + '…');
-    const r = await gstVerifyOne(v);
+    let r = await gstVerifyOne(v);
+    // the provider allows 60 checks a minute: on its rate limit, wait the seconds it asks for and try the same vendor again
+    for (let tries = 0; r.err && /rate limit/i.test(r.err) && tries < 4; tries++) {
+      const secs = (num((String(r.err).match(/retry after (\d+)/i) || [])[1]) || 10) + 2;
+      flash('GST service asked to slow down — waiting ' + secs + ' s, then ' + esc(v.name) + ' again (' + (i + 1) + ' of ' + list.length + ')…');
+      await new Promise(res => setTimeout(res, secs * 1000)); r = await gstVerifyOne(v);
+    }
     if (r.err) { fail++; errs.push(v.name + ': ' + r.err); if (fail >= 3 && ok === 0) break; }
     else { ok++; if (r.cancelled) cancelled.push(v.name + ' (' + v.gst_status + ')');
       if (r.nameDiff) { if (useGstName) { const rn = vendorRename(v, v.gst_name); if (rn) renamed.push(rn); else kept.push(v.name + ' (' + v.gst_name + ' is already another vendor)'); } else renamed.push(v.name + ' → ' + v.gst_name); } }
-    await new Promise(res => setTimeout(res, 250));
+    await new Promise(res => setTimeout(res, 1100));   // stays under 60 a minute
   }
   audit('vendors.gst_verify_run', '', list.length + ' asked · ' + ok + ' verified · ' + fail + ' failed');
   const left = gstLeft().length;
