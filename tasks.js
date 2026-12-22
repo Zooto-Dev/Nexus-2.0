@@ -179,12 +179,15 @@ function escActs(e, t) {
   return a;
 }
 // one flat table of tickets (Escalations screen, PC Desk, PC Home)
-function escTable(rows, full) {
+function escTable(rows, full, bulk) {
   const byKey = new Map(allTasks().map(t => [t.key, t]));
-  const head = ['Ticket', 'Raised', 'Source', 'Task', 'Reference', 'Party', 'Doer', 'Planned', 'Delay', 'Days open', 'Level', 'Task status', 'Last remark', 'Escalated by'].concat(full ? ['Status', 'Result'] : []).concat(['']);
-  return '<div class="tbl-wrap"><table class="bomflat"><tr>' + head.map(x => '<th' + (/Delay|Days/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' +
+  bulk = bulk && escMayUp();
+  if (bulk) { const ids = new Set(rows.filter(e => e.status === 'Open').map(e => e.id)); Array.from(ESC_SEL).forEach(id => { if (!ids.has(id)) ESC_SEL.delete(id); }); }
+  const head = (bulk ? ['<input type="checkbox" class="escsel-all" title="Select all">'] : []).concat(['Ticket', 'Raised', 'Source', 'Task', 'Reference', 'Party', 'Doer', 'Planned', 'Delay', 'Days open', 'Level', 'Task status', 'Last remark', 'Escalated by']).concat(full ? ['Status', 'Result'] : []).concat(['']);
+  return (bulk ? bulkBar('esc', ESC_SEL.size, [['remark', 'Remark'], ['hold', 'Hold'], ['unhold', 'Release hold'], ['up', 'Escalate']]) : '') +
+    '<div class="tbl-wrap"><table class="bomflat"><tr>' + head.map(x => '<th' + (/Delay|Days/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' +
     (rows.length ? rows.map(e => { const t = byKey.get(e.key); const dl = escDelayOf(e, byKey); const days = Math.floor(escAgeDays(e));
-      return '<tr><td><b>' + esc(e.no) + '</b></td><td class="nowrap">' + fmtDT(e.raised_at) + '</td><td>' + esc(e.src) + '</td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.party) + '</td><td>' + esc(e.doer) + '</td>' +
+      return '<tr>' + (bulk ? '<td>' + (e.status === 'Open' ? '<input type="checkbox" class="escsel" data-id="' + esc(e.id) + '"' + (ESC_SEL.has(e.id) ? ' checked' : '') + '>' : '') + '</td>' : '') + '<td><b>' + esc(e.no) + '</b></td><td class="nowrap">' + fmtDT(e.raised_at) + '</td><td>' + esc(e.src) + '</td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.party) + '</td><td>' + esc(e.doer) + '</td>' +
         '<td class="nowrap">' + fmtDT(e.planned) + '</td><td class="num late-txt">' + (dl ? fmtDelay(dl) : '') + '</td><td class="num' + (e.status === 'Open' && e.level === 1 && escCanUp(e) ? ' late-txt' : '') + '">' + (e.status === 'Open' ? days : '') + '</td>' +
         '<td><span class="st ' + (e.status !== 'Open' ? 'Done' : e.level === 2 ? 'Late' : 'Pending') + '">' + (e.level === 2 ? 'Level 2' : 'Ticket') + '</span></td><td>' + (t ? esc(t.status) : 'Closed') + '</td><td>' + esc(escLastRemark(e)) + '</td><td>' + esc(e.l2_by || '') + '</td>' +
         (full ? '<td>' + esc(e.status) + '</td><td>' + esc(e.result || '') + (e.resolution ? ' — ' + esc(e.resolution) : '') + '</td>' : '') +
@@ -217,17 +220,83 @@ ACTIONS['task-hold'] = el => {
   if (holdOf(t.key)) { flash('Already on hold.', 'err'); return; }
   formDialog('Hold · ' + t.task + (t.ref ? ' · ' + t.ref : ''), [{ k: 'r', l: 'Why on hold', type: 'textarea', req: true }], 'Hold', v => {
     // held after the plan: the hold counts from the planned time, so the task shows no delay for it
-    const from = t.planned && new Date() > t.planned ? t.planned : new Date();
-    Store.put('task_holds', { id: uid(), key: t.key, task: t.task, ref: t.ref || '', party: t.party || '', doer: t.doer || '', planned: t.planned ? t.planned.toISOString() : '', from: from.toISOString(), to: '', by: ME.name, at: nowIso(), reason: v.r.trim() });
-    const e = Store.all('escalations').find(x => x.key === t.key && x.status === 'Open'); if (e) { escLog(e, 'Task on hold — ' + v.r.trim()); Store.put('escalations', e); }
-    AT_CACHE.t = 0; audit('task.hold', t.task + (t.ref ? ' · ' + t.ref : ''), (t.doer || '') + ' — ' + v.r.trim()); route(); return '';
+    holdPut(t, v.r.trim()); AT_CACHE.t = 0; route(); return '';
   });
 };
-ACTIONS['task-unhold'] = el => {
-  if (!escMayUp()) return; const h = holdOf(el.dataset.key); if (!h) return;
+// put one task on hold (held after the plan: the hold counts from the planned time, so the task shows no delay for it)
+function holdPut(t, why) {
+  const from = t.planned && new Date() > t.planned ? t.planned : new Date();
+  Store.put('task_holds', { id: uid(), key: t.key, task: t.task, ref: t.ref || '', party: t.party || '', doer: t.doer || '', planned: t.planned ? t.planned.toISOString() : '', from: from.toISOString(), to: '', by: ME.name, at: nowIso(), reason: why });
+  const e = Store.all('escalations').find(x => x.key === t.key && x.status === 'Open'); if (e) { escLog(e, 'Task on hold — ' + why); Store.put('escalations', e); }
+  audit('task.hold', t.task + (t.ref ? ' · ' + t.ref : ''), (t.doer || '') + ' — ' + why);
+}
+function holdRelease(h) {
   h.to = nowIso(); h.released_by = ME.name; Store.put('task_holds', h);
   const e = Store.all('escalations').find(x => x.key === h.key && x.status === 'Open'); if (e) { escLog(e, 'Hold released'); Store.put('escalations', e); }
-  AT_CACHE.t = 0; audit('task.unhold', h.task + (h.ref ? ' · ' + h.ref : ''), h.doer || ''); route();
+  audit('task.unhold', h.task + (h.ref ? ' · ' + h.ref : ''), h.doer || '');
+}
+ACTIONS['task-unhold'] = el => {
+  if (!escMayUp()) return; const h = holdOf(el.dataset.key); if (!h) return;
+  holdRelease(h); AT_CACHE.t = 0; route();
+};
+
+/* ---------- bulk (PC / Super Admin): tick tickets or tasks, then Remark / Hold / Release hold / Escalate in one go ---------- */
+const ESC_SEL = new Set(), PCT_SEL = new Set();
+function bulkBar(kind, n, ops) {
+  return '<div class="toolbar bulkbar"><span class="small">Selected: <b data-bulkn="' + kind + '">' + n + '</b></span>' +
+    ops.map(([op, l]) => '<button class="btn sm' + (op === 'up' ? ' danger' : '') + '" data-act="' + kind + '-bulk" data-op="' + op + '">' + l + '</button>').join(' ') +
+    ' <button class="btn sm" data-act="' + kind + '-bulk" data-op="clear">Clear</button><span class="muted small">Tick rows in the table, then pick an action.</span></div>';
+}
+const escUpFrom = e => fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000)));
+document.addEventListener('change', ev => {
+  const t = ev.target; if (!t || !t.classList) return;
+  const kinds = { escsel: ['esc', ESC_SEL, 'id'], pctsel: ['pct', PCT_SEL, 'key'] };
+  for (const cls in kinds) {
+    const [kind, set, attr] = kinds[cls];
+    if (t.classList.contains(cls)) { const v = t.dataset[attr]; if (t.checked) set.add(v); else set.delete(v); }
+    else if (t.classList.contains(cls + '-all')) { const tb = t.closest('table'); tb && tb.querySelectorAll('.' + cls).forEach(c => { c.checked = t.checked; const v = c.dataset[attr]; if (t.checked) set.add(v); else set.delete(v); }); }
+    else continue;
+    document.querySelectorAll('[data-bulkn="' + kind + '"]').forEach(b => { b.textContent = set.size; });
+  }
+});
+// hold / release a list of tasks; returns [done, skipped]
+function bulkHold(tasks, why) { let n = 0, sk = 0; tasks.forEach(t => { if (!t || t.done || holdOf(t.key)) { sk++; return; } holdPut(t, why); n++; }); AT_CACHE.t = 0; return [n, sk]; }
+function bulkUnhold(keys) { let n = 0, sk = 0; keys.forEach(k => { const h = holdOf(k); if (!h) { sk++; return; } holdRelease(h); n++; }); AT_CACHE.t = 0; return [n, sk]; }
+const bulkMsg = (n, sk, what, why) => flash(n + ' ' + what + (sk ? ' · ' + sk + ' skipped' + (why ? ' (' + why + ')' : '') : ''), n ? 'ok' : 'err');
+ACTIONS['esc-bulk'] = el => {
+  const op = el.dataset.op;
+  if (op === 'clear') { ESC_SEL.clear(); route(); return; }
+  if (!escMayUp()) { flash('Only the PC or the Super Admin can do this.', 'err'); return; }
+  const sel = Array.from(ESC_SEL).map(id => Store.get('escalations', id)).filter(e => e && e.status === 'Open');
+  if (!sel.length) { flash('Tick one or more tickets first.', 'err'); return; }
+  const byKey = new Map(allTasks().map(t => [t.key, t]));
+  if (op === 'remark') return formDialog('Remark on ' + sel.length + ' ticket(s)', [{ k: 'r', l: 'Remark', type: 'textarea', req: true }], 'Save', v => {
+    const r = v.r.trim(); sel.forEach(e => { e.remarks = (e.remarks || []).concat([{ at: nowIso(), by: ME.name, text: r }]); escLog(e, 'Remark — ' + r); Store.put('escalations', e); });
+    audit('escalation.remark', sel.length + ' ticket(s): ' + sel.map(e => e.no).join(', '), r); ESC_SEL.clear(); route(); bulkMsg(sel.length, 0, 'ticket(s) got the remark'); return '';
+  });
+  if (op === 'hold') return formDialog('Hold ' + sel.length + ' task(s)', [{ k: 'r', l: 'Why on hold', type: 'textarea', req: true }], 'Hold', v => {
+    const [n, sk] = bulkHold(sel.map(e => byKey.get(e.key)), v.r.trim()); ESC_SEL.clear(); route(); bulkMsg(n, sk, 'task(s) put on hold', 'already on hold or done'); return '';
+  });
+  if (op === 'unhold') { const [n, sk] = bulkUnhold(sel.map(e => e.key)); ESC_SEL.clear(); route(); bulkMsg(n, sk, 'hold(s) released', 'not on hold'); return; }
+  if (op === 'up') {
+    const ok = sel.filter(escCanUp), no = sel.filter(e => !escCanUp(e));
+    if (!ok.length) { flash('None of the ticked tickets can be escalated yet. ' + no.map(e => e.no + ' from ' + (e.level === 2 ? '(already Level 2)' : escUpFrom(e))).slice(0, 5).join(', '), 'err'); return; }
+    return formDialog('Escalate ' + ok.length + ' ticket(s) to Level 2' + (no.length ? ' · ' + no.length + ' not yet allowed, left as they are' : ''), [{ k: 'r', l: 'Why', type: 'textarea', req: true }], 'Escalate', v => {
+      const r = v.r.trim(); ok.forEach(e => { e.level = 2; e.l2_at = nowIso(); e.l2_by = ME.name; e.l2_why = r; escLog(e, 'Level 2 — escalated by ' + ME.name + ': ' + r); Store.put('escalations', e); });
+      audit('escalation.level2', ok.length + ' ticket(s): ' + ok.map(e => e.no).join(', '), r); ESC_SEL.clear(); route(); bulkMsg(ok.length, no.length, 'ticket(s) escalated', 'not yet allowed'); return '';
+    });
+  }
+};
+ACTIONS['pct-bulk'] = el => {
+  const op = el.dataset.op;
+  if (op === 'clear') { PCT_SEL.clear(); route(); return; }
+  if (!escMayUp()) { flash('Only the PC or the Super Admin can do this.', 'err'); return; }
+  const keys = Array.from(PCT_SEL); if (!keys.length) { flash('Tick one or more tasks first.', 'err'); return; }
+  if (op === 'unhold') { const [n, sk] = bulkUnhold(keys); PCT_SEL.clear(); route(); bulkMsg(n, sk, 'hold(s) released', 'not on hold'); return; }
+  if (op === 'hold') { const byKey = new Map(allTasks().map(t => [t.key, t]));
+    return formDialog('Hold ' + keys.length + ' task(s)', [{ k: 'r', l: 'Why on hold', type: 'textarea', req: true }], 'Hold', v => {
+      const [n, sk] = bulkHold(keys.map(k => byKey.get(k)), v.r.trim()); PCT_SEL.clear(); route(); bulkMsg(n, sk, 'task(s) put on hold', 'already on hold or done'); return '';
+    }); }
 };
 
 /* ================= scorecard (old MIS formula) ================= */
@@ -360,7 +429,7 @@ VIEWS.pcdesk = {
     let h = '<div class="toolbar">' + seg('pcdTab', [{ v: 'tickets', l: 'Tickets · ' + open.filter(e => e.level === 1).length }, { v: 'tasks', l: 'All tasks' }, { v: 'holds', l: 'On hold · ' + holds.filter(x => !x.to).length }, { v: 'team', l: 'Team' }], PCD_UI.tab) + '</div>';
     if (PCD_UI.tab === 'tickets') {
       const rows = open.filter(e => PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : e.level === 1).sort((a, b) => escAgeDays(b) - escAgeDays(a));
-      h += '<div class="toolbar">' + seg('pcdF', [{ v: 'open', l: 'Open tickets' }, { v: 'ready', l: 'Can escalate · ' + nReady }, { v: 'l2', l: 'Level 2 · ' + nL2 }], PCD_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>' + escTable(rows, false);
+      h += '<div class="toolbar">' + seg('pcdF', [{ v: 'open', l: 'Open tickets' }, { v: 'ready', l: 'Can escalate · ' + nReady }, { v: 'l2', l: 'Level 2 · ' + nL2 }], PCD_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>' + escTable(rows, false, true);
     } else if (PCD_UI.tab === 'tasks') {
       const all = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
       const escBy = new Map(open.map(e => [e.key, e]));
@@ -369,12 +438,13 @@ VIEWS.pcdesk = {
       const n = st => all.filter(t => t.status === st && (!PCD_UI.who || norm(t.doer) === norm(PCD_UI.who))).length;
       h += '<div class="toolbar">' + seg('pcdSt', ['Delayed', 'Pending', 'Upcoming', 'On hold'].map(x => ({ v: x, l: x + ' · ' + n(x) })).concat([{ v: '', l: 'All open' }]), PCD_UI.st) +
         '<select id="pcdWho">' + doerOpts(doers, PCD_UI.who, 'All doers') + '</select><span class="muted small">' + rows.length + ' task(s)</span></div>' +
-        '<div class="tbl-wrap"><table class="bomflat"><tr><th>Doer</th><th>Department</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
+        bulkBar('pct', PCT_SEL.size, [['hold', 'Hold'], ['unhold', 'Release hold']]) +
+        '<div class="tbl-wrap"><table class="bomflat"><tr><th><input type="checkbox" class="pctsel-all" title="Select all"></th><th>Doer</th><th>Department</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
         (rows.length ? rows.slice(0, 500).map(t => { const e = escBy.get(t.key);
-          return '<tr><td><b>' + esc(t.doer) + '</b></td><td>' + esc(t.dept) + '</td><td>' + esc(t.src) + '</td><td>' + esc(t.proc || '') + '</td><td>' + esc(t.task) + '</td><td>' + esc(t.ref) + '</td><td>' + esc(t.party) + '</td><td class="nowrap">' + fmtDT(t.planned) + '</td>' +
+          return '<tr><td><input type="checkbox" class="pctsel" data-key="' + esc(t.key) + '"' + (PCT_SEL.has(t.key) ? ' checked' : '') + '></td><td><b>' + esc(t.doer) + '</b></td><td>' + esc(t.dept) + '</td><td>' + esc(t.src) + '</td><td>' + esc(t.proc || '') + '</td><td>' + esc(t.task) + '</td><td>' + esc(t.ref) + '</td><td>' + esc(t.party) + '</td><td class="nowrap">' + fmtDT(t.planned) + '</td>' +
             '<td><span class="st ' + (t.status === 'Delayed' ? 'Late' : t.status === 'On hold' ? 'Waiting' : t.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + esc(t.status) + '</span></td><td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td><td>' + (e ? esc(e.no) + (e.level === 2 ? ' · L2' : '') : '') + '</td>' +
             '<td class="nowrap">' + (t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(t.key) + '">Release hold</button>' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(t.key) + '">Hold</button>') + ' <a class="small" href="' + esc(t.link) + '">Open</a></td></tr>'; }).join('')
-          : '<tr><td colspan="12" class="empty">No tasks</td></tr>') + '</table></div>';
+          : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div>';
     } else if (PCD_UI.tab === 'holds') {
       const cal = calInfo(); const wm = (a, b) => { try { return cal.workMinutesBetween(a, b); } catch (x) { return 0; } };
       h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th>Held from</th><th>Held by</th><th>Reason</th><th>Released</th><th>Released by</th><th class="num">Hold time</th><th></th></tr>' +
@@ -402,7 +472,7 @@ VIEWS.escalations = {
       const rows = list.filter(e => ESC_UI.f === 'all' || (ESC_UI.f === 'open' ? e.status === 'Open' : ESC_UI.f === 'l1' ? e.status === 'Open' && e.level === 1 : ESC_UI.f === 'l2' ? e.status === 'Open' && e.level === 2 : e.status === 'Resolved'));
       const n = f => list.filter(e => f === 'l1' ? e.status === 'Open' && e.level === 1 : e.status === 'Open' && e.level === 2).length;
       h += '<div class="toolbar">' + seg('escF', [{ v: 'open', l: 'Open' }, { v: 'l1', l: 'Tickets · ' + n('l1') }, { v: 'l2', l: 'Level 2 · ' + n('l2') }, { v: 'done', l: 'Resolved' }, { v: 'all', l: 'All' }], ESC_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>';
-      h += escTable(rows, true);
+      h += escTable(rows, true, true);
     }
     setMain(h);
     onSeg(e => { const s = e.target.dataset.seg; if (s === 'escTab') ESC_UI.tab = e.detail; if (s === 'escF') ESC_UI.f = e.detail; VIEWS.escalations.render(); });
