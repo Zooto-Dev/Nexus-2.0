@@ -241,12 +241,16 @@ function scoreRows(from, to, rowsIn, withDemo) {
     if (t.done) { s.completed++; t.late ? s.late++ : s.onTime++; const mk = ymdOf(when(t)).slice(0, 7); const x = s.monthly[mk] || (s.monthly[mk] = { ok: 0, n: 0 }); x.n++; if (!t.late) x.ok++; }
     else t.late ? s.overdue++ : s.pending++;
   });
-  const list = Object.values(m); const maxT = list.reduce((a, r) => Math.max(a, r.total), 0); const W = scoreW(); const ws = (W.completion + W.onTime + W.volume + W.consistency) || 1;
+  const list = Object.values(m); const W = scoreW();
+  // Volume compares a person only with their own group (settings.score_vol_by: 'dept' default, 'desig' = department + designation, 'all' = whole company)
+  const vby = settings().score_vol_by || 'dept'; const uOf = d => userOfDoer(d) || {};
+  const grp = r => vby === 'all' ? '*' : vby === 'desig' ? norm((uOf(r.doer).department || r.dept || '') + '|' + (uOf(r.doer).designation || '')) : norm(uOf(r.doer).department || r.dept || '');
+  const maxBy = {}; list.forEach(r => { const g = grp(r); maxBy[g] = Math.max(maxBy[g] || 0, r.total); }); const ws = (W.completion + W.onTime + W.volume + W.consistency) || 1;
   const esc = Store.all('escalations');
   list.forEach(r => {
     r.completionPct = r.total ? r.completed * 100 / r.total : 0;
     r.onTimePct = r.completed ? r.onTime * 100 / r.completed : 0;
-    r.volumePct = maxT ? Math.min(100, r.total * 100 / maxT) : 0;
+    const maxT = maxBy[grp(r)] || 0; r.volTop = maxT; r.volumePct = maxT ? Math.min(100, r.total * 100 / maxT) : 0;
     const mon = Object.values(r.monthly).filter(x => x.n).map(x => x.ok * 100 / x.n);
     if (mon.length >= 2) { const avg = mon.reduce((a, b) => a + b, 0) / mon.length; r.consistencyPct = Math.max(0, 100 - Math.sqrt(mon.reduce((a, b) => a + (b - avg) * (b - avg), 0) / mon.length)); }
     else r.consistencyPct = r.onTimePct;
