@@ -305,10 +305,10 @@ VIEWS.tasks = {
     const mine = d => set.has(norm(d || ''));
     const since = new Date(Date.now() - 30 * 86400000);
     const rows = allTasks().filter(t => mine(t.doer || t.owner) && !t.demo && !t.dup);
-    const kind = t => t.key.startsWith('fms|') ? 'fms' : t.key.startsWith('cl|') ? 'cl' : t.key.startsWith('pa|') ? 'pa' : 'other';
+    const kind = t => t.key.startsWith('fms|') ? 'fms' : t.key.startsWith('cl|') || t.key.startsWith('tk|') ? 'cl' : t.key.startsWith('pa|') ? 'pa' : 'other';
     const openOf = k => rows.filter(t => kind(t) === k && !t.done && t.status !== 'Upcoming' && t.status !== 'Waiting').length;
     const tickets = Store.all('escalations').filter(e => e.status === 'Open' && mine(e.doer));
-    const tabs = [{ v: 'fms', l: 'Order steps (FMS) · ' + openOf('fms') }, { v: 'cl', l: 'Checklist & delegated · ' + openOf('cl') }, { v: 'pa', l: 'Nexus work · ' + openOf('pa') }, { v: 'tk', l: 'Tickets · ' + tickets.length }, { v: 'sc', l: 'Score' }];
+    const tabs = [{ v: 'fms', l: 'Order steps (FMS) · ' + openOf('fms') }, { v: 'cl', l: 'Checklist, delegated & tickets · ' + openOf('cl') }, { v: 'pa', l: 'Nexus work · ' + openOf('pa') }, { v: 'tk', l: 'Tickets · ' + tickets.length }, { v: 'sc', l: 'Score' }];
     let h = '<div class="toolbar">' + seg('mtTab', tabs, MYT_UI.tab) +
       (sc.list.length > 1 ? '<select id="mtWho"><option value="' + esc(sc.me) + '"' + (norm(MYT_UI.who) === norm(sc.me) ? ' selected' : '') + '>Me (' + esc(sc.me || '-') + ')</option>' + (sc.label ? '<option value="*"' + (MYT_UI.who === '*' ? ' selected' : '') + '>' + esc(sc.label) + '</option>' : '') +
         sc.list.filter(d => norm(d) !== norm(sc.me)).map(d => '<option' + (norm(d) === norm(MYT_UI.who) ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select>' : '') + '</div>';

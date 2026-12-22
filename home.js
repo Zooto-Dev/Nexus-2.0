@@ -328,6 +328,32 @@ ACTIONS['home-ticket'] = () => {
   const sync = () => { const acc = ($('[data-fx="about"]', d) || {}).value === 'Access needed'; ['screen', 'level'].forEach(k => { const r = row(k); if (r) r.style.display = acc ? '' : 'none'; }); };
   const ab = $('[data-fx="about"]', d); if (ab) ab.addEventListener('change', sync); sync();
 };
+/* ---------- assign a ticket: to me or to someone in my team (Admin / Super Admin / PC: anyone) ----------
+   The assignee gets it as a task, due by the priority's TAT (settings.ticket_tat), and it counts in their MIS score. */
+const TKT_TAT_DEF = { Critical: { value: 4, unit: 'hours' }, High: { value: 1, unit: 'days' }, Normal: { value: 2, unit: 'days' }, Low: { value: 3, unit: 'days' } };
+const tktTat = pri => Object.assign({}, TKT_TAT_DEF, settings().ticket_tat || {})[pri || 'Normal'] || TKT_TAT_DEF.Normal;
+function tktAssignees() {
+  const me = String(ME.doer || '').toUpperCase();
+  if (isAdminRole() || (typeof isPcUser === 'function' && isPcUser())) return allDoers();
+  return [me].concat(typeof teamOf === 'function' ? teamOf(me) : []).filter(Boolean);
+}
+ACTIONS['tkt-assign'] = el => {
+  const t = Store.get('tickets', el.dataset.id); if (!t || t.status === 'Closed') return;
+  if (t.status === 'Pending approval') { flash('An access request is approved or rejected by the Super Admin.', 'err'); return; }
+  if (!can('tickets', 'edit')) { flash('You cannot assign tickets.', 'err'); return; }
+  const list = tktAssignees(); const me = String(ME.doer || '').toUpperCase();
+  formDialog(t.no + ' · Assign', [{ k: 'to', l: 'Assign to', type: 'select', options: list, value: t.assignee || me }], 'Assign', v => {
+    if (!v.to) return 'Pick a person';
+    const first = !t.due; const was = t.assignee || '';
+    t.assignee = v.to; t.assigned_by = ME.name; t.assigned_at = nowIso();
+    // the due time is set on the first assignment and stays, so moving a ticket does not reset its clock
+    if (first) { const cal = calInfo(); try { t.due = cal.addTat(new Date(), tktTat(t.priority)).toISOString(); } catch (e) { t.due = new Date(Date.now() + 2 * 86400000).toISOString(); } }
+    if (t.status === 'Open') t.status = 'In Progress';
+    t.comments = (t.comments || []).concat([{ at: nowIso(), by: ME.name, note: (was ? 'Re-assigned ' + was + ' → ' : 'Assigned to ') + v.to + (first ? ' · due ' + fmtDT(t.due) : '') }]);
+    Store.put('tickets', t); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
+    audit('ticket.assign', t.no, (was ? was + ' → ' : '') + v.to + ' · due ' + fmtDT(t.due)); route(); return '';
+  });
+};
 // Super Admin: approve → the person gets that access (Access › Person); reject → nothing changes
 ACTIONS['tkt-approve'] = el => {
   if (!isSuperAdmin()) { flash('Only the Super Admin approves access.', 'err'); return; }

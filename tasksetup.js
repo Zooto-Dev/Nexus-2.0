@@ -31,7 +31,8 @@ const TASK_PER_DOC = [
   { l: 'Delegated task', start: 'Task delegated', tat: 'Date given', doer: 'Picked when delegating' },
   { l: 'MOM action point', start: 'MOM saved', tat: 'Date given', doer: 'Picked in the MOM' },
   { l: 'CEO decision', start: 'Decision saved', tat: 'Target date', doer: 'Owner picked in the decision' },
-  { l: 'Checklist task', start: 'As scheduled', tat: 'As scheduled', doer: 'Set on each checklist task' }
+  { l: 'Checklist task', start: 'As scheduled', tat: 'As scheduled', doer: 'Set on each checklist task' },
+  { l: 'Raised ticket', start: 'Ticket assigned', tat: 'Critical 4 hours · High 1 day · Normal 2 days · Low 3 days', doer: 'Picked when assigning the ticket' }
 ];
 const TASK_DOC_KINDS = ['dsp_invoice', 'dsp_details', 'sample_approve', 'po_inw', 'ea', 'mom', 'decision'];
 // activities that have an automatic doer: picking a person makes it fixed; the setup person is the fallback otherwise

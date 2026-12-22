@@ -75,6 +75,11 @@ function allTasks(force) {
     push({ key: 'pa|' + r.k + '|' + r.ref, src: 'Nexus', proc: r.act, task: r.act + (r.amend ? ' — correction' + (r.amend_with ? ' by ' + r.amend_with : '') : ''), ref: r.ref, party: r.party || '', doer: owner || (r.actual ? doerOfName(r.by) : ''), owner, by: r.by || '',
       planned: r.planned, actual: r.actual || null, link: '#/' + (ACT_LINK[r.k] || 'planactual'), grp: paDef(r.k).grp, k: r.k });
   });
+  // tickets assigned to someone: a task of the assignee, due by the priority's TAT, done when closed
+  Store.all('tickets').filter(t => t.assignee && t.due && !t.demo).forEach(t => {
+    push({ key: 'tk|' + t.id, src: 'Ticket', proc: 'Ticket · ' + (typeof tktType === 'function' ? tktType(t) : (t.about || 'Other')), task: t.subject || t.no, ref: t.no, party: t.by || '', doer: String(t.assignee).toUpperCase(), owner: String(t.assignee).toUpperCase(),
+      planned: new Date(t.due), actual: t.status === 'Closed' && t.closed_at ? new Date(t.closed_at) : null, link: '#/tickets' });
+  });
   AT_CACHE = { t: Date.now(), rows: out };
   return out;
 }
