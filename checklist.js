@@ -272,7 +272,6 @@ VIEWS.checklist = {
   mod: 'checklist', render() {
     const all = can('tracker', 'edit') || isAdminRole();
     if (!all) CHK_UI.who = ME.doer || '';
-    if (!CHK_UI.from) { const d = new Date(); CHK_UI.from = ymdOf(new Date(d.getFullYear(), d.getMonth(), 1)); CHK_UI.to = ymdOf(new Date(Date.now() + 7 * CL_DAY)); }
     const tabs = [{ v: 'tasks', l: 'All Tasks' }].concat(clCanAdd() ? [{ v: 'new', l: 'New Task' }] : []).concat([{ v: 'list', l: 'Task List' }]);
     if (!tabs.some(x => x.v === CHK_UI.tab)) CHK_UI.tab = 'tasks';
     let h = '<div class="toolbar">' + seg('clTab', tabs, CHK_UI.tab) + '</div>';
@@ -295,14 +294,17 @@ VIEWS.checklist = {
   }
 };
 function clDoerList() { return Array.from(new Set(Store.all('users').filter(u => u.active !== false && u.doer).map(u => u.doer.toUpperCase()))).sort(); }
+// no date range box: the last 90 days and the coming 7 are listed; the Planned column's filter narrows it
+const clSpan = () => [ymdOf(new Date(Date.now() - 90 * CL_DAY)), ymdOf(new Date(Date.now() + 7 * CL_DAY))];
 function clTasksHtml(all) {
-  const rows = clRows(CHK_UI.from, CHK_UI.to, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).filter(r =>
+  const [cf, ct] = clSpan();
+  const rows = clRows(cf, ct, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).filter(r =>
     CHK_UI.st === 'all' || (CHK_UI.st === 'open' ? r.status === 'Overdue' || r.status === 'Pending' : r.status.toLowerCase() === CHK_UI.st));
   VIEWS.checklist.rows = rows;
-  const nNot = clRows(CHK_UI.from, CHK_UI.to, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).filter(r => r.kind === 'blocked' && !r.ok).length;
+  const nNot = clRows(cf, ct, t => !CHK_UI.who || norm(t.doer) === norm(CHK_UI.who)).filter(r => r.kind === 'blocked' && !r.ok).length;
   let h = '<div class="toolbar">' + seg('clSt', [{ v: 'open', l: 'Open' }, { v: 'overdue', l: 'Overdue' }, { v: 'upcoming', l: 'Upcoming' }, { v: 'not done', l: 'Not done' + (nNot ? ' (' + nNot + ')' : '') }, { v: 'excused', l: 'Excused' }, { v: 'done', l: 'Done' }, { v: 'all', l: 'All' }], CHK_UI.st) +
     (all ? '<select id="clWho">' + doerOpts(clDoerList(), CHK_UI.who, 'All doers') + '</select>' : '') +
-    '<input id="clFrom" type="date" value="' + esc(CHK_UI.from) + '"><input id="clTo" type="date" value="' + esc(CHK_UI.to) + '"><span class="muted small">' + rows.length + ' task(s)</span><span class="grow"></span><button class="btn" data-act="cl-csv">Export CSV</button></div>';
+    '<span class="muted small">' + rows.length + ' task(s)</span><span class="grow"></span><button class="btn" data-act="cl-csv">Export CSV</button></div>';
   h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Type</th><th>Name</th><th>Department</th><th>Frequency</th><th>Task</th><th>Planned</th><th>Actual</th><th class="num">Time Delay</th><th>Status</th><th>Done By</th><th>Remark</th><th>Photo</th><th></th></tr>' +
     (rows.length ? rows.map(r => '<tr><td>' + esc(r.type) + '</td><td>' + esc(r.doer) + '</td><td>' + esc(r.dept) + '</td><td>' + esc(r.freq) + '</td><td>' + esc(r.task) + taskExtraHtml(r.t.id) + '</td><td class="nowrap">' + fmtDT(r.planned) + '</td><td class="nowrap">' + (r.actual ? fmtDT(r.actual) : '') + '</td>' +
       '<td class="num' + (r.delay ? ' late-txt' : '') + '">' + (r.delay ? fmtDelay(r.delay) : r.actual ? 'No Delay' : '') + '</td><td><span class="st ' + (r.status === 'Done' ? 'Done' : r.status === 'Overdue' || r.status === 'Not done' ? 'Late' : r.status === 'Excused' ? 'Cancelled' : r.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + r.status + '</span>' + (r.kind === 'blocked' && r.ok ? '<div class="small muted">accepted by ' + esc(r.ok_by) + '</div>' : '') + '</td><td>' + esc(r.by) + '</td><td>' + esc(r.remark) + '</td>' +
