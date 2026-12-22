@@ -1,7 +1,7 @@
 /* Nexus 2.0 → Payroll ESS "My KRA": each employee's work in Nexus, pushed through nx-hr (action kra_push)
    into the Payroll table nexus_work. The employee portal shows only the employee's own row (ess_get_nexus_work).
-   What goes across, per employee code: responsibilities (FMS steps, Nexus activities, auto tasks, recurring
-   checklists in their name, with condition and TAT), current tasks (open list + counts) and the MIS score.
+   What goes across, per employee code: the kinds of work in their name, each once — FMS steps, Nexus activities,
+   auto tasks, recurring checklists (with condition and TAT) and any other kind of task they get. No counts or dates.
    Nothing is read from Payroll. An Admin session pushes everyone; any other session only its own row. */
 'use strict';
 
@@ -50,19 +50,23 @@ function kraResp(doer) {
   Store.all('checklist').filter(t => t.active !== false && !t.auto && norm(t.doer) === norm(doer) && t.freq && t.freq !== 'Once').forEach(t => add('Checklist', t.title, t.freq + (t.freq === 'Weekly' && t.wday != null ? ' · ' + (['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][num(t.wday)] || '') : ''), ''));
   return out;
 }
-// the whole snapshot of one person
-function kraSnap(u, sc, maxT) {
-  const doer = String(u.doer).toUpperCase(); const since = new Date(Date.now() - 30 * 86400000);
-  const ts = allTasks().filter(t => norm(t.doer || t.owner) === norm(doer) && !t.demo && !t.dup);
-  const open = ts.filter(t => !t.done && t.planned);
-  const r = sc.find(x => norm(x.doer) === norm(doer));
-  const f = x => Math.round((x || 0) * 10) / 10;
-  return {
-    name: u.name || doer, doer, at: nowIso(), resp: kraResp(doer),
-    counts: { delayed: open.filter(t => t.status === 'Delayed').length, today: open.filter(t => t.status === 'Pending').length, upcoming: open.filter(t => t.status === 'Upcoming').length, hold: open.filter(t => t.status === 'On hold').length, done30: ts.filter(t => t.done && t.actual >= since).length },
-    tasks: open.sort((a, b) => (b.delay - a.delay) || (a.planned - b.planned)).slice(0, 40).map(t => ({ task: t.task, process: t.proc || '', ref: t.ref || '', party: t.party || '', planned: t.planned.toISOString(), status: t.status, delay: t.delay || 0, delay_txt: t.delay ? fmtDelay(t.delay) : '' })),
-    score: r ? { total: r.total, done: r.completed, on_time: r.onTime, late: r.late, overdue: r.overdue, pending: r.pending, completion: f(r.completionPct), on_time_pct: f(r.onTimePct), volume: f(r.volumePct), consistency: f(r.consistencyPct), score: r.score, top_total: maxT } : null
-  };
+// the snapshot of one person: every kind of work in their name, each ONCE (no counts, dates or scores).
+// Set work (flows, setup, checklists) plus any other kind of task they actually get (e.g. Material Inwarding for the POs they raise).
+function kraSnap(u) {
+  const doer = String(u.doer).toUpperCase(); const by = new Map();
+  const put = (task, area, when, tat) => { const k = norm(task); if (!k) return; const r = by.get(k) || { task, areas: [], when: [], tat: tat || '' };
+    // a set flow name wins over the plain source label of a live task
+    if (!r.areas.some(a => a === area || a.startsWith(area + ' · '))) r.areas.push(area);
+    if (when && when !== 'Always' && !r.when.includes(when)) r.when.push(when); if (!r.tat && tat) r.tat = tat; by.set(k, r); };
+  kraResp(doer).forEach(r => put(r.task, r.area, r.when, r.tat));
+  allTasks().filter(t => norm(t.doer || t.owner) === norm(doer) && !t.demo && !t.dup).forEach(t => {
+    const once = t.key.startsWith('cl|') && (t.proc || '') === (t.task || '') && !t.ref;   // a one-off delegated task: not a standing kind of work
+    if (once) return;
+    if (by.has(norm(t.proc || t.task))) return;   // already listed from what is set in their name
+    put(t.proc || t.task, t.key.startsWith('fms|') ? 'FMS' : t.key.startsWith('pa|') ? 'Nexus' : 'Task', '', t.k && paDef(t.k) ? kraTat(paTat(t.k)) : '');
+  });
+  const work = Array.from(by.values()).map(r => ({ task: r.task, area: r.areas.join(', '), when: r.when.join(' / '), tat: r.tat })).sort((a, b) => a.area.localeCompare(b.area) || a.task.localeCompare(b.task));
+  return { name: u.name || doer, doer, at: nowIso(), work };
 }
 async function kraSync(force) {
   if (KRA_BUSY || typeof DEMO === 'undefined' || DEMO || !CLOUD || !SB || !ME || !Store.all('users').length) return;
@@ -72,10 +76,9 @@ async function kraSync(force) {
     const admin = isAdminRole();
     const us = Store.all('users').filter(u => u.active !== false && u.doer && u.emp_code && (admin || u.id === ME.id));
     if (!us.length) return;
-    const range = sxRange('all'); const sc = scoreRows(range[0], range[1]); const maxT = sc.reduce((a, x) => Math.max(a, x.total), 0);
     let last = {}; try { last = JSON.parse(localStorage.getItem('nx_kra_sent') || '{}'); } catch (e) { last = {}; }
     const rows = [];
-    us.forEach(u => { const data = kraSnap(u, sc, maxT); const sig = escHash(JSON.stringify(Object.assign({}, data, { at: '' }))); const code = String(u.emp_code).trim().toUpperCase();
+    us.forEach(u => { const data = kraSnap(u); const sig = escHash(JSON.stringify(Object.assign({}, data, { at: '' }))); const code = String(u.emp_code).trim().toUpperCase();
       if (force || last[code] !== sig || Date.now() - (last[code + '@'] || 0) > 6 * 3600000) rows.push({ code, data, sig }); });
     for (let i = 0; i < rows.length; i += 100) {
       const part = rows.slice(i, i + 100);
