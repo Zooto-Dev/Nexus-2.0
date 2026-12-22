@@ -301,33 +301,33 @@ function tktSave(o) {
   flash(esc(t.no) + ' raised — it shows in Operations › Raise Ticket and in My requests.');
   route(); return '';
 }
-// step 1: what is it about; step 2: the fields of that type. Access → the screen and the level, approved by the Super Admin.
+// one form, as before; "Access needed" shows two more fields (which screen, what access) and goes to the Super Admin
 ACTIONS['home-ticket'] = () => {
-  formDialog('Raise Ticket', [{ k: 'about', l: 'What is it about?', type: 'select', options: [''].concat(TKT_ABOUT), req: true }], 'Next', v => {
-    setTimeout(() => v.about === 'Access needed' ? tktAccessDialog() : tktGeneralDialog(v.about), 0); return '';
-  });
-};
-function tktAccessDialog() {
   const sc = tktScreens(); const labels = sc.map(x => x.l);
-  formDialog('Raise Ticket · Access needed', [
-    { k: 'screen', l: 'Which screen / data', type: 'select', options: [''].concat(labels), req: true },
-    { k: 'level', l: 'What access', type: 'select', options: TKT_LEVELS.map(x => x[1]), req: true },
-    { k: 'why', l: 'Why do you need it', type: 'textarea', req: true }], 'Send for approval', v => {
-    const s = sc.find(x => x.l === v.screen); if (!s) return 'Pick the screen';
-    const lv = (TKT_LEVELS.find(x => x[1] === v.level) || TKT_LEVELS[0])[0];
-    const have = accessFor(ME, s.v, screenMod(s.v)).lv;
-    if (lvlOk(have, lv)) return 'You already have ' + (have === 'edit' ? 'view and edit' : 'view') + ' access to this screen.';
-    return tktSave({ about: 'Access needed', dept: 'Operations', subject: 'Access: ' + s.l + ' (' + v.level + ')', detail: v.why.trim(),
-      access: { v: s.v, l: s.l, level: lv, uid: ME.id }, assignee: 'SUPER ADMIN', status: 'Pending approval' });
+  formDialog('Raise Ticket', [{ k: 'about', l: 'Regarding', type: 'select', options: [''].concat(TKT_ABOUT), req: true },
+    { k: 'screen', l: 'Which screen / data', type: 'select', options: [''].concat(labels) },
+    { k: 'level', l: 'What access', type: 'select', options: [''].concat(TKT_LEVELS.map(x => x[1])) },
+    { k: 'dept', l: 'Department', type: 'select', options: [''].concat(TKT_DEPTS) },
+    { k: 'ref', l: 'Reference No (JC / PO / GRN …)' }, { k: 'sub', l: 'Subject' }, { k: 'det', l: 'Detail', type: 'textarea' },
+    { k: 'pri', l: 'Priority', type: 'select', options: ['Normal', 'Low', 'High', 'Critical'] }], 'Raise', v => {
+    if (v.about === 'Access needed') {
+      const s = sc.find(x => x.l === v.screen); if (!s) return 'Pick the screen you need.';
+      if (!v.level) return 'Pick what access you need.';
+      const lv = (TKT_LEVELS.find(x => x[1] === v.level) || TKT_LEVELS[0])[0];
+      const have = accessFor(ME, s.v, screenMod(s.v)).lv;
+      if (lvlOk(have, lv)) return 'You already have ' + (have === 'edit' ? 'view and edit' : 'view') + ' access to this screen.';
+      return tktSave({ about: 'Access needed', dept: v.dept || 'Operations', ref: v.ref.toUpperCase(), priority: v.pri || 'Normal', subject: v.sub || ('Access: ' + s.l + ' (' + v.level + ')'), detail: v.det,
+        access: { v: s.v, l: s.l, level: lv, uid: ME.id }, assignee: 'SUPER ADMIN', status: 'Pending approval' });
+    }
+    if (!v.dept) return 'Department is required.'; if (!v.sub) return 'Subject is required.';
+    return tktSave({ about: v.about, dept: v.dept, ref: v.ref.toUpperCase(), priority: v.pri || 'Normal', subject: v.sub, detail: v.det });
   });
-}
-function tktGeneralDialog(about) {
-  formDialog('Raise Ticket · ' + about, [
-    { k: 'dept', l: 'Department', type: 'select', options: [''].concat(TKT_DEPTS), req: true },
-    { k: 'ref', l: 'Reference No (JC / PO / GRN …)' }, { k: 'sub', l: 'Subject', req: true }, { k: 'det', l: 'Detail', type: 'textarea' },
-    { k: 'pri', l: 'Priority', type: 'select', options: ['Normal', 'Low', 'High', 'Critical'] }], 'Raise', v =>
-    tktSave({ about, dept: v.dept, ref: v.ref.toUpperCase(), priority: v.pri || 'Normal', subject: v.sub, detail: v.det }));
-}
+  // the two access fields show only for "Access needed"
+  const d = $('#fxDlg') || document.querySelector('.dlg-back:last-of-type'); if (!d) return;
+  const row = k => { const el = $('[data-fx="' + k + '"]', d); return el ? el.closest('tr') : null; };
+  const sync = () => { const acc = ($('[data-fx="about"]', d) || {}).value === 'Access needed'; ['screen', 'level'].forEach(k => { const r = row(k); if (r) r.style.display = acc ? '' : 'none'; }); };
+  const ab = $('[data-fx="about"]', d); if (ab) ab.addEventListener('change', sync); sync();
+};
 // Super Admin: approve → the person gets that access (Access › Person); reject → nothing changes
 ACTIONS['tkt-approve'] = el => {
   if (!isSuperAdmin()) { flash('Only the Super Admin approves access.', 'err'); return; }
