@@ -517,7 +517,7 @@ function saHomeHtml(names) {
   const delayed = tasks.filter(t => !t.done && !t.demo && !t.dup && t.status === 'Delayed' && t.doer !== 'SYSTEM');
   const tab = SA_TABS.some(t => t.v === SX_UI.tab) ? SX_UI.tab : 'apr';
   let exN = 0; try { exN = excessPurchaseRows().length + excessIssueRows().length; } catch (e) { }
-  const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN, esc: l2.length + l1mine, exc: exN, dly: delayed.length });
+  const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length + l1mine, exc: exN, dly: delayed.length });
   let h = h0;
 
   const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="nofilter nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
@@ -540,6 +540,9 @@ function saHomeHtml(names) {
     h += saCard({ title: 'Price approvals', n: prq.length, ico: 'tag', link: '#/priceapproval', empty: 'No price waiting for approval', note: 'An approved price goes straight into every BOM that uses the item.',
       sub: prq.length ? '<button class="btn sm primary" data-act="pr-sel" disabled>Approve selected (0)</button> <button class="btn sm" data-act="pr-sel-no" disabled>Reject selected</button> <button class="btn sm" data-act="pr-all" data-confirm="Approve all ' + prq.length + '?">Approve all (' + prq.length + ')</button>' : '', body:
       tbl('sa_price', ['<input type="checkbox" id="prAllCk" title="Select all">', 'Photo', 'Item', 'Current ₹', 'New ₹', 'Type', 'Asked by', 'Since', ''], prq.map(x => '<tr><td><input type="checkbox" data-prck="' + esc(x.id) + '"></td><td>' + photoThumb((matBy(x.material) || {}).photo) + '</td><td><b>' + esc(x.material) + '</b> <span class="muted">' + esc((matBy(x.material) || {}).name || '') + '</span></td><td class="num">' + (num(x.old_price) ? money(x.old_price) : '—') + '</td><td class="num"><b>' + money(x.new_price) + '</b></td><td>' + prType(x) + '</td><td>' + esc(x.by) + '</td><td class="nowrap">' + fmtDT(x.at) + '</td><td class="nowrap"><button class="btn sm primary" data-act="pr-ok" data-id="' + esc(x.id) + '">Approve</button><button class="btn sm" data-act="pr-no" data-id="' + esc(x.id) + '" data-confirm="Reject?">Reject</button></td></tr>'), 9) });
+    const accT = Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).sort((a, b) => (a.at || '') < (b.at || '') ? -1 : 1);
+    h += saCard({ title: 'Access requests', n: accT.length, ico: 'check', link: '#/tickets', linkText: 'Tickets', empty: 'No access request waiting', note: 'Approve and the person gets that access at once; reject and nothing changes.', body:
+      tbl('sa_access', ['Ticket', 'Person', 'Screen', 'Access', 'Why', 'Since', ''], accT.map(t => '<tr><td><b>' + esc(t.no) + '</b></td><td>' + esc(t.by) + '</td><td>' + esc(t.access.l) + '</td><td>' + (t.access.level === 'edit' ? 'View and edit' : 'View only') + '</td><td>' + esc(t.detail || '') + '</td><td class="nowrap">' + fmtDT(t.at) + '</td><td class="nowrap"><button class="btn sm primary" data-act="tkt-approve" data-id="' + esc(t.id) + '">Approve</button> <button class="btn sm danger" data-act="tkt-reject" data-id="' + esc(t.id) + '">Reject</button></td></tr>'), 7) });
     return h;
   }
 

@@ -2218,33 +2218,42 @@ function ticketEscalated(t) { return t.status !== 'Closed' && (t.priority === 'C
 const TKT_UI = { f: 'open', form: false };
 VIEWS.tickets = {
   mod: 'tickets', render() {
-    const edit = can('tickets', 'edit');
-    const rows = Store.all('tickets').slice().sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1).filter(t => TKT_UI.f === 'all' || (TKT_UI.f === 'open' ? t.status !== 'Closed' : TKT_UI.f === 'esc' ? ticketEscalated(t) : t.status === 'Closed'));
-    let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'open', l: 'Open' }, { v: 'esc', l: 'Escalated' }, { v: 'closed', l: 'Closed' }, { v: 'all', l: 'All' }], TKT_UI.f) + '<span class="grow"></span>' + (edit ? newBtn('Raise ticket', 'tkt-new') : '') + '</div>';
-    if (TKT_UI.form && edit) h += '<div class="panel" style="margin-bottom:12px"><div class="row"><label style="flex:2">Subject *<input id="ntSub"></label><label>Department *' + seg('ntDept', ['Purchase', 'Merchant', 'Store', 'Development', 'Production', 'Accounts', 'Dispatch', 'IT'], '') + '</label></div>' +
-      '<div class="row" style="margin-top:8px"><label>Priority' + seg('ntPri', ['Low', 'Normal', 'High', 'Critical'], 'Normal') + '</label><label style="flex:1">Detail<input id="ntDet"></label><button class="btn primary" data-act="tkt-save">Raise</button><span id="ntMsg" class="small"></span></div></div>';
-    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Ticket</th><th>Regarding</th><th>Reference</th><th>Subject</th><th>Detail</th><th>Dept</th><th>Priority</th><th>Raised By</th><th>Age</th><th>Escalated</th><th>Status</th><th>Last Comment</th><th>Comment By</th>' + (edit ? '<th>Comment</th><th></th>' : '') + '</tr>' +
+    const edit = can('tickets', 'edit'); const sa = isSuperAdmin();
+    const all = Store.all('tickets').slice().sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
+    const nAcc = all.filter(t => t.status === 'Pending approval').length;
+    let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'open', l: 'Open' }, { v: 'acc', l: 'Access approval' + (nAcc ? ' · ' + nAcc : '') }, { v: 'esc', l: 'Escalated' }, { v: 'closed', l: 'Closed' }, { v: 'all', l: 'All' }, { v: 'stats', l: 'By person' }], TKT_UI.f) +
+      (TKT_UI.f !== 'stats' ? '<select id="tkType">' + selOpts(TKT_ABOUT, TKT_UI.type || '', 'All types') + '</select>' : '') + '<span class="grow"></span>' + (edit ? newBtn('Raise ticket', 'home-ticket') : '') + '</div>';
+    if (TKT_UI.f === 'stats') {
+      // who raises how many of which type
+      const by = {}; all.forEach(t => { const k = t.by || '—'; const r = by[k] || (by[k] = { by: k, n: 0 }); r.n++; r[tktType(t)] = (r[tktType(t)] || 0) + 1; });
+      const rows = Object.values(by).sort((a, b) => b.n - a.n || a.by.localeCompare(b.by));
+      const top = r => { let best = '', n = 0; TKT_ABOUT.forEach(k => { if ((r[k] || 0) > n) { n = r[k]; best = k; } }); return best; };
+      h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Raised by</th>' + TKT_ABOUT.map(k => '<th class="num">' + esc(k) + '</th>').join('') + '<th class="num">Total</th><th>Most raised</th></tr>' +
+        (rows.length ? rows.map(r => '<tr><td><b>' + esc(r.by) + '</b></td>' + TKT_ABOUT.map(k => '<td class="num">' + (r[k] || '') + '</td>').join('') + '<td class="num"><b>' + r.n + '</b></td><td>' + esc(top(r)) + '</td></tr>').join('') +
+          '<tr class="bomfirst"><td><b>Total</b></td>' + TKT_ABOUT.map(k => '<td class="num"><b>' + rows.reduce((a, r) => a + (r[k] || 0), 0) + '</b></td>').join('') + '<td class="num"><b>' + all.length + '</b></td><td></td></tr>'
+          : '<tr><td colspan="' + (TKT_ABOUT.length + 3) + '" class="empty">No tickets</td></tr>') + '</table></div>';
+      setMain(h);
+      onSeg(e => { if (e.target.dataset.seg === 'f') { TKT_UI.f = e.detail; VIEWS.tickets.render(); } });
+      return;
+    }
+    const rows = all.filter(t => (!TKT_UI.type || tktType(t) === TKT_UI.type) && (TKT_UI.f === 'all' || (TKT_UI.f === 'open' ? t.status !== 'Closed' : TKT_UI.f === 'acc' ? t.status === 'Pending approval' : TKT_UI.f === 'esc' ? ticketEscalated(t) : t.status === 'Closed')));
+    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Ticket</th><th>Type</th><th>Reference</th><th>Subject</th><th>Detail</th><th>Dept</th><th>Priority</th><th>Raised By</th><th>Age</th><th>Escalated</th><th>Status</th><th>Result</th><th>Last Comment</th><th>Comment By</th>' + (edit ? '<th>Comment</th><th></th>' : '') + '</tr>' +
       (rows.length ? rows.map(t => {
         const esc48 = ticketEscalated(t); const age = Math.floor((Date.now() - new Date(t.at)) / 3600000);
-        const last = (t.comments || []).slice(-1)[0];
-        return '<tr><td><b>' + esc(t.no) + '</b></td><td>' + esc(t.about || '') + '</td><td>' + esc(t.ref || '') + '</td><td>' + esc(t.subject) + '</td><td>' + esc(t.detail || '') + '</td><td>' + esc(t.dept) + '</td><td class="' + (t.priority === 'Critical' ? 'late-txt' : t.priority === 'High' ? '' : 'muted') + '">' + esc(t.priority) + '</td><td>' + esc(t.by) + '</td><td class="nowrap">' + (age < 48 ? age + 'h' : Math.floor(age / 24) + 'd') + '</td>' +
-          '<td>' + (esc48 ? '<span class="late-txt">Yes</span>' : '') + '</td><td><span class="st ' + (t.status === 'Closed' ? 'Done' : t.status === 'In Progress' ? 'Pending' : 'Late') + '">' + t.status + '</span></td><td>' + (last ? esc(last.note) : '') + '</td><td>' + (last ? esc(last.by) : '') + '</td>' +
-          (edit ? '<td>' + (t.status !== 'Closed' ? '<input data-tk-note style="width:140px">' : '') + '</td><td class="right">' + (t.status !== 'Closed' ? '<button class="btn sm" data-act="tkt-comment" data-id="' + esc(t.id) + '">Add</button> ' + (t.status === 'Open' ? '<button class="btn sm" data-act="tkt-status" data-id="' + esc(t.id) + '" data-s="In Progress">Start</button> ' : '') + '<button class="btn sm primary" data-act="tkt-status" data-id="' + esc(t.id) + '" data-s="Closed">Close</button>' : '') + '</td>' : '') + '</tr>';
-      }).join('') : '<tr><td colspan="15" class="empty">No tickets</td></tr>') + '</table></div>';
+        const last = (t.comments || []).slice(-1)[0]; const acc = !!t.access; const pend = t.status === 'Pending approval';
+        const acts = pend ? (sa ? '<button class="btn sm primary" data-act="tkt-approve" data-id="' + esc(t.id) + '">Approve</button> <button class="btn sm danger" data-act="tkt-reject" data-id="' + esc(t.id) + '">Reject</button>' : '<span class="muted small">With Super Admin</span>')
+          : t.status !== 'Closed' ? '<button class="btn sm" data-act="tkt-comment" data-id="' + esc(t.id) + '">Add</button> ' + (t.status === 'Open' ? '<button class="btn sm" data-act="tkt-status" data-id="' + esc(t.id) + '" data-s="In Progress">Start</button> ' : '') + '<button class="btn sm primary" data-act="tkt-status" data-id="' + esc(t.id) + '" data-s="Closed">Close</button>' : '';
+        return '<tr><td><b>' + esc(t.no) + '</b></td><td>' + esc(tktType(t)) + '</td><td>' + esc(t.ref || '') + '</td><td>' + esc(t.subject) + '</td><td>' + esc(t.detail || '') + '</td><td>' + esc(t.dept) + '</td><td class="' + (t.priority === 'Critical' ? 'late-txt' : t.priority === 'High' ? '' : 'muted') + '">' + esc(t.priority) + '</td><td>' + esc(t.by) + '</td><td class="nowrap">' + (age < 48 ? age + 'h' : Math.floor(age / 24) + 'd') + '</td>' +
+          '<td>' + (esc48 ? '<span class="late-txt">Yes</span>' : '') + '</td><td><span class="st ' + (t.status === 'Closed' ? 'Done' : t.status === 'In Progress' || pend ? 'Pending' : 'Late') + '">' + esc(t.status) + '</span></td><td' + (t.result === 'Rejected' ? ' class="late-txt"' : '') + '>' + esc(t.result || '') + '</td><td>' + (last ? esc(last.note) : '') + '</td><td>' + (last ? esc(last.by) : '') + '</td>' +
+          (edit ? '<td>' + (t.status !== 'Closed' && !pend ? '<input data-tk-note style="width:140px">' : '') + '</td><td class="right nowrap">' + (acc && !pend ? '' : acts) + '</td>' : '') + '</tr>';
+      }).join('') : '<tr><td colspan="16" class="empty">No tickets</td></tr>') + '</table></div>';
     setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'f') { TKT_UI.f = e.detail; VIEWS.tickets.render(); } });
+    const ty = $('#tkType'); if (ty) ty.addEventListener('change', () => { TKT_UI.type = ty.value; VIEWS.tickets.render(); });
   }
 };
-ACTIONS['tkt-new'] = () => { TKT_UI.form = !TKT_UI.form; VIEWS.tickets.render(); if (TKT_UI.form) $('#ntSub').focus(); };
-ACTIONS['tkt-save'] = () => {
-  if (!requirePerm('tickets', 'edit')) return;
-  const sub = $('#ntSub').value.trim(); const dept = segVal($('[data-seg="ntDept"]'));
-  if (!sub || !dept) { $('#ntMsg').innerHTML = '<span class="late-txt">Subject and department are required.</span>'; return; }
-  const t = Store.put('tickets', { id: uid(), no: nextNo('tickets', 'TKT'), at: nowIso(), by: ME.name, dept, priority: segVal($('[data-seg="ntPri"]')) || 'Normal', subject: sub, detail: $('#ntDet').value.trim(), status: 'Open', comments: [] });
-  audit('ticket.create', t.no, dept + ' · ' + sub); TKT_UI.form = false; flash(esc(t.no) + ' raised.'); VIEWS.tickets.render();
-};
 ACTIONS['tkt-comment'] = el => { const note = $('[data-tk-note]', el.closest('tr')).value.trim(); if (!note) return; const t = Store.get('tickets', el.dataset.id); t.comments = t.comments || []; t.comments.push({ at: nowIso(), by: ME.name, note }); Store.put('tickets', t); VIEWS.tickets.render(); };
-ACTIONS['tkt-status'] = el => { const t = Store.get('tickets', el.dataset.id); t.status = el.dataset.s; if (el.dataset.s === 'Closed') { t.closed_by = ME.name; t.closed_at = nowIso(); } Store.put('tickets', t); audit('ticket.' + el.dataset.s.toLowerCase().replace(' ', ''), t.no, ''); VIEWS.tickets.render(); };
+ACTIONS['tkt-status'] = el => { const t = Store.get('tickets', el.dataset.id); if (!t || t.status === 'Pending approval') return; t.status = el.dataset.s; if (el.dataset.s === 'Closed') { t.closed_by = ME.name; t.closed_at = nowIso(); } Store.put('tickets', t); audit('ticket.' + el.dataset.s.toLowerCase().replace(' ', ''), t.no, ''); VIEWS.tickets.render(); };
 
 /* ================= Vendors master ================= */
 VIEWS.vendors = {

@@ -288,18 +288,66 @@ function sxBind() {
 }
 
 /* ---------- Raise Ticket from Home: every user, any topic; it lands in Operations › Raise Ticket ---------- */
-const TKT_ABOUT = ['Correction in an entry', 'Wrong data showing', 'Cannot save / error', 'Access needed', 'New requirement', 'Other'];
+// Ticket types — tracked per person (Operations › Raise Ticket › By person). 'New requirement' is the old name of 'Add something new'.
+const TKT_ABOUT = ['Access needed', 'Add something new', 'Correction in an entry', 'Wrong data showing', 'Cannot save / error', 'Other'];
+const tktType = t => (t && t.about === 'New requirement' ? 'Add something new' : (t && t.about) || 'Other');
 const TKT_DEPTS = ['Purchase', 'Merchant', 'Store', 'Development', 'Production', 'Accounts', 'Dispatch', 'Operations'];
+const TKT_LEVELS = [['view', 'View only'], ['edit', 'View and edit']];
+// screens a person can ask for: every menu screen and approval right, shown as "Menu › Screen"
+function tktScreens() { return navScreens().filter(x => x.mod !== 'users').map(x => ({ v: x.v, l: (x.menu ? x.menu + ' › ' : '') + x.l })).sort((a, b) => a.l.localeCompare(b.l)); }
+function tktSave(o) {
+  const t = Store.put('tickets', Object.assign({ id: uid(), no: nextNo('tickets', 'TKT'), at: nowIso(), by: ME.name, by_id: ME.id, status: 'Open', comments: [], priority: 'Normal' }, o));
+  audit('ticket.create', t.no, t.about + ' · ' + (t.dept || '') + ' · ' + t.subject + (t.ref ? ' · ' + t.ref : ''));
+  flash(esc(t.no) + ' raised — it shows in Operations › Raise Ticket and in My requests.');
+  route(); return '';
+}
+// step 1: what is it about; step 2: the fields of that type. Access → the screen and the level, approved by the Super Admin.
 ACTIONS['home-ticket'] = () => {
-  formDialog('Raise Ticket', [{ k: 'about', l: 'Regarding', type: 'select', options: [''].concat(TKT_ABOUT), req: true },
+  formDialog('Raise Ticket', [{ k: 'about', l: 'What is it about?', type: 'select', options: [''].concat(TKT_ABOUT), req: true }], 'Next', v => {
+    setTimeout(() => v.about === 'Access needed' ? tktAccessDialog() : tktGeneralDialog(v.about), 0); return '';
+  });
+};
+function tktAccessDialog() {
+  const sc = tktScreens(); const labels = sc.map(x => x.l);
+  formDialog('Raise Ticket · Access needed', [
+    { k: 'screen', l: 'Which screen / data', type: 'select', options: [''].concat(labels), req: true },
+    { k: 'level', l: 'What access', type: 'select', options: TKT_LEVELS.map(x => x[1]), req: true },
+    { k: 'why', l: 'Why do you need it', type: 'textarea', req: true }], 'Send for approval', v => {
+    const s = sc.find(x => x.l === v.screen); if (!s) return 'Pick the screen';
+    const lv = (TKT_LEVELS.find(x => x[1] === v.level) || TKT_LEVELS[0])[0];
+    const have = accessFor(ME, s.v, screenMod(s.v)).lv;
+    if (lvlOk(have, lv)) return 'You already have ' + (have === 'edit' ? 'view and edit' : 'view') + ' access to this screen.';
+    return tktSave({ about: 'Access needed', dept: 'Operations', subject: 'Access: ' + s.l + ' (' + v.level + ')', detail: v.why.trim(),
+      access: { v: s.v, l: s.l, level: lv, uid: ME.id }, assignee: 'SUPER ADMIN', status: 'Pending approval' });
+  });
+}
+function tktGeneralDialog(about) {
+  formDialog('Raise Ticket · ' + about, [
     { k: 'dept', l: 'Department', type: 'select', options: [''].concat(TKT_DEPTS), req: true },
     { k: 'ref', l: 'Reference No (JC / PO / GRN …)' }, { k: 'sub', l: 'Subject', req: true }, { k: 'det', l: 'Detail', type: 'textarea' },
-    { k: 'pri', l: 'Priority', type: 'select', options: ['Normal', 'Low', 'High', 'Critical'] }], 'Raise', v => {
-    const t = Store.put('tickets', { id: uid(), no: nextNo('tickets', 'TKT'), at: nowIso(), by: ME.name, by_id: ME.id, dept: v.dept, about: v.about, ref: v.ref.toUpperCase(), priority: v.pri || 'Normal', subject: v.sub, detail: v.det, status: 'Open', comments: [] });
-    audit('ticket.create', t.no, v.about + ' · ' + v.dept + ' · ' + v.sub + (v.ref ? ' · ' + v.ref : ''));
-    flash(esc(t.no) + ' raised — it shows in Operations › Raise Ticket and in My requests.');
-    if (curView().v === 'home') VIEWS.home.render();
-  });
+    { k: 'pri', l: 'Priority', type: 'select', options: ['Normal', 'Low', 'High', 'Critical'] }], 'Raise', v =>
+    tktSave({ about, dept: v.dept, ref: v.ref.toUpperCase(), priority: v.pri || 'Normal', subject: v.sub, detail: v.det }));
+}
+// Super Admin: approve → the person gets that access (Access › Person); reject → nothing changes
+ACTIONS['tkt-approve'] = el => {
+  if (!isSuperAdmin()) { flash('Only the Super Admin approves access.', 'err'); return; }
+  const t = Store.get('tickets', el.dataset.id); if (!t || !t.access || t.status !== 'Pending approval') return;
+  const u = Store.get('users', t.access.uid); if (!u) { flash('This user no longer exists.', 'err'); return; }
+  if (!confirm('Give ' + u.name + ' ' + (t.access.level === 'edit' ? 'view and edit' : 'view') + ' access to ' + t.access.l + '?')) return;
+  const st = settings(); st.access = st.access || {}; st.access.user = st.access.user || {};
+  const mine = st.access.user[u.id] = st.access.user[u.id] || {}; mine['s:' + t.access.v] = t.access.level; Store.setSettings(st);
+  t.status = 'Closed'; t.result = 'Approved'; t.closed_by = ME.name; t.closed_at = nowIso();
+  t.comments = (t.comments || []).concat([{ at: nowIso(), by: ME.name, note: 'Approved — access given' }]); Store.put('tickets', t);
+  audit('access.grant', u.name, t.access.l + ' · ' + t.access.level + ' · ticket ' + t.no); flash(esc(u.name) + ' now has access to ' + esc(t.access.l) + '.'); route();
+};
+ACTIONS['tkt-reject'] = el => {
+  if (!isSuperAdmin()) { flash('Only the Super Admin rejects access.', 'err'); return; }
+  const t = Store.get('tickets', el.dataset.id); if (!t || t.status !== 'Pending approval') return;
+  reasonDialog(t.no + ' · Reject', 'Reject', why => {
+    t.status = 'Closed'; t.result = 'Rejected'; t.reject_why = why; t.closed_by = ME.name; t.closed_at = nowIso();
+    t.comments = (t.comments || []).concat([{ at: nowIso(), by: ME.name, note: 'Rejected — ' + why }]); Store.put('tickets', t);
+    audit('access.reject', t.by, (t.access ? t.access.l + ' · ' + t.access.level : t.subject) + ' · ' + why); route(); return '';
+  }, true);
 };
 
 /* ---------------- HOD: the team's score and what is still open with them ---------------- */
