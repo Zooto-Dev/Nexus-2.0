@@ -12,8 +12,24 @@ function autoStepLink(def, o) {
   if (rule === 'material_received') return '#/mattrack';
   return '';
 }
+// the job card material still waiting for a PO (Material Tracking rows with something left in To order)
+function jcPosPending(o) {
+  const keys = new Set((o.lines || []).map(l => norm(l.jc_no || '')).filter(Boolean));
+  return typeof mtAll === 'function' ? (mtAll().rows || []).filter(r => r.j && keys.has(norm(r.j.no)) && num(r.toOrder) > 1e-9) : [];
+}
+ACTIONS['jc-pos-pending'] = el => {
+  const o = fmsGet(el.dataset.o); if (!o) return;
+  if (typeof fmsAutoRun === 'function') fmsAutoRun(true);
+  const L = jcPosPending(o);
+  if (!L.length) { flash('Every required PO is raised for ' + esc(o.no) + ' — this step closes by itself.'); route(); return; }
+  const tbl = '<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table class="bomflat"><tr><th>Job Card</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Reserved</th><th class="num">PO raised</th><th class="num">To order</th><th>Vendor</th></tr>' +
+    L.map(r => { const m = matBy(r.material) || {}; return '<tr><td><b>' + esc(r.j.no) + '</b></td><td>' + esc(r.material) + '</td><td>' + esc(m.name || '') + '</td><td>' + esc(m.uom || r.uom || '') + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + qtyFmt(r.resEff || 0) + '</td><td class="num">' + qtyFmt(r.poOrdered || 0) + '</td><td class="num late-txt"><b>' + qtyFmt(r.toOrder) + '</b></td><td>' + esc(r.vendor || m.vendor || '') + '</td></tr>'; }).join('') + '</table></div>' +
+    '<div class="small" style="margin-top:8px">This step closes by itself once every line here has a PO. <a href="#/netreq" data-fx-cancel>Raise POs in Net Requirement →</a></div>';
+  formDialog(o.no + ' · POs still to raise · ' + L.length + ' item(s)', [{ k: 'x', type: 'html', value: tbl }], 'Close', () => '');
+};
 function stepDoneBtn(o, s, def, spec) {
   if (isDispatchStep(def, spec)) return can('dispatch', 'edit') ? '<a href="#/dispatch">Dispatch →</a>' : '<span class="muted small">via Dispatch</span>';
+  if (def && def.status && def.status.type === 'auto' && def.status.rule === 'all_pos_raised') return '<button class="btn sm primary" data-act="jc-pos-pending" data-o="' + esc(o.id) + '">Done</button>';
   if (def && def.status && def.status.type === 'auto') {
     const l = autoStepLink(def, o);
     return l ? '<a class="btn sm primary" href="' + l + '">' + (def.status.rule === 'job_card_created' ? 'Make job card' : def.status.rule === 'bom_created' ? 'Make BOM' : 'Open') + '</a>' : '<span class="muted small">closes by itself</span>';

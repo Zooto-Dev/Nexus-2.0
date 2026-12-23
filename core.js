@@ -843,6 +843,17 @@ const FMS_RULES = [
       if (!ok) return null;
       return Store.all('grns').filter(g => g.lines.some(l => codes.includes(norm(l.material)))).map(g => g.at || g.date).sort().pop() || nowIso();
     } },
+  // every material the job card needs is covered by a PO (Material Tracking: nothing left in To order)
+  { id: 'all_pos_raised', label: 'All required POs raised for the job card',
+    check: o => {
+      if (typeof mtAll !== 'function') return null;
+      const js = (o.lines || []).map(l => l.jc_no && jcBy(l.jc_no)); if (!js.length || !js.every(Boolean)) return null;
+      const keys = new Set(js.map(j => norm(j.no)));
+      const rows = (mtAll().rows || []).filter(r => r.j && keys.has(norm(r.j.no)));
+      if (rows.some(r => num(r.toOrder) > 1e-9)) return null;
+      const nos = new Set(rows.flatMap(r => r.poNos || []));
+      return Store.all('purchase_orders').filter(p => nos.has(p.no)).map(p => p.at || p.created_at || p.date || '').sort().pop() || js.map(j => j.at || '').sort().pop() || nowIso();
+    } },
   { id: 'order_dispatched', label: 'Order fully dispatched',
     check: o => { const d = dispatchedQty(o); return d.total > 0 && d.pending <= 0 ? Store.all('dispatches').filter(x => x.order_id === o.id && !x.cancelled).map(x => x.at || x.date).sort().pop() : null; } }
 ];
