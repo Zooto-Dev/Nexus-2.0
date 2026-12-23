@@ -4,7 +4,10 @@
 // Order status for customers: a sender whose number is in a brand's CDB "WhatsApp numbers" who writes hi / status / order /
 // menu gets a menu; replies show that brand's job cards from nx_order_status. Nobody else gets an answer, and every step
 // checks the brand against the sender's number again. Sending uses WA_TOKEN / WA_PHONE_ID.
+// Ask Nexus on WhatsApp: a text from the mobile of a user ticked in Settings → AI access (settings.ai_users) is answered
+// by the AI from Nexus data (read only; contact fields stripped). Needs ANTHROPIC_API_KEY. Nobody else gets an AI answer.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import Anthropic from 'npm:@anthropic-ai/sdk';
 
 type Doc = Record<string, any>;
 function adminKey(): string {
@@ -56,6 +59,52 @@ async function waSend(db: any, to: string, payload: Doc, logText: string) {
 const text = (body: string) => ({ type: 'text', text: { preview_url: false, body: body.slice(0, 4000) } });
 const buttons = (body: string, btns: [string, string][]) => ({ type: 'interactive', interactive: { type: 'button', body: { text: body }, action: { buttons: btns.slice(0, 3).map(([id, t]) => ({ type: 'reply', reply: { id, title: cut(t, 20) } })) } } });
 const list = (body: string, btn: string, rows: { id: string; title: string; description?: string }[]) => ({ type: 'interactive', interactive: { type: 'list', body: { text: body }, action: { button: cut(btn, 20), sections: [{ title: 'Choose one', rows: rows.slice(0, 10).map((r) => ({ id: r.id.slice(0, 200), title: cut(r.title, 24), ...(r.description ? { description: cut(r.description, 72) } : {}) })) }] } } });
+
+const AI_COLS = ['orders', 'job_cards', 'purchase_orders', 'grns', 'inwards', 'vendors', 'materials', 'items', 'boms', 'samples', 'dispatches', 'issues', 'requisitions', 'tickets', 'checklist', 'escalations', 'customers', 'kits', 'stock_adj', 'prod_reports', 'rfd_receipts', 'dispatch_entries', 'sourcing', 'price_requests', 'opening_stock', 'rtvs', 'rgps'];
+const AI_DROP = new Set(['email', 'mobile', 'phone', 'real_email', 'real_mobile', 'wa_numbers', 'contacts', 'pan', 'bank', 'account_no', 'ifsc', 'password', 'pin', 'pin_seed', 'seed', 'otp', 'token', 'photos', 'files', 'image', 'images', 'attachments', 'proof']);
+function aiClean(v: any, depth = 0): any {
+  if (v == null || typeof v !== 'object') return typeof v === 'string' && v.length > 300 ? v.slice(0, 300) + '…' : v;
+  if (depth > 4) return '…';
+  if (Array.isArray(v)) return v.slice(0, 60).map((x) => aiClean(x, depth + 1));
+  const o: Doc = {}; for (const k of Object.keys(v)) { if (AI_DROP.has(k) || /^data:|base64/.test(String(v[k]).slice(0, 20))) continue; o[k] = aiClean(v[k], depth + 1); } return o;
+}
+async function staffAi(db: any, m: Doc) {
+  if (m.type !== 'text') return false;
+  const me = last10(String(m.from || '')); if (me.length !== 10) return false;
+  const key = Deno.env.get('ANTHROPIC_API_KEY') || ''; if (!key) return false;
+  const [{ data: sRow }, { data: uRows }] = await Promise.all([db.from('nx_docs').select('data').eq('collection', 'settings').eq('id', 'main').maybeSingle(), db.from('nx_docs').select('data').eq('collection', 'users')]);
+  const ids: string[] = ((sRow?.data || {}) as Doc).ai_users || [];
+  const u = (uRows || []).map((r: Doc) => r.data).find((x: Doc) => x && x.active !== false && ids.includes(x.id) && last10(x.mobile) === me);
+  if (!u) return false;
+  const q = String(m.text?.body || '').trim().slice(0, 1500); if (!q) return true;
+  // Meta re-sends a webhook it thinks timed out: answer each message only once
+  const { data: seen } = await db.from('nx_wa_msgs').select('id').eq('id', String(m.id)).maybeSingle(); if (seen) return true;
+  await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: String(m.from || '').replace(/\D/g, ''), dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
+  const ai = new Anthropic({ apiKey: key });
+  const search = async (col: string, t: string, limit: number) => {
+    if (!AI_COLS.includes(col)) return { error: 'collection not allowed' };
+    const { data } = await db.from('nx_docs').select('data').eq('collection', col).order('updated_at', { ascending: false }).limit(4000);
+    const words = String(t || '').toLowerCase().split(/\s+/).filter(Boolean); const all = (data || []).map((r: Doc) => r.data);
+    const hit = words.length ? all.filter((d: Doc) => { const s = JSON.stringify(d).toLowerCase(); return words.every((w) => s.includes(w)); }) : all;
+    let s = JSON.stringify(hit.slice(0, Math.min(40, Math.max(1, limit || 20))).map((d: Doc) => aiClean(d))); if (s.length > 60000) s = s.slice(0, 60000) + '…(cut)';
+    return { collection: col, total: all.length, matched: hit.length, rows: s };
+  };
+  const system = 'You are Ask Nexus on WhatsApp, for staff of Zooto Fashion (footwear maker), answering from the Nexus ERP. Use the search tool; never invent numbers. Today is ' + new Date().toISOString().slice(0, 10) +
+    '. Reply in the language the user writes in, short, plain text for WhatsApp (no markdown tables; use simple lines). Dates with the year. You can only read data. Task delays are not in this data: for those, tell them to use Ask Nexus in the app. Collections: ' + AI_COLS.join(', ');
+  const tools: any[] = [{ name: 'search', description: 'Read Nexus records: newest records of a collection whose text contains every word of `text`.', input_schema: { type: 'object', properties: { collection: { type: 'string', enum: AI_COLS }, text: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 40 } }, required: ['collection'] } }];
+  const msgs: any[] = [{ role: 'user', content: q }]; let ans = '', tin = 0, tout = 0;
+  for (let i = 0; i < 6 && !ans; i++) {
+    const r: any = await ai.messages.create({ model: 'claude-haiku-5-5', max_tokens: 2000, system, tools, messages: msgs, output_config: { effort: 'low' } } as any);
+    tin += r.usage?.input_tokens || 0; tout += r.usage?.output_tokens || 0;
+    if (r.stop_reason !== 'tool_use') { ans = (r.content || []).filter((c: Doc) => c.type === 'text').map((c: Doc) => c.text).join('\n').trim() || 'No answer.'; break; }
+    msgs.push({ role: 'assistant', content: r.content });
+    const res = []; for (const c of r.content) if (c.type === 'tool_use') res.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(await search(String(c.input?.collection || ''), String(c.input?.text || ''), Number(c.input?.limit || 20))) });
+    msgs.push({ role: 'user', content: res });
+  }
+  await waSend(db, String(m.from), text(ans || 'Please ask a narrower question.'), 'AI: ' + (ans || '').slice(0, 500));
+  await db.from('nx_docs').insert({ collection: 'audit', id: 'aiw' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), user: u.name || '', user_id: u.id || '', action: 'ai.whatsapp', ref: q.slice(0, 120), detail: 'tokens in ' + tin + ' / out ' + tout } }).then(() => {}, () => {});
+  return true;
+}
 
 async function orderBot(db: any, m: Doc) {
   const from = String(m.from || '').replace(/\D/g, ''); const me = last10(from); if (me.length !== 10) return;
@@ -146,7 +195,8 @@ Deno.serve(async (req) => {
           if (!bo.body) continue;
         }
         rows.push({ id: String(m.id), wa: from, name: names[from] || null, dir: 'in', status: 'received', at, reply_to: m.context?.id ? String(m.context.id) : null, ...bo });
-        try { await orderBot(db, m); } catch (e) { console.error('order bot', (e as Error).message); }
+        let aiDone = false; try { aiDone = await staffAi(db, m); } catch (e) { console.error('staff ai', (e as Error).message); }
+        if (!aiDone) { try { await orderBot(db, m); } catch (e) { console.error('order bot', (e as Error).message); } }
       }
       for (const s of v.statuses || []) {
         const err = (s.errors || []).map((e: Doc) => e.error_data?.details || e.title || e.message).filter(Boolean).join('; ');
