@@ -801,6 +801,7 @@ VIEWS.order = {
     const openSteps = r && st.open ? (r.insts || [{ inst: o, r }]).flatMap(x => x.r.order.map(sid => Object.assign({}, x.r.steps[sid], { jc: (o.lines || []).length > 1 ? x.inst.no : '' }))).filter(s => (s.status === 'Pending' || s.status === 'Late') && stepShown(s)).sort((a, b) => (b.status === 'Late') - (a.status === 'Late') || (b.delayMinutes || 0) - (a.delayMinutes || 0) || a.planned - b.planned) : [];
     if (openSteps.length) h += '<div class="panel ord-now"><b>Current status</b> · ' + openSteps.length + ' step(s) open<div class="ord-steps">' +
       openSteps.map(s => '<span class="ord-step ' + (s.status === 'Late' ? 'late' : '') + '"><b>' + esc((s.jc ? s.jc + ' · ' : '') + s.name) + '</b> · ' + esc(s.doer || '') + ' · ' + fmtDT(s.planned) + (s.status === 'Late' ? ' · <span class="late-txt">Late ' + fmtDelay(s.delayMinutes) + '</span>' : ' · <span class="pend-txt">Pending</span>') + '</span>').join('') + '</div></div>';
+    if (o.priority === 'On Hold') { const hh = (typeof ordHolds === 'function' ? ordHolds(o) : []).find(x => !x.to) || {}; h += '<div class="panel" style="border-left:4px solid var(--warn,#d97706);margin-bottom:8px"><b>On hold</b>' + (hh.from ? ' since ' + fmtDT(hh.from) : '') + (hh.by ? ' by ' + esc(hh.by) : '') + (hh.reason ? ' — ' + esc(hh.reason) : '') + '<div class="small muted">Every task of this order is on hold; the hold time does not count as delay. Set Priority back to Normal to release.</div></div>'; }
     if (can('orders', 'edit') && st.label !== 'Dispatched') h += '<div class="toolbar noprint"><span class="muted small">Priority</span>' + seg('opri', [{ v: '', l: 'Normal' }, { v: 'Urgent', l: 'Urgent' }, { v: 'On Hold', l: 'On Hold' }, { v: 'Cancelled', l: 'Cancel order' }], o.priority || '') + '</div>';
     h += '<div class="grid2"><div>';
     h += '<div class="panel"><table class="kv">' + [['Time stamp', fmtDT(o.created_at)], ['Order date', fmtD(o.order_date)], ['Buyer PO no', o.buyer_po], ['PO expiry date', fmtD(o.po_expiry_date)], ['Tooling / Mould no', o.tooling_no], ['Category', o.category], ['Channel', o.channel], ['Priority', o.priority || 'Normal'], ['Remarks', o.remarks], ['Punched by', o.created_by], ['FMS flow', proc ? proc.name + ' v' + proc.version : '—']]
@@ -850,10 +851,19 @@ VIEWS.order = {
     setMain(h);
     const sp = $('[data-seg="opri"]');
     if (sp) sp.addEventListener('segchange', e => {
-      const old = o.priority || ''; o.priority = e.detail; Store.put('orders', o);
-      audit('order.priority', o.no, (old || 'Normal') + ' → ' + (e.detail || 'Normal')); flash(esc(o.no) + ' priority: ' + esc(e.detail || 'Normal'));
-      if (e.detail === 'Cancelled' && old !== 'Cancelled') waSend('order_cancel', o.id);
-      route();
+      const old = o.priority || ''; const nv = e.detail || '';
+      const apply = why => {
+        o.holds = (o.holds || []).slice();
+        if (nv === 'On Hold' && old !== 'On Hold') { o.holds.push({ from: nowIso(), to: '', by: ME.name, reason: why }); o.hold_since = nowIso(); o.hold_reason = why; }
+        if (old === 'On Hold' && nv !== 'On Hold') { const h = o.holds.find(x => !x.to); if (h) { h.to = nowIso(); h.released_by = ME.name; } else o.holds.push({ from: o.hold_since || o.updated_at || nowIso(), to: nowIso(), by: '', reason: o.hold_reason || '', released_by: ME.name }); delete o.hold_since; delete o.hold_reason; }
+        o.priority = nv; Store.put('orders', o); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
+        audit('order.priority', o.no, (old || 'Normal') + ' → ' + (nv || 'Normal') + (why ? ' — ' + why : ''));
+        flash(esc(o.no) + (nv === 'On Hold' ? ' is on hold — all its tasks are on hold too.' : old === 'On Hold' ? ' hold released — its tasks run again.' : ' priority: ' + esc(nv || 'Normal')));
+        if (nv === 'Cancelled' && old !== 'Cancelled') waSend('order_cancel', o.id);
+        route();
+      };
+      if (nv === 'On Hold' && old !== 'On Hold') { route(); return formDialog('Put ' + o.no + ' on hold', [{ k: 'r', l: 'Why on hold', type: 'textarea', req: true }], 'Hold order', v => { apply(v.r.trim()); return ''; }); }
+      apply('');
     });
   }
 };

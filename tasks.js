@@ -45,28 +45,32 @@ function allTasks(force) {
     x.done = !!x.actual; x.dept = deptOfDoer(x.doer);
     x.delay = x.planned ? (x.actual ? (x.actual > x.planned ? wm(x.planned, x.actual) : 0) : (now > x.planned ? wm(x.planned, now) : 0)) : 0;
     // time the PC kept the task on hold is not delay (MIS score, escalations)
-    const hs = holds.get(x.key);
-    if (hs) { x.hold = hs.find(h => !h.to) || null; x.holdMin = 0;
+    const hs = (holds.get(x.key) || []).concat(x.vholds || []);
+    if (hs.length) { x.hold = hs.find(h => !h.to) || null; x.holdMin = 0;
       if (x.planned && x.delay) { const end = x.actual || now; hs.forEach(h => { const a = new Date(Math.max(new Date(h.from), x.planned)), b = new Date(Math.min(h.to ? new Date(h.to) : now, end)); if (b > a) x.holdMin += wm(a, b); }); x.delay = Math.max(0, x.delay - x.holdMin); } }
     x.late = x.delay > 0;
     x.status = x.done ? (x.late ? 'Done late' : 'Done on time') : !x.planned ? 'Waiting' : x.hold ? 'On hold' : x.late ? 'Delayed' : (ymdOf(x.planned) === todayYmd() || x.planned <= now) ? 'Pending' : 'Upcoming';
     out.push(x);
   };
   // FMS steps (orders and samples)
+  // an order on hold: its steps keep the dates they would have, show 'On hold', and the hold time is not delay
+  const jcHolds = new Map();
+  Store.all('orders').forEach(o => { const hs = ordHolds(o); if (hs.length) (o.lines || []).forEach(l => { if (l.jc_no) jcHolds.set(norm(l.jc_no), hs); }); });
   fmsDocs().forEach(o => {
     if (o.priority === 'Cancelled') return;
-    const r = resolveOrder(o); if (!r) return;
+    const oh = o.kind === 'sample' ? [] : ordHolds(o);
+    const r = o.priority === 'On Hold' && o.kind !== 'sample' ? resolveOrder(Object.assign({}, o, { priority: '', updated_at: String(o.updated_at || '') + '|asif' })) : resolveOrder(o); if (!r) return;
     const label = o.kind === 'sample' ? 'Sample' : 'FMS';
     r.order.forEach(id => {
       const s = r.steps[id]; if (!s || !['Pending', 'Late', 'Done'].includes(s.status) || !stepShown(s)) return;
       push({ key: 'fms|' + o.id + '|' + id, src: label, proc: s.name, task: s.name, ref: s.per === 'order' ? (o.order_no || o.no) : o.no, party: o.customer_name || o.brand || '', doer: String(s.doer || (s.actual ? doerOfName((o.done_by || {})[id]) : '') || '').toUpperCase(), by: (o.done_by || {})[id] || '',
-        owner: String(s.doer || '').toUpperCase(), planned: s.planned ? new Date(s.planned) : null, actual: s.actual ? new Date(s.actual) : null, link: '#/order/' + o.id });
+        owner: String(s.doer || '').toUpperCase(), planned: s.planned ? new Date(s.planned) : null, actual: s.actual ? new Date(s.actual) : null, link: '#/order/' + o.id, vholds: oh });
     });
   });
   // Checklist / Delegation (last 90 days up to next 7)
   clRows(ymdOf(new Date(Date.now() - 90 * 86400000)), ymdOf(new Date(Date.now() + 7 * 86400000))).forEach(r => {
     push({ key: 'cl|' + r.t.id + '|' + r.ymd, src: r.t.auto ? 'Auto' + (r.t.auto_from ? ' · ' + r.t.auto_from : '') : (r.t.src ? clSrcLabel(r.t) : r.type), task: r.task, ref: r.type === 'Delegation' ? '' : r.freq, party: r.t.party || '', doer: String(r.doer || '').toUpperCase(), owner: String(r.doer || '').toUpperCase(),
-      planned: r.planned, actual: r.actual, link: '#/checklist', demo: !!r.t.demo, tid: r.t.id, proc: clProcOf(r.t, r.task), dup: r.t.src === 'po_inw' });   // dup: the Material Inward activity already tracks this PO
+      planned: r.planned, actual: r.actual, link: '#/checklist', demo: !!r.t.demo, tid: r.t.id, vholds: jcHolds.get(norm(r.t.jc_no || r.t.party || '')) || [], proc: clProcOf(r.t, r.task), dup: r.t.src === 'po_inw' });   // dup: the Material Inward activity already tracks this PO
   });
   // Nexus activities
   paRows().forEach(r => {
@@ -82,6 +86,12 @@ function allTasks(force) {
   });
   AT_CACHE = { t: Date.now(), rows: out };
   return out;
+}
+// the hold periods of an order: its hold log, plus an open one for an order put on hold before the log existed
+function ordHolds(o) {
+  const hs = (o && o.holds || []).filter(h => h && h.from);
+  if (o && o.priority === 'On Hold' && !hs.some(h => !h.to)) hs.push({ from: o.hold_since || o.updated_at || nowIso(), to: '', reason: o.hold_reason || '', by: '' });
+  return hs;
 }
 function tasksOf(doer) { return allTasks().filter(t => norm(t.doer) === norm(doer)); }
 
