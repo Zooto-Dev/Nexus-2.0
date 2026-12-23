@@ -4,6 +4,12 @@ const OS_UI = { q: '', msg: '' };
 const osAll = () => Store.all('opening_stock');
 const osLive = code => osAll().find(x => norm(x.material) === norm(code) && x.status !== 'Rejected');   // one opening per item
 const osCanApprove = () => isSuperAdmin() || canApprove();
+// the item typed or picked in the search box: 'Name — CODE' from the list, or a bare code, or an exact item name
+function osPickCode(v) {
+  v = String(v || '').trim(); if (!v) return '';
+  const tail = v.split(' — ').pop().trim(); if (osMat(tail)) return osMat(tail).code;
+  const byName = Store.all('materials').filter(m => norm(m.name) === norm(v)); return byName.length === 1 ? byName[0].code : v;
+}
 function osMat(code) { return Store.all('materials').find(m => norm(m.code) === norm(code)) || null; }
 function osNo() { return nextNo('opening_stock', 'OPS'); }
 // check one row; returns an error text or ''
@@ -38,7 +44,7 @@ VIEWS.openstock = {
       (edit ? '<label class="btn">Upload CSV<input type="file" id="osFile" accept=".csv,text/csv" class="hidden"></label>' : '') +
       '<button class="btn" data-act="os-csv">Export CSV</button></div>';
     if (edit) h += '<div class="panel os-add"><table class="nopage nofilter"><tr><th>Item</th><th>UOM</th><th class="num">Qty</th><th class="num">Rate</th><th>Rack</th><th>Date</th><th></th></tr><tr>' +
-      '<td><select id="osMat"><option value=""></option>' + mats.map(m => '<option value="' + esc(m.code) + '">' + esc(m.code + ' — ' + m.name) + '</option>').join('') + '</select></td>' +
+      '<td><input id="osMat" list="dlOsMat" placeholder="Type item name or code…" autocomplete="off" style="min-width:320px"><datalist id="dlOsMat">' + mats.map(m => '<option value="' + esc(m.name + ' — ' + m.code) + '">' + esc((m.uom || '') + (m.rack ? ' · rack ' + m.rack : '')) + '</option>').join('') + '</datalist></td>' +
       '<td id="osUom"></td><td><input id="osQty" type="number" min="0" step="any" class="num"></td><td id="osRate" class="num"></td>' +
       '<td><input id="osRack"></td><td><input id="osDate" type="date" value="' + todayYmd() + '"></td><td><button class="btn primary" data-act="os-add">Add</button></td></tr></table>' +
       (msg ? '<div class="late-txt small">' + esc(msg) + '</div>' : '') + '</div>';
@@ -50,13 +56,13 @@ VIEWS.openstock = {
         (x.status === 'Pending' && edit && x.by === ME.name ? '<button class="btn sm ghost danger" data-act="os-del" data-id="' + esc(x.id) + '" data-confirm="Delete ' + esc(x.no) + '?">Delete</button>' : '') + '</td></tr>').join('') + '</table></div>';
     setMain(h);
     $('#osQ').addEventListener('input', e => { OS_UI.q = e.target.value; clearTimeout(OS_UI.t); OS_UI.t = setTimeout(() => { VIEWS.openstock.render(); const i = $('#osQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
-    const sel = $('#osMat'); if (sel) sel.addEventListener('change', () => { const m = osMat(sel.value) || {}; $('#osUom').textContent = m.uom || ''; $('#osRate').innerHTML = m.code ? poRateCell(m.code) : ''; $('#osRack').value = m.rack || ''; });
+    const sel = $('#osMat'); if (sel) sel.addEventListener('input', () => { const m = osMat(osPickCode(sel.value)) || {}; $('#osUom').textContent = m.uom || ''; $('#osRate').innerHTML = m.code ? poRateCell(m.code) : ''; $('#osRack').value = m.rack || ''; });
     const f = $('#osFile'); if (f) f.addEventListener('change', e => { const file = e.target.files[0]; if (file) osUpload(file); e.target.value = ''; });
   }
 };
 ACTIONS['os-add'] = () => {
   if (!requirePerm('store', 'edit')) return;
-  const r = { material: $('#osMat').value, qty: $('#osQty').value, rack: $('#osRack').value.trim(), date: $('#osDate').value };
+  const r = { material: osPickCode($('#osMat').value), qty: $('#osQty').value, rack: $('#osRack').value.trim(), date: $('#osDate').value };
   const err = osCheck(r); if (err) { OS_UI.msg = err; VIEWS.openstock.render(); return; }
   OS_UI.msg = ''; osSave([r]); flash('Opening stock added — waiting for approval.'); VIEWS.openstock.render();
 };
