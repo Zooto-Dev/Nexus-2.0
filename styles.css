@@ -1349,3 +1349,7 @@ td > .ss-in, label > .ss-in { width: 100%; }
 @media (max-width:600px){#anxRoot{right:10px;bottom:10px}.anx-pop{position:fixed;inset:0;width:auto;height:auto;border-radius:0}}
 @media print{#anxRoot{display:none}}
 .anx-starts button{text-align:left}.anx-cmp textarea{border:0!important;box-shadow:none!important;background:transparent!important;min-height:0;width:auto;padding:5px 0!important}
+/* Nexus logo in the Ask Nexus popup */
+.anx-fab{padding:6px 16px 6px 6px}.anx-fl{width:30px;height:30px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center}.anx-fl img{width:26px;height:26px;object-fit:contain}
+.anx-logo,.anx-em,.anx-av{background:#fff!important;border:1px solid #E2E8F0}.anx-logo img{width:28px;height:28px;object-fit:contain}.anx-em img{width:40px;height:40px;object-fit:contain}.anx-av img{width:20px;height:20px;object-fit:contain}
+.anx-em{width:56px;height:56px}

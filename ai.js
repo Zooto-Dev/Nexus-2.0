@@ -33,21 +33,22 @@ function aiMd(s) {   // small markdown: tables, bold, bullets, line breaks (esca
   flush(); return h;
 }
 const AI_SPARK = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.3 6.2 6.2 2.3-6.2 2.3L12 19l-2.3-6.2-6.2-2.3 6.2-2.3z"/><path d="M19 16l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z" opacity=".85"/></svg>';
+const AI_LOGO = '<img src="nexus-mark.png" alt="Nexus">';
 const AI_STARTERS = [['Pending POs', 'Which POs are pending for receipt? Show vendor wise count.'], ['Late tasks', 'Kis kis ke task late hain? Doer wise count do.'], ['Open orders', 'How many orders are open, brand wise?'], ['BOM approval', 'Kitne BOM approval ke liye pending hain?']];
 function aiRender() {
   let root = $('#anxRoot');
   if (!aiOk()) { if (root) root.remove(); return; }
   if (!root) { root = document.createElement('div'); root.id = 'anxRoot'; document.body.appendChild(root); root.addEventListener('click', aiClick); root.addEventListener('keydown', aiKey); }
-  if (!AIX.open) { root.innerHTML = '<button class="anx-fab" data-anx="open" title="Ask Nexus (AI)">' + AI_SPARK + '<span>Ask Nexus</span></button>'; return; }
+  if (!AIX.open) { root.innerHTML = '<button class="anx-fab" data-anx="open" title="Ask Nexus (AI)"><span class="anx-fl">' + AI_LOGO + '</span>' + '<span>Ask Nexus</span></button>'; return; }
   const msgs = AIX.chat.map((m, i) => m.role === 'user'
     ? '<div class="anx-row me"><div class="anx-bub">' + esc(m.text) + '</div></div>'
-    : '<div class="anx-row ai"><div class="anx-av">' + AI_SPARK + '</div><div class="anx-card">' + aiMd(m.text) + '<div class="anx-act"><button data-anx="copy" data-i="' + i + '" title="Copy">Copy</button></div></div></div>').join('');
-  const welcome = '<div class="anx-wel"><div class="anx-em">' + AI_SPARK + '</div><div class="anx-wt">How can I help you today?</div><div class="anx-ws">Ask about orders, POs, GRNs, job cards, BOMs, stock, tasks and delays. Answers come from live Nexus data.</div>' +
+    : '<div class="anx-row ai"><div class="anx-av">' + AI_LOGO + '</div><div class="anx-card">' + aiMd(m.text) + '<div class="anx-act"><button data-anx="copy" data-i="' + i + '" title="Copy">Copy</button></div></div></div>').join('');
+  const welcome = '<div class="anx-wel"><div class="anx-em">' + AI_LOGO + '</div><div class="anx-wt">How can I help you today?</div><div class="anx-ws">Ask about orders, POs, GRNs, job cards, BOMs, stock, tasks and delays. Answers come from live Nexus data.</div>' +
     '<div class="anx-starts">' + AI_STARTERS.map(([t, q]) => '<button data-anx="ask" data-q="' + esc(q) + '"><b>' + esc(t) + '</b><span>' + esc(q) + '</span></button>').join('') + '</div></div>';
-  root.innerHTML = '<div class="anx-pop" role="dialog" aria-label="Ask Nexus"><div class="anx-hd"><div class="anx-logo">' + AI_SPARK + '</div><div class="anx-tt">Ask Nexus<small>AI · reads live data</small></div><span class="grow"></span>' +
+  root.innerHTML = '<div class="anx-pop" role="dialog" aria-label="Ask Nexus"><div class="anx-hd"><div class="anx-logo">' + AI_LOGO + '</div><div class="anx-tt">Ask Nexus<small>AI · reads live data</small></div><span class="grow"></span>' +
     (isSuperAdmin() ? '<button class="anx-ib" data-anx="access" title="Who can use AI">👥</button>' : '') +
     '<button class="anx-ib" data-anx="new" title="New chat">＋</button><button class="anx-ib" data-anx="close" title="Close">✕</button></div>' +
-    '<div class="anx-body" id="anxBody">' + (AIX.chat.length ? msgs : welcome) + (AIX.busy ? '<div class="anx-row ai"><div class="anx-av">' + AI_SPARK + '</div><div class="anx-card anx-dots"><i></i><i></i><i></i></div></div>' : '') + '</div>' +
+    '<div class="anx-body" id="anxBody">' + (AIX.chat.length ? msgs : welcome) + (AIX.busy ? '<div class="anx-row ai"><div class="anx-av">' + AI_LOGO + '</div><div class="anx-card anx-dots"><i></i><i></i><i></i></div></div>' : '') + '</div>' +
     '<div class="anx-cmp"><textarea id="anxQ" rows="1" placeholder="Message Ask Nexus…"' + (AIX.busy ? ' disabled' : '') + '></textarea><button class="anx-send" data-anx="send"' + (AIX.busy ? ' disabled' : '') + ' title="Send">➤</button></div>' +
     '<div class="anx-foot">AI can make mistakes. Check important numbers.</div></div>';
   const b = $('#anxBody'); if (b) b.scrollTop = b.scrollHeight;
