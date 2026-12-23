@@ -1306,3 +1306,6 @@ tr.nogst td:first-child { box-shadow: inset 3px 0 0 #e11d48; }
 
 /* tables wrapped only to carry filter / paging: no extra frame */
 .tbl-wrap.xf-auto { border: 0; box-shadow: none; background: transparent; border-radius: 0; }
+
+/* type-to-search box that stands in for a long dropdown */
+.ss-in { min-width: 180px; }

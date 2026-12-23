@@ -411,7 +411,29 @@ function pcTeamCard() {
     rows.map(r => '<tr><td><b><a data-act="pc-open" data-d="' + esc(r.doer) + '" data-st="all">' + esc(r.doer) + '</a></b></td><td>' + esc(r.dept) + '</td>' + c(r, 'up', 'upcoming') + c(r, 'pend', 'open') + c(r, 'late', 'delayed', 'late-txt') + c(r, 'done', 'done') + c(r, 'dl', 'late', 'late-txt') + '</tr>').join('') +
     '<tr class="bomfirst"><td><b>Total</b></td><td></td>' + c(null, 'up', 'upcoming') + c(null, 'pend', 'open') + c(null, 'late', 'delayed', 'late-txt') + c(null, 'done', 'done') + c(null, 'dl', 'late', 'late-txt') + '</tr></table></div></div>';
 }
-ACTIONS['pc-open'] = el => { AT_UI.tab = 'tasks'; const f = {}; if (el.dataset.d) f.Doer = [el.dataset.d.toUpperCase()]; const sv = { delayed: ['Delayed'], open: ['Pending', 'Delayed'], upcoming: ['Upcoming'], done: ['Done on time', 'Done late'], late: ['Done late', 'Delayed'] }[el.dataset.st]; if (sv) f.Status = sv; xfPreset('alltasks', f); go('alltasks'); };
+// the exact tasks behind one number of the Team tasks card (same rules as its counts)
+function pcTeamList(d, st) {
+  const since = new Date(Date.now() - 30 * 86400000);
+  return allTasks().filter(x => x.doer && (!d || String(x.doer).toUpperCase() === d) && (
+    st === 'done' ? x.done && x.actual && new Date(x.actual) >= since :
+    st === 'late' ? x.done && x.late && x.actual && new Date(x.actual) >= since :
+    st === 'upcoming' ? !x.done && x.status === 'Upcoming' :
+    st === 'delayed' ? !x.done && x.status === 'Delayed' :
+    st === 'open' ? !x.done && x.status !== 'Upcoming' && x.status !== 'Delayed' : true))
+    .sort((a, b) => (b.delay || 0) - (a.delay || 0) || (a.planned || 0) - (b.planned || 0));
+}
+// a number opens its tasks right here; the doer's name opens the Task Tracker
+ACTIONS['pc-open'] = el => {
+  const d = String(el.dataset.d || '').toUpperCase(), st = el.dataset.st || 'all';
+  if (st === 'all') { AT_UI.tab = 'tasks'; xfPreset('alltasks', d ? { Doer: [d] } : {}); go('alltasks'); return; }
+  const L = pcTeamList(d, st);
+  const lbl = { upcoming: 'Upcoming', open: 'Pending', delayed: 'Delayed', done: 'Done (30 days)', late: 'Done late (30 days)' }[st] || st;
+  const tbl = '<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table class="bomflat"><tr><th>Doer</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Actual</th><th>Status</th><th class="num">Delay</th><th></th></tr>' +
+    (L.length ? L.map(x => '<tr><td>' + esc(x.doer) + '</td><td>' + esc(x.src) + '</td><td>' + esc(x.proc || '') + '</td><td>' + esc(x.task) + '</td><td><b>' + esc(x.ref || '') + '</b></td><td>' + esc(x.party || '') + '</td><td class="nowrap">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap">' + (x.actual ? fmtDT(x.actual) : '') + '</td>' +
+      '<td><span class="st ' + (x.status === 'Delayed' || x.status === 'Done late' ? 'Late' : x.done ? 'Done' : x.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + esc(x.status) + '</span></td><td class="num' + (x.delay ? ' late-txt' : '') + '">' + (x.delay ? fmtDelay(x.delay) : '') + '</td><td>' + (x.link ? '<a href="' + esc(x.link) + '" data-fx-cancel>Open</a>' : '') + '</td></tr>').join('')
+      : '<tr><td colspan="11" class="empty">No tasks</td></tr>') + '</table></div>';
+  formDialog((d || 'Everyone') + ' · ' + lbl + ' · ' + L.length + ' task(s)', [{ k: 'x', type: 'html', value: tbl }], 'Close', () => '');
+};
 
 /* ================= PC Desk (Operations): tickets, every open task with Hold, holds, team ================= */
 const PCD_UI = { tab: 'tickets', f: 'open', st: 'Delayed', who: '' };

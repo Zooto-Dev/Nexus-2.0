@@ -1316,6 +1316,48 @@ function otpLoginUi() {
     step = 1; $('#otpStep2').classList.add('hidden'); $('#otpMob').readOnly = false; setBtn('Send OTP'); msg(''); });
 }
 
+
+/* ---- type-to-search on long dropdowns: every <select> with many options gets a search box in its place.
+   The real <select> stays (hidden) and keeps its value and its change event, so each screen's own code is unchanged. ---- */
+const SEL_SEARCH_MIN = 25;
+let SEL_SEQ = 0;
+function selSearch(root) {
+  if (!root) return;
+  root.querySelectorAll('select').forEach(sel => {
+    if (sel._ss || sel.multiple || sel.options.length < SEL_SEARCH_MIN || sel.closest('.no-ss, .xf-pop, .sh-pop') || sel.classList.contains('no-ss')) return;
+    sel._ss = true;
+    const id = 'ssl' + (++SEL_SEQ);
+    const labelOf = o => o.textContent.replace(/\s+/g, ' ').trim();
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.className = 'ss-in'; inp.setAttribute('list', id); inp.autocomplete = 'off';
+    inp.placeholder = (sel.options[0] && !sel.options[0].value && labelOf(sel.options[0])) || 'Type to search…';
+    inp.title = 'Type a few letters to search';
+    const dl = document.createElement('datalist'); dl.id = id;
+    const fill = () => { dl.innerHTML = ''; Array.from(sel.options).forEach(o => { if (!o.value || o.disabled) return; const x = document.createElement('option'); x.value = labelOf(o); dl.appendChild(x); }); };
+    const show = () => { const o = sel.options[sel.selectedIndex]; inp.value = o && o.value ? labelOf(o) : ''; inp.disabled = sel.disabled; };
+    fill(); show();
+    const w = sel.offsetWidth; if (w) inp.style.minWidth = Math.max(w, 180) + 'px';
+    if (sel.id) inp.dataset.ssFor = sel.id;
+    sel.style.display = 'none'; sel.after(inp, dl);
+    const pick = () => {
+      const v = inp.value.trim(); const hit = Array.from(sel.options).find(o => o.value && labelOf(o) === v);
+      if (hit) { if (sel.value !== hit.value) { sel.value = hit.value; sel.dispatchEvent(new Event('change', { bubbles: true })); sel.dispatchEvent(new Event('input', { bubbles: true })); } }
+      else if (!v && sel.value && sel.options[0] && !sel.options[0].value) { sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    };
+    inp.addEventListener('change', pick);
+    inp.addEventListener('input', () => { if (Array.from(dl.options).some(o => o.value === inp.value)) pick(); });
+    inp.addEventListener('blur', () => setTimeout(() => { if (!Array.from(sel.options).some(o => o.value && labelOf(o) === inp.value.trim())) show(); }, 150));
+    // code that sets the select's value or options later is followed
+    new MutationObserver(() => { fill(); show(); }).observe(sel, { childList: true, attributes: true, attributeFilter: ['disabled'] });
+    const proto = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    Object.defineProperty(sel, 'value', { get() { return proto.get.call(this); }, set(v) { proto.set.call(this, v); show(); }, configurable: true });
+  });
+}
+// rows added after the screen is drawn (Add line, inline forms) get the same search boxes
+let SEL_T = 0;
+new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) { clearTimeout(SEL_T); SEL_T = setTimeout(() => { const m = document.getElementById('main'); if (m) selSearch(m); }, 80); } })
+  .observe(document.documentElement, { childList: true, subtree: true });
+
 /* fresh #main per render, so listeners never pile up across screens */
 let SEG_HANDLER = null;
 /* Unsaved typing on the screen. A cloud change (someone else saved something) refreshes the screen only while
@@ -1330,7 +1372,7 @@ function setMain(html) {
   const old = $('#main'); const m = old.cloneNode(false); m.innerHTML = (typeof navGroupTabs === 'function' && typeof NAV !== 'undefined' && ME ? navGroupTabs(curView().v) : '') + html;
   try { old.replaceWith(m); }
   catch (e) { const cur = document.getElementById('main'); if (cur && cur !== m) cur.replaceWith(m); }
-  SEG_HANDLER = null; applyPagination(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;
+  SEG_HANDLER = null; applyPagination(m); selSearch(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;
 }
 
 /* ---- table pagination: applied to every .tbl-wrap table after render ---- */
