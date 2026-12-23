@@ -30,7 +30,7 @@ function stHtml(s) { return '<span class="st ' + stCls(s) + '">' + esc(s) + '</s
 /* Tabs that only repeat what a column already shows are not drawn (screen|tab): the column filter does that job.
    segForceAll() keeps their state on "All" so no rows hide behind a tab nobody can see. */
 const SEG_DROP = new Set(['samples|smf', 'po|f', 'jobcards|f', 'requirements|f', 'poregister|porSt', 'planning|f', 'pcdesk|pcdF', 'escalations|escF', 'priceapproval|prst',
-  'vendorreq|vrf', 'leads|ldf', 'stockadj|sadjf', 'feedback|fbf', 'ea|eaF', 'mattrack|mtf', 'tasks|mtSt', 'home|htf', 'home|mrf', 'orders|f', 'todo|tdTab']);
+  'vendorreq|vrf', 'leads|ldf', 'stockadj|sadjf', 'feedback|fbf', 'ea|eaF', 'mattrack|mtf', 'tasks|mtSt', 'home|htf', 'home|mrf', 'orders|f', 'todo|tdTab', 'tracker|f']);
 function segForceAll() {   // the screens' state objects live in other files, loaded after this one
   if (typeof SMP_UI !== 'undefined') SMP_UI.f = 'all';
   if (typeof PO_UI !== 'undefined') PO_UI.f = 'all';
@@ -51,6 +51,7 @@ function segForceAll() {   // the screens' state objects live in other files, lo
   if (typeof HT_UI !== 'undefined') HT_UI.f = 'all';
   if (typeof MR_UI !== 'undefined') MR_UI.f = 'all';
   if (typeof ORD_UI !== 'undefined') ORD_UI.f = 'all';
+  if (typeof TRK_UI !== 'undefined') TRK_UI.f = 'all';
   if (typeof TD_UI !== 'undefined') TD_UI.tab = 'all';
   if (typeof KIT_UI !== 'undefined' && KIT_UI.f === 'open') KIT_UI.f = 'all';
 }

@@ -924,19 +924,19 @@ VIEWS.tracker = {
     const proc = Store.get('processes', TRK_UI.pid); if (!proc) { setMain('<div class="panel empty">No flow yet.</div>'); return; }
     const q = norm(TRK_UI.q);
     const orders = fmsDocs().filter(o => o.process_id === proc.id).sort((a, b) => b.created_at < a.created_at ? -1 : 1)
-      .filter(o => (TRK_UI.f === 'all' || orderState(o).open) && (!q || norm(o.no + ' ' + (o.order_no || '') + ' ' + (o.customer_name || o.brand || '') + ' ' + (o.line ? o.line.article + ' ' + (o.line.colour || '') : o.article || '')).includes(q)));
+      .filter(o => (!q || norm(o.no + ' ' + (o.order_no || '') + ' ' + (o.customer_name || o.brand || '') + ' ' + (o.line ? o.line.article + ' ' + (o.line.colour || '') : o.article || '')).includes(q)));
     let h = '<div class="toolbar">' + (procs.length > 1 ? seg('pid', procs.map(p => ({ v: p.id, l: p.name + ' v' + p.version + (p.active ? ' (active)' : '') })), TRK_UI.pid) : '<span class="muted small">' + esc(proc.name) + ' v' + proc.version + '</span>') +
-      seg('f', [{ v: 'open', l: 'Open' }, { v: 'all', l: 'All' }], TRK_UI.f) + '<input id="trkQ" placeholder="Filter…" value="' + esc(TRK_UI.q) + '"><span class="muted small">' + orders.length + ' job card(s)</span></div>';
+      '<input id="trkQ" placeholder="Filter…" value="' + esc(TRK_UI.q) + '"><span class="muted small">' + orders.length + ' job card(s)</span></div>';
     const steps = FMSEngine.topoOrder(proc.spec).map(id => proc.spec.steps.find(s => s.id === id));
-    h += '<div class="tbl-wrap" style="max-height:75vh"><table class="trk"><tr><th rowspan="2">Job card</th><th rowspan="2">Brand</th><th rowspan="2">Article</th>' + steps.map(s => '<th colspan="3" class="c">' + esc(s.name) + '</th>').join('') + '</tr><tr>' + steps.map(() => '<th>Planned</th><th>Actual</th><th class="num">Delay</th>').join('') + '</tr>' +
+    h += '<div class="tbl-wrap" style="max-height:75vh"><table class="trk"><tr><th colspan="4"></th>' + steps.map(s => '<th colspan="3" class="c">' + esc(s.name) + '</th>').join('') + '</tr><tr><th>Job card</th><th>Brand</th><th>Article</th><th>Status</th>' + steps.map(() => '<th>Planned</th><th>Actual</th><th class="num">Delay</th>').join('') + '</tr>' +
       (orders.length ? orders.map(o => {
         const r = resolveOrder(o);
-        return '<tr class="click" data-act="go" data-v="order" data-p="' + esc(o.id) + '"><td><b>' + esc(o.no) + '</b></td><td>' + esc(o.customer_name || o.brand || '') + '</td><td>' + esc(o.kind === 'jc' ? (o.line.article || '') + (o.line.colour ? ' · ' + o.line.colour : '') : (o.article || '')) + '</td>' + steps.map(sd => {
+        return '<tr class="click" data-act="go" data-v="order" data-p="' + esc(o.id) + '"><td><b>' + esc(o.no) + '</b></td><td>' + esc(o.customer_name || o.brand || '') + '</td><td>' + esc(o.kind === 'jc' ? (o.line.article || '') + (o.line.colour ? ' · ' + o.line.colour : '') : (o.article || '')) + '</td><td>' + esc(ordStatus({ o, st: orderState(o) })) + '</td>' + steps.map(sd => {
           const s = r.steps[sd.id]; const c = 'cell c-' + stCls(s.status);
           if (s.status === 'N/A') return '<td class="' + c + '">N/A</td><td class="' + c + '"></td><td class="' + c + '"></td>';
           return '<td class="' + c + '">' + (s.planned ? fmtDT(s.planned) : '') + '</td><td class="' + c + '">' + (s.actual ? fmtDT(s.actual) : '') + '</td><td class="num ' + c + (s.delayMinutes ? ' late-txt' : '') + '">' + (s.delayMinutes ? fmtDelay(s.delayMinutes) : '') + '</td>';
         }).join('') + '</tr>';
-      }).join('') : '<tr><td colspan="' + (steps.length * 3 + 3) + '" class="empty">No job cards</td></tr>') + '</table></div>';
+      }).join('') : '<tr><td colspan="' + (steps.length * 3 + 4) + '" class="empty">No job cards</td></tr>') + '</table></div>';
     setMain(h);
     onSeg(e => { TRK_UI[e.target.dataset.seg] = e.detail; VIEWS.tracker.render(); });
     $('#trkQ').addEventListener('input', e => { TRK_UI.q = e.target.value; clearTimeout(TRK_UI.t); TRK_UI.t = setTimeout(() => { VIEWS.tracker.render(); const i = $('#trkQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
