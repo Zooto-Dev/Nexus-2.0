@@ -1309,3 +1309,10 @@ tr.nogst td:first-child { box-shadow: inset 3px 0 0 #e11d48; }
 
 /* type-to-search box that stands in for a long dropdown */
 .ss-in { min-width: 180px; }
+
+/* tables that only got a frame for filter / paging keep their own line wrapping; a cell marked .wrap always wraps */
+.tbl-wrap.xf-auto table td, .tbl-wrap.xf-auto table th { white-space: normal; }
+.tbl-wrap table td.wrap { white-space: normal; }
+.icgrid td.wrap { min-width: 260px; overflow-wrap: anywhere; line-height: 1.5; }
+/* a long list of allowed values stays in a short box that scrolls on its own */
+.icgrid .ic-vals { max-height: 84px; overflow-y: auto; padding-right: 4px; }
