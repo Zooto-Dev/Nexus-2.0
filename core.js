@@ -27,7 +27,35 @@ const money = v => num(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const qtyFmt = v => num(v).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 function stCls(s) { return String(s || '').replace(/[^A-Za-z]/g, ''); }
 function stHtml(s) { return '<span class="st ' + stCls(s) + '">' + esc(s) + '</span>'; }
+/* Tabs that only repeat what a column already shows are not drawn (screen|tab): the column filter does that job.
+   segForceAll() keeps their state on "All" so no rows hide behind a tab nobody can see. */
+const SEG_DROP = new Set(['samples|smf', 'po|f', 'jobcards|f', 'requirements|f', 'poregister|porSt', 'planning|f', 'pcdesk|pcdF', 'escalations|escF', 'priceapproval|prst',
+  'vendorreq|vrf', 'leads|ldf', 'stockadj|sadjf', 'feedback|fbf', 'ea|eaF', 'mattrack|mtf', 'tasks|mtSt', 'home|htf', 'home|mrf', 'orders|f', 'todo|tdTab']);
+function segForceAll() {   // the screens' state objects live in other files, loaded after this one
+  if (typeof SMP_UI !== 'undefined') SMP_UI.f = 'all';
+  if (typeof PO_UI !== 'undefined') PO_UI.f = 'all';
+  if (typeof JC_UI !== 'undefined') JC_UI.f = 'all';
+  if (typeof PRQ_UI !== 'undefined') PRQ_UI.f = 'all';
+  if (typeof POR_UI !== 'undefined') POR_UI.st = 'all';
+  if (typeof PL_UI !== 'undefined') PL_UI.f = 'all';
+  if (typeof PCD_UI !== 'undefined') PCD_UI.f = 'all';
+  if (typeof ESC_UI !== 'undefined') ESC_UI.f = 'all';
+  if (typeof PRICE_UI !== 'undefined') PRICE_UI.st = '';
+  if (typeof VR_UI !== 'undefined') VR_UI.f = '';
+  if (typeof LD_UI !== 'undefined') LD_UI.f = 'all';
+  if (typeof SADJ_UI !== 'undefined') SADJ_UI.f = 'all';
+  if (typeof FB_UI !== 'undefined') FB_UI.f = 'all';
+  if (typeof EA_UI !== 'undefined') EA_UI.f = 'all';
+  if (typeof MTK_UI !== 'undefined') MTK_UI.f = 'all';
+  if (typeof MYT_UI !== 'undefined') MYT_UI.st = 'all';
+  if (typeof HT_UI !== 'undefined') HT_UI.f = 'all';
+  if (typeof MR_UI !== 'undefined') MR_UI.f = 'all';
+  if (typeof ORD_UI !== 'undefined') ORD_UI.f = 'all';
+  if (typeof TD_UI !== 'undefined') TD_UI.tab = 'all';
+  if (typeof KIT_UI !== 'undefined' && KIT_UI.f === 'open') KIT_UI.f = 'all';
+}
 function seg(name, options, value, attrs) {
+  if (typeof curView === 'function' && SEG_DROP.has(curView().v + '|' + name)) return '';
   return '<span class="seg" data-seg="' + esc(name) + '" ' + (attrs || '') + '>' + options.map(o => {
     const v = typeof o === 'object' ? o.v : o, l = typeof o === 'object' ? o.l : (o === '' ? 'None' : o);
     return '<button type="button" data-v="' + esc(v) + '" class="' + (String(v) === String(value == null ? '' : value) ? 'on' : '') + '">' + esc(l) + '</button>';
@@ -1037,7 +1065,7 @@ function route() {
   $('#nav').classList.remove('open');
   if (!view) { go('home'); return; }
   if (!(screenMod(v) && navScreens().some(x => x.v === v) ? canScreen(v, view.edit ? 'edit' : 'view') : can(view.mod, view.edit ? 'edit' : 'view'))) { setMain('<div class="panel empty">You do not have access to this screen. Ask an admin to update your role.</div>'); renderNav(); return; }
-  renderNav();
+  renderNav(); segForceAll();
   try { view.render(param); } catch (e) { console.error(e); setMain('<div class="panel">Error: ' + esc(e.message) + '</div>'); }
 }
 

@@ -320,7 +320,7 @@ VIEWS.tasks = {
           (sr.length ? sr.map(r => '<tr><td><b>' + esc(r.doer) + '</b></td><td>' + esc(r.dept) + '</td><td class="num">' + r.total + '</td><td class="num">' + r.completed + '</td><td class="num">' + r.onTime + '</td><td class="num">' + r.late + '</td><td class="num">' + r.overdue + '</td><td class="num">' + f1(r.onTimePct) + '</td><td class="num"><b class="' + scoreCls(r.score) + '">' + r.score.toFixed(2) + '</b></td></tr>').join('') : '<tr><td colspan="9" class="empty">No tasks in the last 30 days</td></tr>') + '</table></div>'; }
     } else {
       const k = MYT_UI.tab; const list = rows.filter(t => kind(t) === k);
-      const pick = st => list.filter(t => st === 'open' ? !t.done && ['Delayed', 'Pending', 'On hold'].includes(t.status) : st === 'done' ? t.done && t.actual >= since : st === 'today' ? !t.done && t.planned && ymdOf(t.planned) === todayYmd() : t.status === st);
+      const pick = st => list.filter(t => st === 'all' ? !t.done || (t.actual && t.actual >= since) : st === 'open' ? !t.done && ['Delayed', 'Pending', 'On hold'].includes(t.status) : st === 'done' ? t.done && t.actual >= since : st === 'today' ? !t.done && t.planned && ymdOf(t.planned) === todayYmd() : t.status === st);
       h += '<div class="toolbar">' + seg('mtSt', [{ v: 'open', l: 'Open · ' + pick('open').length }, { v: 'Delayed', l: 'Delayed · ' + pick('Delayed').length }, { v: 'today', l: 'Today · ' + pick('today').length }, { v: 'Upcoming', l: 'Upcoming · ' + pick('Upcoming').length }, { v: 'done', l: 'Done (30 days) · ' + pick('done').length }], MYT_UI.st) + '</div>';
       const shown = pick(MYT_UI.st).sort((a, b) => MYT_UI.st === 'done' ? b.actual - a.actual : (b.delay - a.delay) || ((a.planned || 0) - (b.planned || 0)));
       if (k === 'fms' && MYT_UI.st !== 'done' && MYT_UI.st !== 'Upcoming') {   // open FMS steps keep their Done button
@@ -737,9 +737,11 @@ async function punchSaveNow() {
 
 /* ---------------- Orders list ---------------- */
 const ORD_UI = { f: 'open', q: '' };
+// one word for where an order stands (the Status column; it replaces the Open / Late / On hold … tabs)
+function ordStatus(x) { return x.o.priority === 'Cancelled' ? 'Cancelled' : x.o.priority === 'On Hold' ? 'On hold' : x.st.label === 'Dispatched' ? 'Dispatched' : x.st.open && x.st.late > 0 ? 'Late' : x.st.open ? 'Open' : (x.st.label || ''); }
 VIEWS.orders = {
   mod: 'orders', render(param) {
-    if (param === 'late') ORD_UI.f = 'late'; else if (param) { ORD_UI.q = param; ORD_UI.f = 'all'; }
+    if (param === 'late') xfPreset('orders', { Status: ['Late'] }); else if (param) ORD_UI.q = param;
     const q = norm(ORD_UI.q);
     const bs = brandScope(); const rows = Store.all('orders').filter(o => brandOk(o.customer_name, bs)).sort((a, b) => b.created_at < a.created_at ? -1 : 1).map(o => ({ o, st: orderState(o), t: orderTotals(o), d: dispatchedQty(o) })).filter(x => {
       if (q && !norm(x.o.no + ' ' + x.o.customer_name + ' ' + x.o.buyer_po + ' ' + x.o.tooling_no + ' ' + (x.o.lines || []).map(l => l.article + ' ' + l.style + ' ' + l.colour).join(' ')).includes(q)) return false;
@@ -751,12 +753,12 @@ VIEWS.orders = {
     let h = '<div class="toolbar">' + seg('f', [{ v: 'open', l: 'Open' }, { v: 'late', l: 'Late' }, { v: 'hold', l: 'On hold' }, { v: 'done', l: 'Dispatched' }, { v: 'cancel', l: 'Cancelled' }, { v: 'all', l: 'All' }], ORD_UI.f) +
       '<input id="ordQ" placeholder="Order no / brand / PO / article / JC\u2026" value="' + esc(ORD_UI.q) + '"><span class="muted small">' + rows.length + ' order(s)</span><span class="grow"></span>' +
       '<button class="btn" data-act="orders-csv">Export CSV</button>' + (can('orders', 'edit') ? '<a class="btn primary" href="#/punch">+ Punch order</a>' : '') + '</div>';
-    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Time Stamp</th><th>Job Card No.</th><th>Order Date</th><th>Tooling/Mould No</th><th>Buyer PO NO</th><th>Po Expiry Date</th><th>Brand</th><th>Article</th><th>Style</th><th>Colour</th><th>Gender</th><th class="num">Qty</th><th>Channel</th><th>Size</th><th>Category</th><th>Packing Assortment/Solid</th><th>Assortment Qty /Solid Qty</th><th>Priority</th></tr>' +
+    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Time Stamp</th><th>Job Card No.</th><th>Order Date</th><th>Tooling/Mould No</th><th>Buyer PO NO</th><th>Po Expiry Date</th><th>Brand</th><th>Article</th><th>Style</th><th>Colour</th><th>Gender</th><th class="num">Qty</th><th>Channel</th><th>Size</th><th>Category</th><th>Packing Assortment/Solid</th><th>Assortment Qty /Solid Qty</th><th>Priority</th><th>Status</th></tr>' +
       (rows.length ? rows.flatMap(x => (x.o.lines || []).map((l, li) => '<tr class="click' + (li === 0 ? ' bomfirst' : '') + '" data-act="go" data-v="order" data-p="' + esc(x.o.id) + '">' +
         '<td>' + fmtDT(x.o.created_at) + '</td><td><b>' + esc(l.jc_no || '') + '</b></td><td>' + fmtD(x.o.order_date) + '</td><td>' + esc(x.o.tooling_no || '') + '</td><td>' + esc(x.o.buyer_po || '') + '</td><td>' + fmtD(x.o.po_expiry_date) + '</td><td>' + esc(x.o.customer_name) + '</td>' +
         '<td><b>' + esc(l.article) + '</b></td><td>' + esc(l.style || '') + '</td><td>' + esc(l.colour || '') + '</td><td>' + esc(l.gender || '') + '</td><td class="num">' + qtyFmt(l.qty) + '</td><td>' + esc(x.o.channel || '') + '</td><td>' + esc(l.size_run || l.size || '') + '</td><td>' + esc(x.o.category || '') + '</td>' +
-        '<td>' + esc(l.pack || '') + '</td><td>' + esc(sizeSummary(l)) + '</td><td>' + esc(x.o.priority || '') + '</td></tr>')).join('') :
-        '<tr><td colspan="18" class="empty">No orders</td></tr>') + '</table></div>';
+        '<td>' + esc(l.pack || '') + '</td><td>' + esc(sizeSummary(l)) + '</td><td>' + esc(x.o.priority || '') + '</td><td>' + esc(ordStatus(x)) + '</td></tr>')).join('') :
+        '<tr><td colspan="19" class="empty">No orders</td></tr>') + '</table></div>';
     setMain(h); VIEWS.orders.rows = rows;
     onSeg(e => { ORD_UI.f = e.detail; VIEWS.orders.render(); });
     $('#ordQ').addEventListener('input', e => { ORD_UI.q = e.target.value; clearTimeout(ORD_UI.t); ORD_UI.t = setTimeout(() => { VIEWS.orders.render(); const i = $('#ordQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });

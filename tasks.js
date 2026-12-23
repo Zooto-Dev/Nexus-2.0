@@ -424,7 +424,7 @@ VIEWS.pcdesk = {
     const holds = Store.all('task_holds').slice().sort((a, b) => (!a.to && b.to ? -1 : a.to && !b.to ? 1 : (b.at || '') < (a.at || '') ? -1 : 1));
     let h = '<div class="toolbar">' + seg('pcdTab', [{ v: 'tickets', l: 'Tickets · ' + open.filter(e => e.level === 1).length }, { v: 'tasks', l: 'All tasks' }, { v: 'holds', l: 'On hold · ' + holds.filter(x => !x.to).length }, { v: 'team', l: 'Team' }], PCD_UI.tab) + '</div>';
     if (PCD_UI.tab === 'tickets') {
-      const rows = open.filter(e => PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : e.level === 1).sort((a, b) => escAgeDays(b) - escAgeDays(a));
+      const rows = open.filter(e => PCD_UI.f === 'all' || (PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : e.level === 1)).sort((a, b) => escAgeDays(b) - escAgeDays(a));
       h += '<div class="toolbar">' + seg('pcdF', [{ v: 'open', l: 'Open tickets' }, { v: 'ready', l: 'Can escalate · ' + nReady }, { v: 'l2', l: 'Level 2 · ' + nL2 }], PCD_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>' + escTable(rows, false, true);
     } else if (PCD_UI.tab === 'tasks') {
       const all = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');

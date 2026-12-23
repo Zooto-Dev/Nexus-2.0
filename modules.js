@@ -2221,7 +2221,7 @@ VIEWS.tickets = {
     const edit = can('tickets', 'edit'); const sa = isSuperAdmin();
     const all = Store.all('tickets').slice().sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
     const nAcc = all.filter(t => t.status === 'Pending approval').length;
-    let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'open', l: 'Open' }, { v: 'acc', l: 'Access approval' + (nAcc ? ' · ' + nAcc : '') }, { v: 'esc', l: 'Escalated' }, { v: 'closed', l: 'Closed' }, { v: 'all', l: 'All' }, { v: 'stats', l: 'By person' }], TKT_UI.f) +
+    let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'all', l: 'Tickets' }, { v: 'stats', l: 'By person' }], TKT_UI.f === 'stats' ? 'stats' : (TKT_UI.f = 'all')) +
       '<span class="grow"></span>' + (edit ? newBtn('Raise ticket', 'home-ticket') : '') + '</div>';
     if (TKT_UI.f === 'stats') {
       // who raises how many of which type

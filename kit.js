@@ -198,7 +198,7 @@ VIEWS.kits = {
     const due = []; const horizon = ymdOf(new Date(Date.now() + KIT_LEAD_DAYS * 86400000));
     if (typeof mtOpenJcs === 'function') mtOpenJcs().forEach(j => kitProcesses(j).forEach(proc => { if (kitOf(j.no, proc)) return; const d = kitProdDate(j, proc); const rows = kitNeedRows(j, proc); if (!rows.length) return; due.push({ j, proc, d, rows, short: rows.filter(r => r.short > 1e-9), soon: d && d <= horizon }); }));
     due.sort((a, b) => (a.d || '9999') < (b.d || '9999') ? -1 : 1);
-    let h = '<div class="toolbar">' + kitTabs() + seg('kitf', [{ v: 'mine', l: 'With me' }, { v: 'open', l: 'Open kits' }, { v: 'all', l: 'All' }], KIT_UI.f) + '<span class="grow"></span>' +
+    let h = '<div class="toolbar">' + kitTabs() + seg('kitf', [{ v: 'mine', l: 'With me' }, { v: 'all', l: 'All' }], KIT_UI.f) + '<span class="grow"></span>' +
       (plan ? '<button class="btn ' + (KIT_UI.form ? '' : 'primary') + '" data-act="kit-new">' + (KIT_UI.form ? 'Close' : '+ Digital kit') + '</button>' : '') + '</div>';
     if (KIT_UI.form && plan) {
       const jcs = (typeof mtOpenJcs === 'function' ? mtOpenJcs() : []).slice().sort((a, b) => String(a.no).localeCompare(String(b.no)));
