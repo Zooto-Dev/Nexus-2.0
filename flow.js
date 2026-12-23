@@ -416,7 +416,7 @@ VIEWS.inward = {
       const right = [[U.bt + ' Qty *', inp('qty', 'number')]]
         .concat(qc ? [['QC No *', inp('qc_no')], ['QC Report *', attachBox('id="inwQc" accept="image/*,application/pdf"', U.qcDoc, 'Attach QC report')]] : [])
         .concat([[U.bt + ' Photo *', attachBox('id="inwPhoto" accept="image/*,application/pdf"', U.photo, 'Attach the ' + U.bt.toLowerCase() + ' photo or PDF')], ['Remark', inp('remark')]]);
-      h += '<div class="card"><div class="card-b"><div class="inwform">' + kvTable(left) + kvTable(right) + '</div>' +
+      h += '<div class="card"><div class="card-b"><div class="inwform">' + kvTable(left) + kvTable(right) + '</div>' + (typeof aiBillBox === 'function' ? aiBillBox(U) : '') +
         '</div><div class="card-f"><button class="btn primary" data-act="inw-save">Save</button><span id="niMsg" class="small"></span></div></div>';
     }
     const am = Store.all('inwards').filter(i => i.inv_status === 'Amend');

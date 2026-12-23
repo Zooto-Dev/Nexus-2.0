@@ -586,7 +586,6 @@ function canScreen(v, level) {
   if (v === 'invapproval' && typeof mySampleInwards === 'function' && mySampleInwards().length) return true;
   // the Store builds and issues kits, so the Kits screen opens for it without Production access
   if (v === 'kits' && (can('store', level || 'view') || can('production', level || 'view'))) return true;
-  if (v === 'asknexus') return typeof aiOk === 'function' && aiOk();
   const mod = screenMod(v); if (!mod) return false;
   const r = myRole(); if (!r) return false;
   if (mod === 'users') return !!r.system;
@@ -985,7 +984,6 @@ const NAV = [
   { menu: 'Accounts', items: [
     { v: 'invoices', l: 'Invoices', mod: 'accounts' }] },
   { menu: 'Operations', items: [
-    { v: 'asknexus', l: 'Ask Nexus (AI)', mod: 'tasks', ai: true },
     { v: 'alltasks', l: 'Task Tracker', mod: 'tasks' },
     { v: 'pcdesk', l: 'PC Desk', mod: 'tasks', pc: true },
     { v: 'escalations', l: 'Escalations', mod: 'tasks' },
@@ -1045,7 +1043,7 @@ const NAV_IC = {
 function navIc(name) { const p = NAV_IC[name]; return p ? '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>' : ''; }
 // one screen's menu item, and whether this person may open it
 function navItem(v) { for (const g of NAV) for (const i of (g.items || [g])) if (i.v === v) return i; return null; }
-function navItemOk(n) { return (!n.ai || (typeof aiOk === 'function' && aiOk())) && (!n.sa || isSuperAdmin()) && (!n.pc || isSuperAdmin() || (typeof isPcUser === 'function' && isPcUser())) && canScreen(n.v, n.edit ? 'edit' : 'view'); }
+function navItemOk(n) { return (!n.sa || isSuperAdmin()) && (!n.pc || isSuperAdmin() || (typeof isPcUser === 'function' && isPcUser())) && canScreen(n.v, n.edit ? 'edit' : 'view'); }
 function navGroupFirst(n) { return (n.grp || []).find(v => { const i = navItem(v); return i && navItemOk(i); }) || ''; }
 // the tabs on top of a grouped screen (Settings, Users & Access, Audit Log & History, WhatsApp & Mail Log)
 function navGroupTabs(v) {

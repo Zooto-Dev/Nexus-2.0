@@ -1,7 +1,7 @@
 // Nexus AI: "Ask Nexus" (questions answered from live Nexus data) and bill / invoice reading.
 // Only users the Super Admin ticks in Settings → AI access (settings.main.ai_users) may call it; Super Admin always can.
 // Secret (Supabase → Edge Functions → Secrets): ANTHROPIC_API_KEY. It never leaves this function.
-// The model only READS: it has one search tool over a fixed list of collections; contact fields are stripped.
+// The model only READS: count / search / get over a fixed list of collections, plus the tasks list the app sends; contact fields are stripped.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import Anthropic from 'npm:@anthropic-ai/sdk';
 
@@ -26,15 +26,58 @@ function clean(v: any, depth = 0): any {
   if (Array.isArray(v)) return v.slice(0, 60).map((x) => clean(x, depth + 1));
   const o: Doc = {}; for (const k of Object.keys(v)) { if (DROP.has(k) || /^data:|base64/.test(String(v[k]).slice(0, 20))) continue; o[k] = clean(v[k], depth + 1); } return o;
 }
-async function search(col: string, text: string, limit: number) {
+const tok = (t: string) => String(t || '').toLowerCase().split(/\s+/).filter(Boolean);
+const hasAll = (d: Doc, words: string[]) => { if (!words.length) return true; const s = JSON.stringify(d).toLowerCase(); return words.every((w) => s.includes(w)); };
+const getPath = (d: Doc, f: string) => String(f || '').split('.').reduce((o: any, k) => (o == null ? undefined : o[k]), d);
+const matchWhere = (d: Doc, where: Doc | undefined) => !where || Object.keys(where).every((k) => String(getPath(d, k) ?? '').toLowerCase() === String(where[k] ?? '').toLowerCase());
+const COL_CACHE = new Map<string, Doc[]>();
+async function rowsOf(col: string): Promise<Doc[]> {
+  if (COL_CACHE.has(col)) return COL_CACHE.get(col)!;
+  const { data } = await db.from('nx_docs').select('data').eq('collection', col).order('updated_at', { ascending: false }).limit(5000);
+  const all = (data || []).map((r: { data: Doc }) => r.data); COL_CACHE.set(col, all); return all;
+}
+// one short line per record: top-level plain fields only; lists shown as their length
+function brief(d: Doc) {
+  const o: Doc = {};
+  for (const k of Object.keys(d)) {
+    if (DROP.has(k) || /^(rev|updated_by|updated_at|created_by|demo|mock_.*)$/.test(k)) continue;
+    const v = d[k];
+    if (v == null || v === '') continue;
+    if (Array.isArray(v)) { o[k] = '[' + v.length + ']'; continue; }
+    if (typeof v === 'object') continue;
+    const s = String(v); if (/^data:/.test(s)) continue;
+    o[k] = s.length > 80 ? s.slice(0, 80) + '…' : v;
+  }
+  return o;
+}
+async function toolRun(name: string, a: Doc, tasksTxt: string) {
+  if (name === 'tasks') {
+    const lines = tasksTxt ? tasksTxt.split('\n') : [];
+    const words = tok(a.text); const st = String(a.status || '').toLowerCase();
+    const hit = lines.filter((l) => { const s = l.toLowerCase(); return words.every((w) => s.includes(w)) && (!st || s.split('\t')[7] === st); });
+    const by: Doc = {}; hit.forEach((l) => { const c = l.split('\t'); const k = a.group_by === 'status' ? c[7] : a.group_by === 'task' ? c[1] : c[4]; by[k] = (by[k] || 0) + 1; });
+    return { total_tasks: lines.length, matched: hit.length, groups: a.group_by ? by : undefined, rows: hit.slice(0, Math.min(40, Number(a.limit) || 25)).join('\n') };
+  }
+  const col = String(a.collection || '');
   if (!COLS.includes(col)) return { error: 'collection not allowed', allowed: COLS };
-  const { data } = await db.from('nx_docs').select('data').eq('collection', col).order('updated_at', { ascending: false }).limit(4000);
-  const words = String(text || '').toLowerCase().split(/\s+/).filter(Boolean);
-  const all = (data || []).map((r: { data: Doc }) => r.data);
-  const hit = words.length ? all.filter((d) => { const s = JSON.stringify(d).toLowerCase(); return words.every((w) => s.includes(w)); }) : all;
-  const rows = hit.slice(0, Math.min(40, Math.max(1, limit || 20))).map((d) => clean(d));
-  let s = JSON.stringify(rows); if (s.length > 60000) s = s.slice(0, 60000) + '…(cut)';
-  return { collection: col, total_in_collection: all.length, matched: hit.length, shown: rows.length, rows: s };
+  const all = await rowsOf(col);
+  const hit = all.filter((d) => matchWhere(d, a.where) && hasAll(d, tok(a.text)));
+  if (name === 'count') {
+    const out: Doc = { collection: col, total_in_collection: all.length, matched: hit.length };
+    if (a.group_by) { const g: Doc = {}; hit.forEach((d) => { const k = String(getPath(d, a.group_by) ?? '(blank)') || '(blank)'; g[k] = (g[k] || 0) + 1; }); out.groups = Object.fromEntries(Object.entries(g).sort((x: any, y: any) => y[1] - x[1]).slice(0, 40)); }
+    if (a.sum) out.sum = hit.reduce((s, d) => s + (Number(getPath(d, a.sum)) || 0), 0);
+    return out;
+  }
+  if (name === 'get') {
+    const k = String(a.key || '').toLowerCase();
+    const d = all.find((x) => [x.id, x.no, x.po_no, x.jc_no, x.order_no, x.code, x.name].some((v) => v != null && String(v).toLowerCase() === k)) || hit[0];
+    if (!d) return { error: 'not found' };
+    let s = JSON.stringify(clean(d)); if (s.length > 20000) s = s.slice(0, 20000) + '…(cut)';
+    return { collection: col, record: s };
+  }
+  // search: brief rows
+  const rows = hit.slice(0, Math.min(25, Math.max(1, Number(a.limit) || 10))).map(brief);
+  return { collection: col, matched: hit.length, shown: rows.length, rows };
 }
 
 Deno.serve(async (req) => {
@@ -56,26 +99,33 @@ Deno.serve(async (req) => {
     const ai = new Anthropic({ apiKey: key });
 
     if (b.action === 'ask') {
+      COL_CACHE.clear();
       const q = String(b.question || '').slice(0, 2000).trim(); if (!q) return out({ error: 'Type a question' }, 400);
-      const ctx = typeof b.tasks === 'string' ? b.tasks.slice(0, 40000) : '';
-      const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).filter((m: Doc) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: Doc) => ({ role: m.role, content: m.text.slice(0, 4000) }));
-      const system = 'You are Ask Nexus, the assistant inside Nexus 2.0, the ERP of Zooto Fashion (footwear maker). Answer from Nexus data only: call the search tool to look things up; never invent numbers. ' +
-        'Today is ' + new Date().toISOString().slice(0, 10) + '. Reply in the language the user writes in (Hinglish if they write Hinglish), short and clear; use a small table when listing rows. Dates with the year. If the data does not answer it, say so. You can only read data, never change it. ' +
-        'Collections: ' + COLS.join(', ') + '. Tasks, planned/actual and delays are in the TASKS block below (from the user\'s own Nexus screen), not in the collections.\n\nTASKS (open and recent, tab separated: source, task, ref, party, doer, planned, actual, status, delay min):\n' + (ctx || '(none sent)');
-      const tools: any[] = [{ name: 'search', description: 'Read Nexus records. Returns the newest records of a collection whose text contains every word of `text` (empty text = newest records).', input_schema: { type: 'object', properties: { collection: { type: 'string', enum: COLS }, text: { type: 'string', description: 'words to match, e.g. a PO no., vendor, article, brand' }, limit: { type: 'integer', minimum: 1, maximum: 40 } }, required: ['collection'] } }];
+      const tasksTxt = typeof b.tasks === 'string' ? b.tasks.slice(0, 120000) : '';
+      const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).filter((m: Doc) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: Doc) => ({ role: m.role, content: m.text.slice(0, 3000) }));
+      const system = 'You are Ask Nexus, the assistant inside Nexus 2.0, the ERP of Zooto Fashion (footwear maker). Answer only from Nexus data through the tools; never guess numbers. ' +
+        'For "how many / kitne / total" questions use count (exact; group_by for breakdowns, sum for totals). Use search to list records (it shows each record\'s field names), and get for one record\'s full detail (lines etc.). Tasks, delays, pending work, doers: use the tasks tool. ' +
+        'Use as few tool calls as you can. Today is ' + new Date().toISOString().slice(0, 10) + '. Reply in the user\'s language (Hinglish if they write Hinglish), short; a small markdown table when listing. Dates with the year. If the data does not answer it, say so. You only read data. Collections: ' + COLS.join(', ');
+      const where = { type: 'object', description: 'exact field matches, e.g. {"status":"Open","brand":"SNITCH"}', additionalProperties: { type: 'string' } };
+      const colP = { type: 'string', enum: COLS };
+      const tools: any[] = [
+        { name: 'count', description: 'Exact count of records in a collection, optionally filtered, grouped by a field, or summing a numeric field.', input_schema: { type: 'object', properties: { collection: colP, where, text: { type: 'string', description: 'words every record must contain' }, group_by: { type: 'string' }, sum: { type: 'string' } }, required: ['collection'] } },
+        { name: 'search', description: 'List records (newest first) as short rows of their top-level fields.', input_schema: { type: 'object', properties: { collection: colP, where, text: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 25 } }, required: ['collection'] } },
+        { name: 'get', description: 'Full detail of one record by its no. / id / code / name.', input_schema: { type: 'object', properties: { collection: colP, key: { type: 'string' } }, required: ['collection', 'key'] } },
+        { name: 'tasks', description: 'Tasks (FMS steps, checklist, Nexus activities, tickets): columns source, task, ref, party, doer, planned, actual, status (Pending / Late / Done / Done late), delay. Filter by words and status; group_by doer, status or task gives counts.', input_schema: { type: 'object', properties: { text: { type: 'string' }, status: { type: 'string', enum: ['Pending', 'Late', 'Done', 'Done late'] }, group_by: { type: 'string', enum: ['doer', 'status', 'task'] }, limit: { type: 'integer', minimum: 1, maximum: 40 } } } }];
       const msgs: any[] = [...hist, { role: 'user', content: q }];
-      let used = { input: 0, output: 0 };
+      const used = { input: 0, output: 0, cache_read: 0 };
       for (let i = 0; i < 6; i++) {
-        const r: any = await ai.messages.create({ model: FAST, max_tokens: 4000, system, tools, messages: msgs, output_config: { effort: 'low' } } as any);
-        used.input += r.usage?.input_tokens || 0; used.output += r.usage?.output_tokens || 0;
+        const r: any = await ai.messages.create({ model: FAST, max_tokens: 3000, system, tools, messages: msgs, output_config: { effort: 'low' }, cache_control: { type: 'ephemeral' } } as any);
+        used.input += (r.usage?.input_tokens || 0) + (r.usage?.cache_creation_input_tokens || 0); used.cache_read += r.usage?.cache_read_input_tokens || 0; used.output += r.usage?.output_tokens || 0;
         if (r.stop_reason !== 'tool_use') {
           const text = (r.content || []).filter((c: Doc) => c.type === 'text').map((c: Doc) => c.text).join('\n').trim();
-          await db.from('nx_docs').insert({ collection: 'audit', id: 'ai' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), user: meUser.name || me.email, user_id: meUser.id || '', action: 'ai.ask', ref: q.slice(0, 120), detail: 'tokens in ' + used.input + ' / out ' + used.output } });
+          await db.from('nx_docs').insert({ collection: 'audit', id: 'ai' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), user: meUser.name || me.email, user_id: meUser.id || '', action: 'ai.ask', ref: q.slice(0, 120), detail: 'tokens in ' + used.input + ' / cached ' + used.cache_read + ' / out ' + used.output } });
           return out({ ok: true, answer: text || (r.stop_reason === 'refusal' ? 'The AI declined this question.' : 'No answer.'), usage: used });
         }
         msgs.push({ role: 'assistant', content: r.content });
         const results = [];
-        for (const c of r.content) if (c.type === 'tool_use') results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(await search(String(c.input?.collection || ''), String(c.input?.text || ''), Number(c.input?.limit || 20))) });
+        for (const c of r.content) if (c.type === 'tool_use') { let res = JSON.stringify(await toolRun(c.name, c.input || {}, tasksTxt)); if (res.length > 30000) res = res.slice(0, 30000) + '…(cut)'; results.push({ type: 'tool_result', tool_use_id: c.id, content: res }); }
         msgs.push({ role: 'user', content: results });
       }
       return out({ ok: true, answer: 'This needs too many lookups — please ask a narrower question.', usage: used });
