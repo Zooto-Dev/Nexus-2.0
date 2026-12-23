@@ -17,6 +17,16 @@ function jwtUser(jwt: string): string {
 }
 const db = createClient(Deno.env.get('SUPABASE_URL')!, adminKey(), { auth: { persistSession: false } });
 const FAST = 'claude-haiku-5-5', BETTER = 'claude-sonnet-5-6';
+const GUIDE = 'HOW-TO GUIDE (Nexus 2.0 menus; use only this for "how do I / kaise" questions, never invent a path): ' +
+  'Make a BOM: Development > BOM, fill the article and items, Save (it goes to the Development Head for approval). ' +
+  'Approve / reject a BOM: Development > Created BOM, pending rows have Approve / Reject (needs BOM approval access). Only an approved BOM can be used in a job card. ' +
+  'New item / material: Development > Item Creation. Punch an order: Merchant > Punch Order; see orders: Merchant > Orders. ' +
+  'Job card: Merchant > Job Card > New job card. Material status of job cards: Merchant > Material Tracking. Sample: Merchant > Sample Entry / Sample Tracker. ' +
+  'Raise a PO: Purchase > Purchase Order; approve: Purchase > PO Approval; what to buy: Purchase > Net Requirement. Vendors: Purchase > Vendors. ' +
+  'Gate entry of a bill: Store > Inwarding > + Gate Entry; invoice approval: Purchase > Invoice Approval; QC: Store > QC Check; GRN: Store > GRN; stock: Store > Stock View. ' +
+  'Material issue: Production > Requisition Slip, then Store > Issuance. Kits: Production > Kits. Dispatch: Dispatch > Ready to Dispatch; RFD: Dispatch > RFD & Dispatch Tracker. ' +
+  'My tasks: Task > My Tasks; checklist: Task > Checklist; ticket: Operations > Raise Ticket; all tasks: Operations > Task Tracker. ' +
+  'If the guide does not cover it, say in one line to ask the admin.';
 // collections the AI may read
 const COLS = ['orders', 'job_cards', 'purchase_orders', 'grns', 'inwards', 'vendors', 'materials', 'items', 'boms', 'samples', 'dispatches', 'issues', 'requisitions', 'tickets', 'checklist', 'escalations', 'customers', 'kits', 'stock_adj', 'prod_reports', 'rfd_receipts', 'dispatch_entries', 'sourcing', 'price_requests', 'opening_stock', 'rtvs', 'rgps'];
 const DROP = new Set(['email', 'mobile', 'phone', 'real_email', 'real_mobile', 'wa_numbers', 'contacts', 'pan', 'bank', 'account_no', 'ifsc', 'password', 'pin', 'pin_seed', 'seed', 'otp', 'token', 'photos', 'files', 'image', 'images', 'attachments', 'proof']);
@@ -105,7 +115,7 @@ Deno.serve(async (req) => {
       const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).filter((m: Doc) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: Doc) => ({ role: m.role, content: m.text.slice(0, 3000) }));
       const system = 'You are Ask Nexus, the assistant inside Nexus 2.0, the ERP of Zooto Fashion (footwear maker). Answer only from Nexus data through the tools; never guess numbers. ' +
         'For "how many / kitne / total" questions use count (exact; group_by for breakdowns, sum for totals). Use search to list records (it shows each record\'s field names), and get for one record\'s full detail (lines etc.). Tasks, delays, pending work, doers: use the tasks tool. ' +
-        'Use as few tool calls as you can. Today is ' + new Date().toISOString().slice(0, 10) + '. Reply in the user\'s language (Hinglish if they write Hinglish), short; a small markdown table when listing. Dates with the year. If the data does not answer it, say so. You only read data. Collections: ' + COLS.join(', ');
+        'Use as few tool calls as you can. Keep answers very short: 1-3 lines; a small table only when listing more than 3 rows; no extra advice or offers. Today is ' + new Date().toISOString().slice(0, 10) + '. Reply in the user\'s language (Hinglish if they write Hinglish). Dates with the year. If the data does not answer it, say so. You only read data. Collections: ' + COLS.join(', ') + '. ' + GUIDE;
       const where = { type: 'object', description: 'exact field matches, e.g. {"status":"Open","brand":"SNITCH"}', additionalProperties: { type: 'string' } };
       const colP = { type: 'string', enum: COLS };
       const tools: any[] = [

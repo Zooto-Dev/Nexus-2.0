@@ -60,6 +60,16 @@ const text = (body: string) => ({ type: 'text', text: { preview_url: false, body
 const buttons = (body: string, btns: [string, string][]) => ({ type: 'interactive', interactive: { type: 'button', body: { text: body }, action: { buttons: btns.slice(0, 3).map(([id, t]) => ({ type: 'reply', reply: { id, title: cut(t, 20) } })) } } });
 const list = (body: string, btn: string, rows: { id: string; title: string; description?: string }[]) => ({ type: 'interactive', interactive: { type: 'list', body: { text: body }, action: { button: cut(btn, 20), sections: [{ title: 'Choose one', rows: rows.slice(0, 10).map((r) => ({ id: r.id.slice(0, 200), title: cut(r.title, 24), ...(r.description ? { description: cut(r.description, 72) } : {}) })) }] } } });
 
+const GUIDE = 'HOW-TO GUIDE (Nexus 2.0 menus; use only this for "how do I / kaise" questions, never invent a path): ' +
+  'Make a BOM: Development > BOM, fill the article and items, Save (it goes to the Development Head for approval). ' +
+  'Approve / reject a BOM: Development > Created BOM, pending rows have Approve / Reject (needs BOM approval access). Only an approved BOM can be used in a job card. ' +
+  'New item / material: Development > Item Creation. Punch an order: Merchant > Punch Order; see orders: Merchant > Orders. ' +
+  'Job card: Merchant > Job Card > New job card. Material status of job cards: Merchant > Material Tracking. Sample: Merchant > Sample Entry / Sample Tracker. ' +
+  'Raise a PO: Purchase > Purchase Order; approve: Purchase > PO Approval; what to buy: Purchase > Net Requirement. Vendors: Purchase > Vendors. ' +
+  'Gate entry of a bill: Store > Inwarding > + Gate Entry; invoice approval: Purchase > Invoice Approval; QC: Store > QC Check; GRN: Store > GRN; stock: Store > Stock View. ' +
+  'Material issue: Production > Requisition Slip, then Store > Issuance. Kits: Production > Kits. Dispatch: Dispatch > Ready to Dispatch; RFD: Dispatch > RFD & Dispatch Tracker. ' +
+  'My tasks: Task > My Tasks; checklist: Task > Checklist; ticket: Operations > Raise Ticket; all tasks: Operations > Task Tracker. ' +
+  'If the guide does not cover it, say in one line to ask the admin.';
 const AI_COLS = ['orders', 'job_cards', 'purchase_orders', 'grns', 'inwards', 'vendors', 'materials', 'items', 'boms', 'samples', 'dispatches', 'issues', 'requisitions', 'tickets', 'checklist', 'escalations', 'customers', 'kits', 'stock_adj', 'prod_reports', 'rfd_receipts', 'dispatch_entries', 'sourcing', 'price_requests', 'opening_stock', 'rtvs', 'rgps'];
 const AI_DROP = new Set(['email', 'mobile', 'phone', 'real_email', 'real_mobile', 'wa_numbers', 'contacts', 'pan', 'bank', 'account_no', 'ifsc', 'password', 'pin', 'pin_seed', 'seed', 'otp', 'token', 'photos', 'files', 'image', 'images', 'attachments', 'proof']);
 function aiClean(v: any, depth = 0): any {
@@ -77,6 +87,12 @@ async function staffAi(db: any, m: Doc) {
   const u = (uRows || []).map((r: Doc) => r.data).find((x: Doc) => x && x.active !== false && ids.includes(x.id) && last10(x.mobile) === me);
   if (!u) return false;
   const q = String(m.text?.body || '').trim().slice(0, 1500); if (!q) return true;
+  // a plain greeting gets a fixed short intro (no AI call)
+  if (/^(hi+|hello+|hey+|hii+|helo|namaste|namaskar|start|menu)[\s!.]*$/i.test(q)) {
+    const { data: seen0 } = await db.from('nx_wa_msgs').select('id').eq('id', String(m.id)).maybeSingle(); if (seen0) return true;
+    await waSend(db, String(m.from), text('Hello ' + String(u.name || '').split(' ')[0] + '! I am Ask Nexus, the Nexus 2.0 assistant of Zooto Fashion. Ask me about orders, job cards, POs, GRNs, stock or dispatch.'), 'AI: greeting');
+    return true;
+  }
   // Meta re-sends a webhook it thinks timed out: answer each message only once
   const { data: seen } = await db.from('nx_wa_msgs').select('id').eq('id', String(m.id)).maybeSingle(); if (seen) return true;
   await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: String(m.from || '').replace(/\D/g, ''), dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
@@ -89,8 +105,8 @@ async function staffAi(db: any, m: Doc) {
     let s = JSON.stringify(hit.slice(0, Math.min(40, Math.max(1, limit || 20))).map((d: Doc) => aiClean(d))); if (s.length > 60000) s = s.slice(0, 60000) + '…(cut)';
     return { collection: col, total: all.length, matched: hit.length, rows: s };
   };
-  const system = 'You are Ask Nexus on WhatsApp, for staff of Zooto Fashion (footwear maker), answering from the Nexus ERP. Use the search tool; never invent numbers. Today is ' + new Date().toISOString().slice(0, 10) +
-    '. Reply in the language the user writes in, short, plain text for WhatsApp (no markdown tables; use simple lines). Dates with the year. You can only read data. Task delays are not in this data: for those, tell them to use Ask Nexus in the app. Collections: ' + AI_COLS.join(', ');
+  const system = 'You are Ask Nexus on WhatsApp, the Nexus 2.0 assistant for staff of Zooto Fashion (footwear maker). If you introduce yourself, say you are the Nexus 2.0 assistant. Use the search tool; never invent numbers. Today is ' + new Date().toISOString().slice(0, 10) +
+    '. Reply in the language the user writes in, plain text for WhatsApp (no markdown tables). Keep answers very short: 1-3 lines; a small table only when listing more than 3 rows; no extra advice or offers. Dates with the year. You can only read data. Task delays are not in this data: for those, say to use Ask Nexus in the app. Collections: ' + AI_COLS.join(', ') + '. ' + GUIDE;
   const tools: any[] = [{ name: 'search', description: 'Read Nexus records: newest records of a collection whose text contains every word of `text`.', input_schema: { type: 'object', properties: { collection: { type: 'string', enum: AI_COLS }, text: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 40 } }, required: ['collection'] } }];
   const msgs: any[] = [{ role: 'user', content: q }]; let ans = '', tin = 0, tout = 0;
   for (let i = 0; i < 6 && !ans; i++) {
