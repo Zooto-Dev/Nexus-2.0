@@ -847,8 +847,8 @@ let JCF = null;   // job card form state
 function jcOrderLine(o, idx) { return (o.lines || [])[idx] || {}; }
 // the same article can have a BOM for more than one brand: only the order's brand (or a BOM with no brand) may load
 const bomFinal = b => !b.status || b.status === 'Final';   // BOMs made before approval existed carry no status
-function jcBomFor(article, colour, brand, style) {
-  let all = Store.all('boms').filter(x => norm(x.article) === norm(article) && bomFinal(x));
+function jcBomFor(article, colour, brand, style, orPending) {
+  let all = Store.all('boms').filter(x => norm(x.article) === norm(article) && (bomFinal(x) || (orPending && x.status === 'Pending')));
   if (brand) all = all.filter(x => !x.brand || norm(x.brand) === norm(brand));
   const rank = x => (brand && x.brand && norm(x.brand) === norm(brand) ? 8 : 0) + (colour && x.colour && norm(x.colour) === norm(colour) ? 4 : 0) + (style && x.style && norm(x.style) === norm(style) ? 2 : 0);
   return all.sort((p, q) => rank(q) - rank(p) || (q.version || 0) - (p.version || 0))[0] || null;
