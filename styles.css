@@ -1308,7 +1308,8 @@ tr.nogst td:first-child { box-shadow: inset 3px 0 0 #e11d48; }
 .tbl-wrap.xf-auto { border: 0; box-shadow: none; background: transparent; border-radius: 0; }
 
 /* type-to-search box that stands in for a long dropdown */
-.ss-in { min-width: 180px; }
+.ss-in { min-width: 140px; max-width: 100%; box-sizing: border-box; }
+td > .ss-in, label > .ss-in { width: 100%; }
 
 /* tables that only got a frame for filter / paging keep their own line wrapping; a cell marked .wrap always wraps */
 .tbl-wrap.xf-auto table td, .tbl-wrap.xf-auto table th { white-space: normal; }

@@ -1336,7 +1336,8 @@ function selSearch(root) {
     const fill = () => { dl.innerHTML = ''; Array.from(sel.options).forEach(o => { if (!o.value || o.disabled) return; const x = document.createElement('option'); x.value = labelOf(o); dl.appendChild(x); }); };
     const show = () => { const o = sel.options[sel.selectedIndex]; inp.value = o && o.value ? labelOf(o) : ''; inp.disabled = sel.disabled; };
     fill(); show();
-    const w = sel.offsetWidth; if (w) inp.style.minWidth = Math.max(w, 180) + 'px';
+    // never wider than the dropdown it replaces was meant to be: a long option must not stretch the form
+    inp.style.width = sel.style.width || (sel.closest('td, .jckv, .row, label') ? '100%' : '');
     if (sel.id) inp.dataset.ssFor = sel.id;
     sel.style.display = 'none'; sel.after(inp, dl);
     const pick = () => {
