@@ -553,6 +553,7 @@ Who: The PC (user with designation "PC") and the Super Admin only.
 Purpose: The PC's workspace to follow up everyone's tasks.
 How to:
 0. Dashboard tab (opens first): seven cards — Ready to escalate (ticket open for the escalation days; press Escalate), Ticket open (escalation allowed from the date shown), Escalated (Level 2), Delayed no ticket yet (a ticket comes after the delay threshold; very old misses never get one), Due today, Upcoming (next 7 days), On hold. Click a card to list its tasks below; the By person table shows the same counts per doer, click a number to list that person's tasks. The line on top shows the flow: task late > ticket > can escalate > Level 2.
+0b. Every list has a Search box (task, ref, party, doer, ticket no.). "Open" on a row opens a side panel with all details of the task, its ticket and history, and the actions (Remark, New date, Hold, Escalate, Resolve, Go to screen). The Rules button explains planned, delay, ticket, escalation and hold. Tickets tab: All open / Can escalate / Level 2 pills. On hold tab: On hold now / Released / All pills.
 1. Use the Tickets tab: filters "Open tickets", "Can escalate" and "Level 2". Tick rows, then use Remark, Hold, Release hold or Escalate.
 2. Use the "All tasks" tab for every open task, most delayed first. Tick rows, then use Hold or Release hold, or use the Hold button on a single row.
 3. The "On hold" tab shows each hold: reason, held by, release time and hold time.

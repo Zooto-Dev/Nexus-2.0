@@ -184,6 +184,7 @@ function escActs(e, t) {
   let a = '';
   if (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer)) a += '<button class="btn sm" data-act="esc-remark" data-id="' + esc(e.id) + '">Remark</button> ';
   if (escMayUp() && t && !t.done) a += t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(e.key) + '">Release hold</button> ' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(e.key) + '">Hold</button> ';
+  if (e.level === 1 && !e.commit_at && (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer))) a += '<button class="btn sm" data-act="esc-date" data-id="' + esc(e.id) + '">New date</button> ';
   if (escMayUp() && e.level === 1) a += escCanUp(e) ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : '<button class="btn sm" disabled title="Can be escalated from ' + esc(fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000)))) + '">Escalate</button> ';
   if (escCanResolve(e)) a += '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button>';
   return a;
@@ -197,9 +198,9 @@ function escTable(rows, full, bulk) {
   return (bulk ? bulkBar('esc', ESC_SEL.size, [['remark', 'Remark'], ['hold', 'Hold'], ['unhold', 'Release hold'], ['up', 'Escalate']]) : '') +
     '<div class="tbl-wrap"><table class="bomflat"><tr>' + head.map(x => '<th' + (/Delay|Days/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' +
     (rows.length ? rows.map(e => { const t = byKey.get(e.key); const dl = escDelayOf(e, byKey); const days = Math.floor(escAgeDays(e));
-      return '<tr>' + (bulk ? '<td>' + (e.status === 'Open' ? '<input type="checkbox" class="escsel" data-id="' + esc(e.id) + '"' + (ESC_SEL.has(e.id) ? ' checked' : '') + '>' : '') + '</td>' : '') + '<td><b>' + esc(e.no) + '</b></td><td class="nowrap">' + fmtDT(e.raised_at) + '</td><td>' + esc(e.src) + '</td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.party) + '</td><td>' + esc(e.doer) + '</td>' +
-        '<td class="nowrap">' + fmtDT(e.planned) + '</td><td class="num late-txt">' + (dl ? fmtDelay(dl) : '') + '</td><td class="num' + (e.status === 'Open' && e.level === 1 && escCanUp(e) ? ' late-txt' : '') + '">' + (e.status === 'Open' ? days : '') + '</td>' +
-        '<td><span class="st ' + (e.status !== 'Open' ? 'Done' : e.level === 2 ? 'Late' : 'Pending') + '">' + (e.level === 2 ? 'Level 2' : 'Ticket') + '</span></td><td>' + (t ? esc(t.status) : 'Closed') + '</td><td>' + esc(escLastRemark(e)) + '</td><td>' + esc(e.l2_by || '') + '</td>' +
+      return '<tr>' + (bulk ? '<td>' + (e.status === 'Open' ? '<input type="checkbox" class="escsel" data-id="' + esc(e.id) + '"' + (ESC_SEL.has(e.id) ? ' checked' : '') + '>' : '') + '</td>' : '') + '<td><b>' + esc(e.no) + '</b></td><td class="nowrap">' + fmtDT(e.raised_at) + '</td><td>' + pcxSrc(e.src) + '</td><td><b>' + esc(e.task) + '</b></td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.party) + '</td><td>' + esc(e.doer) + '</td>' +
+        '<td class="nowrap">' + fmtDT(e.planned) + '</td><td class="num late-txt">' + (dl ? fmtDelay(dl) : '') + '</td><td class="num">' + (e.status === 'Open' ? '<span class="pcx-b pcx-c-' + (e.level === 1 && escCanUp(e) ? 'red' : 'grey') + '">' + days + 'd</span>' : '') + '</td>' +
+        '<td><span class="pcx-b pcx-c-' + (e.status !== 'Open' ? 'green' : e.level === 2 ? 'purple' : 'orange') + '">' + (e.level === 2 ? 'L2' : 'L1') + '</span></td><td>' + pcxSt(t ? t.status : 'Closed') + '</td><td>' + esc(escLastRemark(e)) + '</td><td>' + esc(e.l2_by || '') + '</td>' +
         (full ? '<td>' + esc(e.status) + '</td><td>' + esc(e.result || '') + (e.resolution ? ' — ' + esc(e.resolution) : '') + '</td>' : '') +
         '<td class="nowrap">' + escActs(e, t) + ' <a class="small" data-act="esc-hist" data-id="' + esc(e.id) + '">Log</a></td></tr>'; }).join('')
       : '<tr><td colspan="' + head.length + '" class="empty">No tickets</td></tr>') + '</table></div>';
@@ -415,11 +416,12 @@ function pcTeamCard() {
     if (x.done) { if (x.actual && new Date(x.actual) >= since) { r.done++; if (x.late) r.dl++; } } else if (x.status === 'Upcoming') r.up++; else if (x.status === 'Delayed') r.late++; else r.pend++; });
   const rows = Object.values(by).filter(r => r.up + r.pend + r.late + r.done).sort((a, b) => b.late - a.late || b.pend - a.pend || a.doer.localeCompare(b.doer));
   const tot = k => rows.reduce((a, r) => a + r[k], 0);
-  const c = (r, k, st, cls) => '<td class="num"><a data-act="pc-open" data-d="' + esc(r ? r.doer : '') + '" data-st="' + st + '"' + (cls && (r ? r[k] : tot(k)) ? ' class="' + cls + '"' : '') + '>' + (r ? r[k] : tot(k)) + '</a></td>';
-  return '<div class="dcard" style="margin-bottom:14px"><div class="dh3">Team tasks<span class="n' + (tot('late') ? ' red' : '') + '">' + rows.length + '</span><span class="grow"></span><a class="small" href="#/alltasks">Task Tracker</a></div>' +
-    '<div class="tbl-wrap"><table class="bomflat nopage nofilter"><tr><th>Doer</th><th>Department</th><th class="num">Upcoming</th><th class="num">Pending</th><th class="num">Delayed</th><th class="num">Done (30 days)</th><th class="num">Done late (30 days)</th></tr>' +
-    rows.map(r => '<tr><td><b><a data-act="pc-open" data-d="' + esc(r.doer) + '" data-st="all">' + esc(r.doer) + '</a></b></td><td>' + esc(r.dept) + '</td>' + c(r, 'up', 'upcoming') + c(r, 'pend', 'open') + c(r, 'late', 'delayed', 'late-txt') + c(r, 'done', 'done') + c(r, 'dl', 'late', 'late-txt') + '</tr>').join('') +
-    '<tr class="bomfirst"><td><b>Total</b></td><td></td>' + c(null, 'up', 'upcoming') + c(null, 'pend', 'open') + c(null, 'late', 'delayed', 'late-txt') + c(null, 'done', 'done') + c(null, 'dl', 'late', 'late-txt') + '</tr></table></div></div>';
+  const c = (r, k, st, col) => { const n = r ? r[k] : tot(k); return '<td class="c">' + (n ? '<a class="pcx-n pcx-c-' + col + '" data-act="pc-open" data-d="' + esc(r ? r.doer : '') + '" data-st="' + st + '">' + n + '</a>' : '<span class="pcx-mute">0</span>') + '</td>'; };
+  const cols = r => c(r, 'up', 'upcoming', 'grey') + c(r, 'pend', 'open', 'blue') + c(r, 'late', 'delayed', 'red') + c(r, 'done', 'done', 'green') + c(r, 'dl', 'late', 'amber');
+  return '<div class="pcx-card"><div class="pcx-ch"><b>Team tasks</b><span class="pcx-mute small">Click a number for those tasks, a name for all their tasks</span><span class="grow"></span><a class="small" href="#/alltasks">Task Tracker</a></div>' +
+    '<div class="tbl-wrap"><table class="pcx-t nopage nofilter"><tr><th class="pcx-sticky">Doer</th><th>Department</th><th class="c pcx-h-grey">Upcoming</th><th class="c pcx-h-blue">Pending</th><th class="c pcx-h-red">Delayed</th><th class="c pcx-h-green">Done (30 days)</th><th class="c pcx-h-amber">Done late (30 days)</th></tr>' +
+    rows.map(r => '<tr><td class="pcx-sticky"><a class="pcx-who" data-act="pc-open" data-d="' + esc(r.doer) + '" data-st="all">' + pcxAv(r.doer) + '<b>' + esc(r.doer) + '</b></a></td><td>' + esc(r.dept) + '</td>' + cols(r) + '</tr>').join('') +
+    '<tr class="pcx-tot"><td class="pcx-sticky">Total</td><td></td>' + cols(null) + '</tr></table></div></div>';
 }
 // the exact tasks behind one number of the Team tasks card (same rules as its counts)
 function pcTeamList(d, st) {
@@ -446,15 +448,37 @@ ACTIONS['pc-open'] = el => {
 };
 
 
-/* ---- PC Desk dashboard: every open task in one of seven buckets, most urgent first ---- */
+/* ================= PC Desk: dashboard, tickets, all tasks, holds, team ================= */
+const PCD_UI = { tab: 'dash', f: 'open', b: '', d: '', hf: 'active', q: {} };
 const PCD_BUCKETS = [
-  { k: 'ready', l: 'Ready to escalate', c: 'red', d: () => 'Ticket open ' + escDays() + '+ days — press Escalate' },
-  { k: 'ticket', l: 'Ticket open', c: 'orange', d: () => 'Escalate allowed after ' + escDays() + ' days' },
-  { k: 'l2', l: 'Escalated (Level 2)', c: 'purple', d: () => 'With the Super Admin' },
-  { k: 'late', l: 'Delayed, no ticket yet', c: 'amber', d: () => 'Ticket comes after ' + fmtDelay(escCfg().after) + ' delay (not for very old misses)' },
-  { k: 'today', l: 'Due today', c: 'blue', d: () => 'Planned today, still on time' },
-  { k: 'up', l: 'Upcoming', c: 'grey', d: () => 'Planned in the next 7 days' },
-  { k: 'hold', l: 'On hold', c: 'slate', d: () => 'Held by the PC — no delay counts' }];
+  { k: 'ready', l: 'Ready to escalate', c: 'red', d: () => 'Ticket open ' + escDays() + '+ days' },
+  { k: 'ticket', l: 'Ticket open', c: 'orange', d: () => 'Ticket open < ' + escDays() + ' days' },
+  { k: 'l2', l: 'Escalated (L2)', c: 'purple', d: () => 'With the Super Admin' },
+  { k: 'late', l: 'Delayed, no ticket', c: 'amber', d: () => '< ' + fmtDelay(escCfg().after) + ' late, or an old miss' },
+  { k: 'today', l: 'Due today', c: 'blue', d: () => 'On time today' },
+  { k: 'up', l: 'Upcoming', c: 'grey', d: () => 'Next 7 days' },
+  { k: 'hold', l: 'On hold', c: 'dark', d: () => 'Paused by the PC' }];
+const pcbOf = k => PCD_BUCKETS.find(b => b.k === k) || {};
+// small building blocks
+const pcxIco = n => '<svg class="pcx-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ({
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  ticket: '<path d="M3 9a3 3 0 0 0 0 6v3a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-3a3 3 0 0 0 0-6V6a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
+  list: '<path d="M11 6h10M11 12h10M11 18h10"/><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/>',
+  pause: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  book: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>' }[n] || '') + '</svg>';
+const PCX_AV = ['#e0e7ff:#4338ca', '#ffe4e6:#be123c', '#d1fae5:#047857', '#fef3c7:#b45309', '#ede9fe:#6d28d9', '#e0f2fe:#0369a1', '#fce7f3:#be185d'];
+function pcxAv(name) { const n = String(name || '—'); let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0; const [bg, fg] = PCX_AV[h % PCX_AV.length].split(':');
+  const ini = n.split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '—'; return '<span class="pcx-av" style="background:' + bg + ';color:' + fg + '">' + esc(ini) + '</span>'; }
+const pcxSrc = s => '<span class="pcx-b ' + (s === 'FMS' ? 'pcx-b-fms' : 'pcx-b-nx') + '">' + esc(s || '') + '</span>';
+const PCX_ST = { Delayed: 'red', Pending: 'blue', Upcoming: 'grey', 'On hold': 'dark', Waiting: 'grey', Closed: 'green', 'Done on time': 'green', 'Done late': 'amber' };
+const pcxSt = s => '<span class="pcx-b pcx-c-' + (PCX_ST[s] || 'grey') + '">' + esc(s || '') + '</span>';
+const pcxDl = m => !m ? '<span class="pcx-mute">—</span>' : '<span class="pcx-dl ' + (m >= 480 ? 'pcx-dl-r' : 'pcx-dl-a') + '">' + fmtDelay(m) + '</span>';
+const pcxBk = k => { const b = pcbOf(k); return b.k ? '<span class="pcx-b pcx-c-' + b.c + '">' + esc(b.l) + '</span>' : ''; };
+function pcxSearch(tab, ph) { return '<label class="pcx-search">' + pcxIco('search') + '<input data-pcxq="' + tab + '" value="' + esc(PCD_UI.q[tab] || '') + '" placeholder="' + esc(ph) + '"></label>'; }
+const pcxHit = (tab, parts) => { const q = String(PCD_UI.q[tab] || '').trim().toLowerCase(); return !q || parts.join(' ').toLowerCase().includes(q); };
+
 function pcBuckets(open) {
   const escBy = new Map(open.map(e => [e.key, e])); const now = Date.now(), wk = now + 7 * 86400000;
   const tasks = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
@@ -462,78 +486,131 @@ function pcBuckets(open) {
   tasks.forEach(t => {
     const e = escBy.get(t.key); t._esc = e || null;
     const k = t.hold ? 'hold' : e ? (e.level === 2 ? 'l2' : escCanUp(e) ? 'ready' : 'ticket') : t.late ? 'late' : t.status === 'Pending' ? 'today' : +t.planned <= wk ? 'up' : '';
-    if (k) out[k].push(t);
+    t._b = k; if (k) out[k].push(t);
   });
-  // a ticket whose task is no longer in the list still counts where it stands
-  const keys = new Set(tasks.map(t => t.key));
-  open.filter(e => !keys.has(e.key)).forEach(e => { const k = e.level === 2 ? 'l2' : escCanUp(e) ? 'ready' : 'ticket'; out[k].push({ key: e.key, doer: e.doer, dept: deptOfDoer(e.doer), src: e.src, task: e.task, ref: e.ref, party: e.party, planned: e.planned ? new Date(e.planned) : null, delay: 0, link: e.link, _esc: e }); });
+  const keys = new Set(tasks.map(t => t.key));   // a ticket whose task left the list still counts where it stands
+  open.filter(e => !keys.has(e.key)).forEach(e => { const k = e.level === 2 ? 'l2' : escCanUp(e) ? 'ready' : 'ticket'; out[k].push({ key: e.key, doer: e.doer, dept: deptOfDoer(e.doer), src: e.src, task: e.task, ref: e.ref, party: e.party, planned: e.planned ? new Date(e.planned) : null, delay: 0, link: e.link, status: 'Closed', _esc: e, _b: k }); });
   out.up.sort((a, b) => a.planned - b.planned); out.today.sort((a, b) => a.planned - b.planned);
   ['ready', 'ticket', 'l2', 'late', 'hold'].forEach(k => out[k].sort((a, b) => (b.delay || 0) - (a.delay || 0)));
   return out;
 }
+let PCX_ROWS = new Map();   // key -> task row, for the drawer
+function pcxActs(t, withOpen) {
+  const e = t._esc; let a = '';
+  if (t._b === 'ready' && e && escMayUp()) a += '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button>';
+  if (t.status !== 'Closed') a += t.hold ? '<button class="btn sm pcx-ok" data-act="task-unhold" data-key="' + esc(t.key) + '">Release</button>' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(t.key) + '">Hold</button>';
+  if (withOpen !== false) a += '<button class="btn sm" data-act="pcx-open" data-key="' + esc(t.key) + '">Open</button>';
+  return '<span class="pcx-acts">' + a + '</span>';
+}
 function pcDash(open) {
   const B = pcBuckets(open); const sel = PCD_UI.b, who = PCD_UI.d;
-  let h = '<div class="pcd-flow"><span>Task late</span>›<span>' + fmtDelay(escCfg().after) + ' later: ticket</span>›<span>' + escDays() + ' days later: can escalate</span>›<span>Level 2 (Super Admin)</span></div>';
-  h += '<div class="pcd-cards">' + PCD_BUCKETS.map(b => '<a class="pcd-card pcd-' + b.c + (sel === b.k ? ' on' : '') + '" data-act="pcd-b" data-b="' + b.k + '"><b>' + B[b.k].length + '</b><span class="pcd-l">' + esc(b.l) + '</span><span class="pcd-d">' + esc(b.d()) + '</span></a>').join('') + '</div>';
-  // by person: one row per doer, one column per bucket
-  const doers = Array.from(new Set(PCD_BUCKETS.flatMap(b => B[b.k].map(t => t.doer || '—')))).sort();
+  const step = (c, t) => '<span class="pcx-step pcx-c-' + c + '"><i></i>' + esc(t) + '</span>';
+  let h = '<div class="pcx-card pcx-flow"><div class="pcx-steps">' + step('amber', 'Task late') + pcxIco('arrow') + step('orange', fmtDelay(escCfg().after) + ' later: ticket') + pcxIco('arrow') + step('red', escDays() + ' days later: can escalate') + pcxIco('arrow') + step('purple', 'Level 2 (Super Admin)') + '</div>' +
+    '<button class="btn sm" data-act="pcx-rules">' + pcxIco('book') + ' Rules</button></div>';
+  h += '<div class="pcx-kpis">' + PCD_BUCKETS.map(b => '<a class="pcx-kpi pcx-k-' + b.c + (sel === b.k && !who ? ' on' : '') + '" data-act="pcd-b" data-b="' + b.k + '"><span class="pcx-kl">' + esc(b.l) + '</span><b>' + B[b.k].length + '</b><span class="pcx-kd">' + esc(b.d()) + '</span></a>').join('') + '</div>';
+  // by person matrix
+  const doers = Array.from(new Set(PCD_BUCKETS.flatMap(b => B[b.k].map(t => t.doer || '—'))));
   const cnt = (d, k) => B[k].filter(t => (t.doer || '—') === d).length;
-  const cell = (d, k) => { const n = cnt(d, k); return '<td class="num">' + (n ? '<a class="pcd-n pcd-t-' + k + '" data-act="pcd-b" data-b="' + k + '" data-d="' + esc(d) + '">' + n + '</a>' : '') + '</td>'; };
-  const order = d => -(cnt(d, 'ready') * 1e6 + cnt(d, 'ticket') * 1e4 + cnt(d, 'late') * 100 + cnt(d, 'today'));
-  h += '<h2>By person</h2><div class="tbl-wrap"><table class="bomflat nopage"><tr><th>Doer</th><th>Department</th>' + PCD_BUCKETS.map(b => '<th class="num">' + esc(b.l) + '</th>').join('') + '</tr>' +
-    (doers.length ? doers.sort((a, b) => order(a) - order(b)).map(d => '<tr><td><b>' + esc(d) + '</b></td><td>' + esc(deptOfDoer(d) || '') + '</td>' + PCD_BUCKETS.map(b => cell(d, b.k)).join('') + '</tr>').join('') : '<tr><td colspan="9" class="empty">No open tasks</td></tr>') + '</table></div>';
-  if (sel) {
-    const b = PCD_BUCKETS.find(x => x.k === sel); const rows = B[sel].filter(t => !who || (t.doer || '—') === who);
-    h += '<h2 id="pcdList">' + esc(b.l) + (who ? ' · ' + esc(who) : '') + ' · ' + rows.length + ' <a class="small" data-act="pcd-b" data-b="">Close</a></h2>';
-    const isT = ['ready', 'ticket', 'l2'].includes(sel);
-    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Doer</th><th>Department</th><th>Source</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th class="num">Delay</th>' + (isT ? '<th>Ticket</th><th>Raised</th><th>Can escalate from</th>' : '') + '<th></th></tr>' +
-      (rows.length ? rows.slice(0, 500).map(t => { const e = t._esc;
-        const act = sel === 'ready' && escMayUp() ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(t.key) + '">Release hold</button> ' : !isT && !t.hold ? '<button class="btn sm" data-act="task-hold" data-key="' + esc(t.key) + '">Hold</button> ' : '';
-        return '<tr><td><b>' + esc(t.doer || '') + '</b></td><td>' + esc(t.dept || '') + '</td><td>' + esc(t.src || '') + '</td><td>' + esc(t.task || '') + '</td><td>' + esc(t.ref || '') + '</td><td>' + esc(t.party || '') + '</td><td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td>' +
-          (isT ? '<td>' + esc(e ? e.no : '') + '</td><td class="nowrap">' + (e ? fmtDT(e.raised_at) : '') + '</td><td class="nowrap">' + (e && e.level === 1 ? escUpFrom(e) : '') + '</td>' : '') +
-          '<td class="nowrap">' + act + (t.link ? '<a class="small" href="' + esc(t.link) + '">Open</a>' : '') + '</td></tr>'; }).join('') : '<tr><td colspan="12" class="empty">Nothing here</td></tr>') + '</table></div>';
-  }
+  const rank = d => -(cnt(d, 'ready') * 1e8 + cnt(d, 'l2') * 1e6 + cnt(d, 'ticket') * 1e4 + cnt(d, 'late') * 100 + cnt(d, 'today'));
+  doers.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const cell = (d, k) => { const n = cnt(d, k); const on = sel === k && who === d; return '<td class="c">' + (n ? '<a class="pcx-n pcx-c-' + pcbOf(k).c + (on ? ' on' : '') + '" data-act="pcd-b" data-b="' + k + '" data-d="' + esc(d) + '">' + n + '</a>' : '<span class="pcx-mute">0</span>') + '</td>'; };
+  h += '<div class="pcx-card"><div class="pcx-ch"><b>By person</b><span class="pcx-mute small">Click a count to see those tasks below</span><span class="grow"></span>' + (sel || who ? '<button class="btn sm" data-act="pcd-b" data-b="">Clear filter</button>' : '') + '</div>' +
+    '<div class="tbl-wrap"><table class="pcx-t nopage nofilter"><tr><th class="pcx-sticky">Doer</th><th>Department</th>' + PCD_BUCKETS.map(b => '<th class="c pcx-h-' + b.c + '">' + esc(b.l) + '</th>').join('') + '</tr>' +
+    (doers.length ? doers.map(d => '<tr><td class="pcx-sticky"><span class="pcx-who">' + pcxAv(d) + '<b>' + esc(d) + '</b></span></td><td>' + esc(deptOfDoer(d) || '') + '</td>' + PCD_BUCKETS.map(b => cell(d, b.k)).join('') + '</tr>').join('') +
+      '<tr class="pcx-tot"><td class="pcx-sticky">Total</td><td></td>' + PCD_BUCKETS.map(b => '<td class="c">' + (B[b.k].length || '<span class="pcx-mute">0</span>') + '</td>').join('') + '</tr>'
+      : '<tr><td colspan="9" class="empty">No open tasks</td></tr>') + '</table></div></div>';
+  // drilldown: the picked bucket / person, else every open task
+  let rows = (sel ? B[sel] : PCD_BUCKETS.flatMap(b => B[b.k])).filter(t => !who || (t.doer || '—') === who)
+    .filter(t => pcxHit('dash', [t.doer, t.dept, t.src, t.task, t.ref, t.party, t._esc ? t._esc.no : '']));
+  const isT = ['ready', 'ticket', 'l2'].includes(sel);
+  rows.forEach(t => PCX_ROWS.set(t.key, t));
+  h += '<div class="pcx-card" id="pcdList"><div class="pcx-ch"><b>Tasks</b><span class="pcx-pill">' + esc(sel ? (who ? who + ' · ' : '') + pcbOf(sel).l : who ? who + ' · all' : 'All open tasks') + '</span><span class="pcx-mute small">' + rows.length + '</span><span class="grow"></span>' + pcxSearch('dash', 'Search task, ref, party, doer…') + '</div>' +
+    '<div class="tbl-wrap"><table class="pcx-t"><tr><th>Stage</th><th>Doer</th><th>Department</th><th>Source</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th class="num">Delay</th>' + (isT ? '<th>Ticket</th><th>Raised</th><th>Can escalate from</th>' : '') + '<th></th></tr>' +
+    (rows.length ? rows.slice(0, 500).map(t => { const e = t._esc;
+      return '<tr><td>' + pcxBk(t._b) + '</td><td><span class="pcx-who">' + pcxAv(t.doer) + '<b>' + esc(t.doer || '') + '</b></span></td><td>' + esc(t.dept || '') + '</td><td>' + pcxSrc(t.src) + '</td><td><b>' + esc(t.task || '') + '</b></td><td><span class="pcx-ref">' + esc(t.ref || '') + '</span></td><td>' + esc(t.party || '') + '</td><td class="nowrap pcx-mono">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="num">' + pcxDl(t.delay) + '</td>' +
+        (isT ? '<td class="pcx-mono"><b>' + esc(e ? e.no : '') + '</b></td><td class="nowrap pcx-mono">' + (e ? fmtDT(e.raised_at) : '') + '</td><td class="nowrap pcx-mono">' + (e && e.level === 1 ? escUpFrom(e) : '') + '</td>' : '') +
+        '<td class="right">' + pcxActs(t) + '</td></tr>'; }).join('') : '<tr><td colspan="13" class="empty">Nothing here</td></tr>') + '</table></div></div>';
   return h;
 }
-ACTIONS['pcd-b'] = el => { const b = el.dataset.b || '', d = el.dataset.d || ''; PCD_UI.b = PCD_UI.b === b && PCD_UI.d === d && !el.dataset.d ? '' : b; PCD_UI.d = d; VIEWS.pcdesk.render(); const l = $('#pcdList'); if (l && PCD_UI.b) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+ACTIONS['pcd-b'] = el => { const b = el.dataset.b || '', d = el.dataset.d || ''; const same = PCD_UI.b === b && PCD_UI.d === d; PCD_UI.b = same ? '' : b; PCD_UI.d = same ? '' : d; if (!b) { PCD_UI.b = ''; PCD_UI.d = ''; } VIEWS.pcdesk.render(); const l = $('#pcdList'); if (l && (PCD_UI.b || PCD_UI.d)) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+ACTIONS['pcx-rules'] = () => {
+  const box = (c, t, x) => '<div class="pcx-rule pcx-c-' + c + '"><b>' + t + '</b><div>' + x + '</div></div>';
+  formDialog('PC Desk rules', [{ k: 'r', type: 'html', value: box('blue', '1. Planned', 'When the task should be done. It comes by itself from the FMS, Checklist or Task Setup TAT.') +
+    box('amber', '2. Delay', 'Working time after Planned. Holidays, Sundays and after-office hours do not count. Time the task was on hold is taken off the delay.') +
+    box('orange', '3. Ticket', 'An open task more than ' + fmtDelay(escCfg().after) + ' late (not on hold) gets a ticket (ESC-…) by itself. Very old misses get none (checklist older than 7 days, others older than 30 days). The ticket closes by itself when the task is done.') +
+    box('red', '4. Escalate', 'A ticket open ' + escDays() + ' days or more can be escalated to Level 2 (Super Admin). The doer can give one new date with a reason.') +
+    box('dark', '5. Hold', 'Hold a task that is stopped for a real reason; the hold time is not delay. Holding an order holds all its tasks.') }], 'Close', () => '');
+};
+// task drawer
+ACTIONS['pcx-open'] = el => {
+  const t = PCX_ROWS.get(el.dataset.key) || allTasks().find(x => x.key === el.dataset.key); if (!t) return;
+  const e = t._esc || Store.all('escalations').find(x => x.key === t.key && x.status === 'Open') || null;
+  const old = $('#pcxDrawer'); if (old) old.remove();
+  const kv = (k, v) => '<div class="pcx-kv"><span>' + k + '</span><div>' + v + '</div></div>';
+  const d = document.createElement('div'); d.id = 'pcxDrawer'; d.className = 'pcx-dback';
+  d.innerHTML = '<div class="pcx-drawer"><div class="pcx-dh"><div><span class="pcx-mute small">Task</span><div class="pcx-dt">' + esc(t.ref || t.task || '') + ' · ' + esc(t.src || '') + '</div></div><button class="pcx-x" data-pcx-x>' + pcxIco('x') + '</button></div>' +
+    '<div class="pcx-db"><div class="pcx-dtask"><b>' + esc(t.task || '') + '</b><div class="pcx-mute small">' + esc(t.proc && t.proc !== t.task ? t.proc : '') + '</div></div>' +
+    '<div class="pcx-kvg">' + kv('Doer', '<span class="pcx-who">' + pcxAv(t.doer) + '<b>' + esc(t.doer || '') + '</b></span>') + kv('Department', esc(t.dept || '')) + kv('Party', esc(t.party || '')) + kv('Stage', pcxBk(t._b) || pcxSt(t.status)) +
+      kv('Planned', '<span class="pcx-mono">' + (t.planned ? fmtDT(t.planned) : '') + '</span>') + kv('Delay', pcxDl(t.delay)) + kv('Status', pcxSt(t.status)) + kv('Hold', t.hold ? 'Since ' + fmtDT(t.hold.from) + (t.hold.reason ? ' — ' + esc(t.hold.reason) : '') : '—') + '</div>' +
+    (e ? '<div class="pcx-dtk"><div class="pcx-ch"><b class="pcx-mono">' + esc(e.no) + '</b><span class="pcx-b pcx-c-' + (e.level === 2 ? 'purple' : 'orange') + '">' + (e.level === 2 ? 'Level 2' : 'Ticket') + ' · ' + Math.floor(escAgeDays(e)) + ' days open</span></div>' +
+      kv('Raised', fmtDT(e.raised_at)) + (e.level === 1 ? kv('Can escalate from', escUpFrom(e)) : '') + (e.commit_at ? kv('New date', fmtDT(e.commit_at) + ' — ' + esc(e.commit_why || '')) : '') + kv('Last remark', esc(escLastRemark(e) || '—')) +
+      '<div class="pcx-tl">' + (e.history || []).slice(-6).map(x => '<div><i></i><span class="pcx-mono pcx-mute">' + fmtDT(x.at) + ' · ' + esc(x.by) + '</span><div>' + esc(x.what) + '</div></div>').join('') + '</div></div>' : '') + '</div>' +
+    '<div class="pcx-df">' + (e ? escActs(e, t) + ' ' : pcxActs(t, false)) + (t.link ? ' <a class="btn sm primary" href="' + esc(t.link) + '">Go to screen</a>' : '') + '</div></div>';
+  document.body.appendChild(d);
+  d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-pcx-x]') || ev.target.closest('a[href]')) d.remove(); else if (ev.target.closest('[data-act]')) setTimeout(() => d.remove(), 50); });
+};
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { const d = $('#pcxDrawer'); if (d) d.remove(); } });
+// search boxes: keep the typed text and the cursor while the list re-draws
+document.addEventListener('input', ev => {
+  const i = ev.target.closest && ev.target.closest('[data-pcxq]'); if (!i) return;
+  PCD_UI.q[i.dataset.pcxq] = i.value; clearTimeout(PCD_UI._qt);
+  PCD_UI._qt = setTimeout(() => { const pos = i.selectionStart; VIEWS.pcdesk.render(); const n = $('[data-pcxq="' + i.dataset.pcxq + '"]'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { /* */ } } }, 250);
+});
 
-/* ================= PC Desk (Operations): tickets, every open task with Hold, holds, team ================= */
-const PCD_UI = { tab: 'dash', f: 'open', st: 'Delayed', who: '', b: '', d: '' };
 VIEWS.pcdesk = {
   mod: 'tasks', render() {
     if (!(isSuperAdmin() || isPcUser())) { setMain('<div class="panel empty">The PC Desk is for the PC (designation PC) and the Super Admin.</div>'); return; }
-    escRun(true);
+    escRun(true); PCX_ROWS = new Map();
     const open = Store.all('escalations').filter(e => e.status === 'Open');
     const nReady = open.filter(escCanUp).length, nL2 = open.filter(e => e.level === 2).length;
     const holds = Store.all('task_holds').slice().sort((a, b) => (!a.to && b.to ? -1 : a.to && !b.to ? 1 : (b.at || '') < (a.at || '') ? -1 : 1));
-    let h = '<div class="toolbar">' + seg('pcdTab', [{ v: 'dash', l: 'Dashboard' }, { v: 'tickets', l: 'Tickets · ' + open.filter(e => e.level === 1).length }, { v: 'tasks', l: 'All tasks' }, { v: 'holds', l: 'On hold · ' + holds.filter(x => !x.to).length }, { v: 'team', l: 'Team' }], PCD_UI.tab) + '</div>';
+    const allOpen = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
+    const tab = (v, ico, l, n, c) => '<a class="pcx-tab' + (PCD_UI.tab === v ? ' on' : '') + '" data-act="pcx-tab" data-t="' + v + '">' + pcxIco(ico) + '<span>' + l + '</span>' + (n != null ? '<span class="pcx-tn pcx-c-' + c + '">' + n + '</span>' : '') + '</a>';
+    let h = '<div class="pcx"><div class="pcx-tabs">' + tab('dash', 'grid', 'Dashboard') + tab('tickets', 'ticket', 'Tickets', open.length, 'red') + tab('tasks', 'list', 'All tasks', allOpen.length, 'grey') + tab('holds', 'pause', 'On hold', holds.filter(x => !x.to).length, 'dark') + tab('team', 'users', 'Team') + '</div>';
     if (PCD_UI.tab === 'dash') h += pcDash(open);
     else if (PCD_UI.tab === 'tickets') {
-      const rows = open.filter(e => PCD_UI.f === 'all' || (PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : e.level === 1)).sort((a, b) => escAgeDays(b) - escAgeDays(a));
-      h += '<div class="toolbar">' + seg('pcdF', [{ v: 'open', l: 'Open tickets' }, { v: 'ready', l: 'Can escalate · ' + nReady }, { v: 'l2', l: 'Level 2 · ' + nL2 }], PCD_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>' + escTable(rows, false, true);
+      const rows = open.filter(e => PCD_UI.f === 'all' || (PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : true))
+        .filter(e => pcxHit('tickets', [e.no, e.task, e.ref, e.party, e.doer, e.src])).sort((a, b) => escAgeDays(b) - escAgeDays(a));
+      const pill = (v, l, n) => '<a class="pcx-fp' + (PCD_UI.f === v ? ' on' : '') + '" data-act="pcx-f" data-f="' + v + '">' + l + ' <span>' + n + '</span></a>';
+      h += '<div class="pcx-card pcx-bar"><div class="pcx-fps">' + pill('open', 'All open', open.length) + pill('ready', 'Can escalate', nReady) + pill('l2', 'Level 2', nL2) + '</div>' + pcxSearch('tickets', 'Search ESC-, task, doer, party…') + '</div>' +
+        '<div class="pcx-card pcx-flat">' + escTable(rows, false, true) + '</div>';
     } else if (PCD_UI.tab === 'tasks') {
-      const all = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
       const escBy = new Map(open.map(e => [e.key, e]));
-      const rows = all.slice().sort((a, b) => (b.delay - a.delay) || (a.planned - b.planned));
-      h += '<div class="toolbar"><span class="muted small">' + rows.length + ' open task(s)</span></div>' +
+      const rows = allOpen.filter(t => pcxHit('tasks', [t.doer, t.dept, t.src, t.proc, t.task, t.ref, t.party, t.status])).sort((a, b) => (b.delay - a.delay) || (a.planned - b.planned));
+      rows.forEach(t => { t._esc = escBy.get(t.key) || null; PCX_ROWS.set(t.key, t); });
+      h += '<div class="pcx-card pcx-bar"><span class="pcx-mute small">' + rows.length + ' of ' + allOpen.length + ' open tasks · most delayed first</span>' + pcxSearch('tasks', 'Search doer, process, task, ref…') + '</div>' +
         bulkBar('pct', PCT_SEL.size, [['hold', 'Hold'], ['unhold', 'Release hold']]) +
-        '<div class="tbl-wrap"><table class="bomflat"><tr><th><input type="checkbox" class="pctsel-all" title="Select all"></th><th>Doer</th><th>Department</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
-        (rows.length ? rows.slice(0, 500).map(t => { const e = escBy.get(t.key);
-          return '<tr><td><input type="checkbox" class="pctsel" data-key="' + esc(t.key) + '"' + (PCT_SEL.has(t.key) ? ' checked' : '') + '></td><td><b>' + esc(t.doer) + '</b></td><td>' + esc(t.dept) + '</td><td>' + esc(t.src) + '</td><td>' + esc(t.proc || '') + '</td><td>' + esc(t.task) + '</td><td>' + esc(t.ref) + '</td><td>' + esc(t.party) + '</td><td class="nowrap">' + fmtDT(t.planned) + '</td>' +
-            '<td><span class="st ' + (t.status === 'Delayed' ? 'Late' : t.status === 'On hold' ? 'Waiting' : t.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + esc(t.status) + '</span></td><td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td><td>' + (e ? esc(e.no) + (e.level === 2 ? ' · L2' : '') : '') + '</td>' +
-            '<td class="nowrap">' + (t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(t.key) + '">Release hold</button>' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(t.key) + '">Hold</button>') + ' <a class="small" href="' + esc(t.link) + '">Open</a></td></tr>'; }).join('')
-          : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div>';
+        '<div class="pcx-card pcx-flat"><div class="tbl-wrap"><table class="pcx-t"><tr><th><input type="checkbox" class="pctsel-all" title="Select all"></th><th>Doer</th><th>Department</th><th>Source</th><th>Process</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
+        (rows.length ? rows.slice(0, 500).map(t => { const e = t._esc;
+          return '<tr><td><input type="checkbox" class="pctsel" data-key="' + esc(t.key) + '"' + (PCT_SEL.has(t.key) ? ' checked' : '') + '></td><td><span class="pcx-who">' + pcxAv(t.doer) + '<b>' + esc(t.doer) + '</b></span></td><td>' + esc(t.dept) + '</td><td>' + pcxSrc(t.src) + '</td><td>' + esc(t.proc || '') + '</td><td><b>' + esc(t.task) + '</b></td><td><span class="pcx-ref">' + esc(t.ref) + '</span></td><td>' + esc(t.party) + '</td><td class="nowrap pcx-mono">' + fmtDT(t.planned) + '</td>' +
+            '<td>' + pcxSt(t.status) + '</td><td class="num">' + pcxDl(t.delay) + '</td><td class="pcx-mono">' + (e ? '<b>' + esc(e.no) + '</b>' + (e.level === 2 ? ' <span class="pcx-b pcx-c-purple">L2</span>' : '') : '<span class="pcx-mute">—</span>') + '</td><td class="right">' + pcxActs(t) + '</td></tr>'; }).join('')
+          : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div></div>';
     } else if (PCD_UI.tab === 'holds') {
       const cal = calInfo(); const wm = (a, b) => { try { return cal.workMinutesBetween(a, b); } catch (x) { return 0; } };
-      h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th>Held from</th><th>Held by</th><th>Reason</th><th>Released</th><th>Released by</th><th class="num">Hold time</th><th></th></tr>' +
-        (holds.length ? holds.map(x => '<tr><td>' + esc(x.task) + '</td><td>' + esc(x.ref) + '</td><td>' + esc(x.party) + '</td><td>' + esc(x.doer) + '</td><td class="nowrap">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap">' + fmtDT(x.from) + '</td><td>' + esc(x.by) + '</td><td>' + esc(x.reason) + '</td>' +
-          '<td class="nowrap">' + (x.to ? fmtDT(x.to) : '<span class="st Pending">On hold</span>') + '</td><td>' + esc(x.released_by || '') + '</td><td class="num">' + fmtDelay(wm(new Date(x.from), x.to ? new Date(x.to) : new Date())) + '</td><td>' + (x.to ? '' : '<button class="btn sm" data-act="task-unhold" data-key="' + esc(x.key) + '">Release hold</button>') + '</td></tr>').join('')
-          : '<tr><td colspan="12" class="empty">Nothing on hold</td></tr>') + '</table></div>';
+      const list = holds.filter(x => PCD_UI.hf === 'all' || (PCD_UI.hf === 'active' ? !x.to : !!x.to));
+      const pill = (v, l, n) => '<a class="pcx-fp' + (PCD_UI.hf === v ? ' on' : '') + '" data-act="pcx-hf" data-f="' + v + '">' + l + ' <span>' + n + '</span></a>';
+      h += '<div class="pcx-card pcx-bar"><div class="pcx-fps">' + pill('active', 'On hold now', holds.filter(x => !x.to).length) + pill('released', 'Released', holds.filter(x => x.to).length) + pill('all', 'All', holds.length) + '</div><span class="pcx-mute small">Hold time is not delay. Holding an order holds all its tasks.</span></div>' +
+        '<div class="pcx-card pcx-flat"><div class="tbl-wrap"><table class="pcx-t"><tr><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th>Held from</th><th>Held by</th><th>Reason</th><th>Released</th><th>Released by</th><th class="num">Hold time</th><th></th></tr>' +
+        (list.length ? list.map(x => '<tr><td><b>' + esc(x.task) + '</b></td><td><span class="pcx-ref">' + esc(x.ref) + '</span></td><td>' + esc(x.party) + '</td><td><span class="pcx-who">' + pcxAv(x.doer) + esc(x.doer) + '</span></td><td class="nowrap pcx-mono">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap pcx-mono">' + fmtDT(x.from) + '</td><td>' + esc(x.by) + '</td><td>' + esc(x.reason) + '</td>' +
+          '<td class="nowrap">' + (x.to ? '<span class="pcx-mono">' + fmtDT(x.to) + '</span>' : pcxSt('On hold')) + '</td><td>' + esc(x.released_by || '') + '</td><td class="num pcx-mono"><b>' + fmtDelay(wm(new Date(x.from), x.to ? new Date(x.to) : new Date())) + '</b></td><td class="right">' + (x.to ? '' : '<button class="btn sm pcx-ok" data-act="task-unhold" data-key="' + esc(x.key) + '">Release hold</button>') + '</td></tr>').join('')
+          : '<tr><td colspan="12" class="empty">Nothing here</td></tr>') + '</table></div></div>';
     } else h += pcTeamCard();
-    setMain(h);
-    onSeg(e => { const k = e.target.dataset.seg; if (k === 'pcdTab') PCD_UI.tab = e.detail; else if (k === 'pcdF') PCD_UI.f = e.detail; else return; VIEWS.pcdesk.render(); });
+    setMain(h + '</div>');
   }
 };
+ACTIONS['pcx-tab'] = el => { PCD_UI.tab = el.dataset.t; VIEWS.pcdesk.render(); };
+ACTIONS['pcx-f'] = el => { PCD_UI.f = el.dataset.f; VIEWS.pcdesk.render(); };
+ACTIONS['pcx-hf'] = el => { PCD_UI.hf = el.dataset.f; VIEWS.pcdesk.render(); };
 
 /* ================= Escalations screen ================= */
 const ESC_UI = { f: 'open', tab: 'list' };
