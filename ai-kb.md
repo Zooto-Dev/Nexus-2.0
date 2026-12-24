@@ -195,7 +195,7 @@ Menu: Dispatch > RFD & Dispatch Tracker > tabs "Dispatch Entries", "Dispatch Rep
 Who: View Dispatch to see; Edit Dispatch for + Dispatch and Resend mail. "Fill details" also for the person chosen to fill details.
 Purpose: One row per brand + sales order + article + colour with order, RFD and dispatch balances; + Dispatch makes a numbered Dispatch Report for invoicing.
 How to:
-1. Dispatch Entries: click Order Balance for size-wise balance, Dispatched Qty or Bills for past dispatches.
+1. Dispatch Entries: click Production Balance for size-wise balance, Dispatched Qty or Bills for past dispatches.
 2. Click + Dispatch on a row. Fill Dispatch Date *, Invoice to be made by *, Pending details to be filled by *, Remarks.
 3. Type pairs per size in This Dispatch (or Fill RFD balance). Click Create report & send.
 4. The report opens on screen (Print button there) and is mailed with PDF to the invoice maker (CC the brand's merchant and you). The invoice maker gets the task "Make invoice for Dispatch Report ...".

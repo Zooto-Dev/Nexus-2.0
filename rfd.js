@@ -250,7 +250,7 @@ function dispTab(host) {
       transporter: dtTxt(r.transporter), vehicle: dtTxt(r.vehicle).toUpperCase(), destination: dtTxt(r.destination), remarks: dtTxt(r.remarks) }, dtNameSave(r)));
 }
 
-/* ---- 3. Dispatch Entries (the workbook's combined sheet): one row per group. Order Balance opens the size-wise detail, Dispatched Qty the bills,
+/* ---- 3. Dispatch Entries (the workbook's combined sheet): one row per group. Production Balance opens the size-wise detail, Dispatched Qty the bills,
    and + Dispatch records a bill with its qty size by size ---- */
 function summaryTab(host) {
   const { G } = dtBookC(); const q = norm(DT_UI.q);
@@ -261,7 +261,7 @@ function summaryTab(host) {
   DT_GRID = sheetGrid(host, { keep: (DT_KEEP.SUMMARY = DT_KEEP.SUMMARY || {}), freeze: 1, minRows: 1, rows, blank: () => ({ id: uid() }),
     cols: [c('brand', 'Customer / Brand', 120), c('so', 'Sales Order No.', 130), c('jcs', 'Job Card(s)', 100), c('article', 'Article / Style', 190), c('colour', 'Colour', 100),
       c('order', 'Order Qty', 84, { num: true }), c('await', 'Awaiting Receipt', 104, { num: true, cls: r => num(r.await) > 0 ? 'cf-orange' : '' }), c('rfd', 'RFD Received', 96, { num: true }),
-      c('orderBal', 'Order Balance', 100, { num: true, onClick: r => r.brand && dtSizeDialog(r.id), cls: r => num(r.orderBal) > 0 ? 'cf-yellow' : r.orderBal === 0 ? 'cf-green' : '' }),
+      c('orderBal', 'Production Balance', 100, { num: true, onClick: r => r.brand && dtSizeDialog(r.id), cls: r => num(r.orderBal) > 0 ? 'cf-yellow' : r.orderBal === 0 ? 'cf-green' : '' }),
       c('disp', 'Dispatched Qty', 104, { num: true, onClick: r => r.brand && dtBillsDialog(r.id) }),
       c('dispBal', 'Dispatch Balance', 110, { num: true, cls: r => num(r.dispBal) > 0 ? 'cf-yellow' : r.dispBal === 0 ? 'cf-green' : r.dispBal !== '' && r.dispBal != null ? 'cf-red' : '' }),
       c('rfdBal', 'RFD Balance', 90, { num: true, cls: r => r.rfdBal < 0 ? 'cf-red' : '' }),
@@ -302,7 +302,7 @@ function dtSizeTable(g) {
   const t = { order: 0, rfd: 0, disp: 0 }; L.forEach(s => { t.order += num(s.order); t.rfd += s.rfd; t.disp += s.disp; });
   if (num(g.order) > 0) t.order = num(g.order);   // the job card total, also when the order has no size break-up
   const cell = (v, cls) => '<td class="num' + (cls ? ' ' + cls : '') + '">' + (v === '' || v == null ? '' : qtyFmt(v)) + '</td>';
-  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Order Balance</th><th class="num">Dispatched</th><th class="num">Dispatch Balance</th><th class="num">RFD Balance</th><th>Status</th></tr>' +
+  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Production Balance</th><th class="num">Dispatched</th><th class="num">Dispatch Balance</th><th class="num">RFD Balance</th><th>Status</th></tr>' +
     L.map(s => '<tr><td><b>' + esc(s.size) + '</b></td>' + cell(s.order) + cell(s.rfd) + cell(s.orderBal, num(s.orderBal) > 0 ? 'cf-yellow' : s.orderBal === 0 ? 'cf-green' : s.orderBal !== '' ? 'cf-red' : '') +
       cell(s.disp) + cell(s.dispBal, num(s.dispBal) > 0 ? 'cf-yellow' : s.dispBal === 0 ? 'cf-green' : s.dispBal !== '' ? 'cf-red' : '') + cell(s.rfdBal, s.rfdBal < 0 ? 'cf-red' : s.rfdBal === 0 ? 'cf-green' : '') + '<td class="' + (DT_ST_CLS[s.status] || '') + '">' + esc(s.status) + '</td></tr>').join('') +
     '<tr class="tt"><td><b>TOTAL</b></td>' + cell(r3(t.order) || '') + cell(r3(t.rfd)) + cell(t.order ? r3(t.order - t.rfd) : '') + cell(r3(t.disp)) + cell(t.order ? r3(t.order - t.disp) : '') + cell(r3(t.rfd - t.disp)) + '<td></td></tr></table></div>';
@@ -624,7 +624,7 @@ VIEWS.rfd = {
       '<datalist id="dlDtTr">' + Array.from(new Set(deAll().map(x => dtTxt(x.transporter)).filter(Boolean))).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>';
     h += '<div id="dtBody" class="pm-body">' + (t === 'DASH' ? dashHtml() : t === 'REPORTS' ? reportsHtml() : '') + '</div>';
     h += '<div id="dtTabs" class="pm-tabs">' + tabs.map(x => '<button data-dtt="' + x.v + '" class="pm-tab' + (x.v === t ? ' on' : '') + '">' + esc(x.l) + '</button>').join('') +
-      (input ? (t === 'RFD' ? '<span class="pm-hint">Production enters these in Production Report → RFD Handover · pairs count only after ✓ Receive · change Received Qty if fewer pairs came</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Order Balance for sizes, Dispatched Qty for dispatches · + Dispatch makes a Dispatch Report and sends it for invoice</span>' : '') + '</div>';
+      (input ? (t === 'RFD' ? '<span class="pm-hint">Production enters these in Production Report → RFD Handover · pairs count only after ✓ Receive · change Received Qty if fewer pairs came</span>' : '<span class="pm-hint">Every size of every bill · bills are made with + Dispatch in Dispatch Entries · saves automatically</span>') : t === 'SUMMARY' ? '<span class="pm-hint">Click Production Balance for sizes, Dispatched Qty for dispatches · + Dispatch makes a Dispatch Report and sends it for invoice</span>' : '') + '</div>';
     const m = setMain(h);
     dtFit();
     const host = $('#dtBody', m);
