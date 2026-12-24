@@ -27,6 +27,30 @@ const GUIDE = 'HOW-TO GUIDE (Nexus 2.0 menus; use only this for "how do I / kais
   'Material issue: Production > Requisition Slip, then Store > Issuance. Kits: Production > Kits. Dispatch: Dispatch > Ready to Dispatch; RFD: Dispatch > RFD & Dispatch Tracker. ' +
   'My tasks: Task > My Tasks; checklist: Task > Checklist; ticket: Operations > Raise Ticket; all tasks: Operations > Task Tracker. ' +
   'If the guide does not cover it, say in one line to ask the admin.';
+// Help guide: ai-kb.md in the app (written from the code: every screen, how to, status changes, problems and fixes).
+// Fetched from the published app and kept for 10 minutes; the help tool returns the best matching sections only.
+const KB_URL = 'https://zooto-dev.github.io/Nexus-2.0/ai-kb.md';
+const KB = { t: 0, secs: [] as { title: string; text: string; low: string }[] };
+async function kbLoad() {
+  if (KB.secs.length && Date.now() - KB.t < 600000) return;
+  try {
+    const r = await fetch(KB_URL + '?t=' + Math.floor(Date.now() / 600000)); if (!r.ok) return;
+    const md = await r.text();
+    KB.secs = md.split(/\n(?=## )/).filter((s) => s.startsWith('## ')).map((s) => { const title = s.split('\n')[0].slice(3).trim(); return { title, text: s.trim(), low: s.toLowerCase() }; });
+    KB.t = Date.now();
+  } catch (_e) { /* keep the old copy */ }
+}
+async function kbHelp(query: string) {
+  await kbLoad();
+  if (!KB.secs.length) return { error: 'help guide not available' };
+  const words = String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !['kaise', 'kya', 'hai', 'the', 'how', 'and', 'nahi', 'kyon', 'kahan', 'karna', 'karu', 'kare', 'for', 'what', 'why', 'where', 'mai', 'mein', 'raha', 'rahi', 'ka', 'ki', 'ke', 'se', 'ho', 'is', 'to', 'me', 'pe', 'na', 'do', 'a'].includes(w));
+  const scored = KB.secs.map((s) => { const t = s.title.toLowerCase(); const kw = (s.low.match(/keywords:([^\n]*)/) || ['', ''])[1];
+    let sc = 0; for (const w of words) { const re = new RegExp(w.length <= 3 ? '\\b' + w + '\\b' : w, 'g'); if (re.test(t)) sc += 5; re.lastIndex = 0; if (re.test(kw)) sc += 3; re.lastIndex = 0; sc += Math.min((s.low.match(re) || []).length, 4); } return { s, sc }; })
+    .filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 3);
+  if (!scored.length) return { sections: 'No matching help section. Titles: ' + KB.secs.map((s) => s.title).join(' | ').slice(0, 4000) };
+  let txt = scored.map((x) => x.s.text).join('\n\n'); if (txt.length > 12000) txt = txt.slice(0, 12000) + '…';
+  return { sections: txt };
+}
 // collections the AI may read
 const COLS = ['orders', 'job_cards', 'purchase_orders', 'grns', 'inwards', 'vendors', 'materials', 'items', 'boms', 'samples', 'dispatches', 'issues', 'requisitions', 'tickets', 'checklist', 'escalations', 'customers', 'kits', 'stock_adj', 'prod_reports', 'rfd_receipts', 'dispatch_entries', 'sourcing', 'price_requests', 'opening_stock', 'rtvs', 'rgps'];
 const DROP = new Set(['email', 'mobile', 'phone', 'real_email', 'real_mobile', 'wa_numbers', 'contacts', 'pan', 'bank', 'account_no', 'ifsc', 'password', 'pin', 'pin_seed', 'seed', 'otp', 'token', 'photos', 'files', 'image', 'images', 'attachments', 'proof']);
@@ -61,6 +85,7 @@ function brief(d: Doc) {
   return o;
 }
 async function toolRun(name: string, a: Doc, tasksTxt: string) {
+  if (name === 'help') return await kbHelp(String(a.query || ''));
   if (name === 'tasks') {
     const lines = tasksTxt ? tasksTxt.split('\n') : [];
     const words = tok(a.text); const st = String(a.status || '').toLowerCase();
@@ -115,13 +140,14 @@ Deno.serve(async (req) => {
       const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).filter((m: Doc) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: Doc) => ({ role: m.role, content: m.text.slice(0, 3000) }));
       const system = 'You are Ask Nexus, the assistant inside Nexus 2.0, the ERP of Zooto Fashion (footwear maker). Answer only from Nexus data through the tools; never guess numbers. ' +
         'For "how many / kitne / total" questions use count (exact; group_by for breakdowns, sum for totals). Use search to list records (it shows each record\'s field names), and get for one record\'s full detail (lines etc.). Tasks, delays, pending work, doers: use the tasks tool. ' +
-        'Use as few tool calls as you can. Keep answers very short: 1-3 lines; a small table only when listing more than 3 rows; no extra advice or offers. Today is ' + new Date().toISOString().slice(0, 10) + '. Reply in the user\'s language (Hinglish if they write Hinglish). Dates with the year. If the data does not answer it, say so. You only read data. Collections: ' + COLS.join(', ') + '. ' + GUIDE;
+        'For how-to, where-is, why or problem questions call help first and answer from it: the menu path, at most 5 short numbered steps, and for a problem the likely cause and the fix. Never invent a menu or button that the guide or data does not show. Use as few tool calls as you can. Keep answers very short: 1-3 lines; a small table only when listing more than 3 rows; no extra advice or offers. Today is ' + new Date().toISOString().slice(0, 10) + '. Reply in the user\'s language (Hinglish if they write Hinglish). Dates with the year. If the data does not answer it, say so. You only read data. Collections: ' + COLS.join(', ') + '. ' + GUIDE;
       const where = { type: 'object', description: 'exact field matches, e.g. {"status":"Open","brand":"SNITCH"}', additionalProperties: { type: 'string' } };
       const colP = { type: 'string', enum: COLS };
       const tools: any[] = [
         { name: 'count', description: 'Exact count of records in a collection, optionally filtered, grouped by a field, or summing a numeric field.', input_schema: { type: 'object', properties: { collection: colP, where, text: { type: 'string', description: 'words every record must contain' }, group_by: { type: 'string' }, sum: { type: 'string' } }, required: ['collection'] } },
         { name: 'search', description: 'List records (newest first) as short rows of their top-level fields.', input_schema: { type: 'object', properties: { collection: colP, where, text: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 25 } }, required: ['collection'] } },
         { name: 'get', description: 'Full detail of one record by its no. / id / code / name.', input_schema: { type: 'object', properties: { collection: colP, key: { type: 'string' } }, required: ['collection', 'key'] } },
+        { name: 'help', description: 'Search the Nexus 2.0 help guide (every screen and menu path, how to do each job, what each status means and what changes it, common problems and their fixes). Use it for every how-to, where-is, why or problem question.', input_schema: { type: 'object', properties: { query: { type: 'string', description: 'the topic in English words, e.g. "approve BOM", "vendor not in gate entry dropdown"' } }, required: ['query'] } },
         { name: 'tasks', description: 'Tasks (FMS steps, checklist, Nexus activities, tickets): columns source, task, ref, party, doer, planned, actual, status (Pending / Late / Done / Done late), delay. Filter by words and status; group_by doer, status or task gives counts.', input_schema: { type: 'object', properties: { text: { type: 'string' }, status: { type: 'string', enum: ['Pending', 'Late', 'Done', 'Done late'] }, group_by: { type: 'string', enum: ['doer', 'status', 'task'] }, limit: { type: 'integer', minimum: 1, maximum: 40 } } } }];
       const msgs: any[] = [...hist, { role: 'user', content: q }];
       const used = { input: 0, output: 0, cache_read: 0 };

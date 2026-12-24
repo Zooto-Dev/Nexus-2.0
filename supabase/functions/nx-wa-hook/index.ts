@@ -70,6 +70,30 @@ const GUIDE = 'HOW-TO GUIDE (Nexus 2.0 menus; use only this for "how do I / kais
   'Material issue: Production > Requisition Slip, then Store > Issuance. Kits: Production > Kits. Dispatch: Dispatch > Ready to Dispatch; RFD: Dispatch > RFD & Dispatch Tracker. ' +
   'My tasks: Task > My Tasks; checklist: Task > Checklist; ticket: Operations > Raise Ticket; all tasks: Operations > Task Tracker. ' +
   'If the guide does not cover it, say in one line to ask the admin.';
+// Help guide: ai-kb.md in the app (written from the code: every screen, how to, status changes, problems and fixes).
+// Fetched from the published app and kept for 10 minutes; the help tool returns the best matching sections only.
+const KB_URL = 'https://zooto-dev.github.io/Nexus-2.0/ai-kb.md';
+const KB = { t: 0, secs: [] as { title: string; text: string; low: string }[] };
+async function kbLoad() {
+  if (KB.secs.length && Date.now() - KB.t < 600000) return;
+  try {
+    const r = await fetch(KB_URL + '?t=' + Math.floor(Date.now() / 600000)); if (!r.ok) return;
+    const md = await r.text();
+    KB.secs = md.split(/\n(?=## )/).filter((s) => s.startsWith('## ')).map((s) => { const title = s.split('\n')[0].slice(3).trim(); return { title, text: s.trim(), low: s.toLowerCase() }; });
+    KB.t = Date.now();
+  } catch (_e) { /* keep the old copy */ }
+}
+async function kbHelp(query: string) {
+  await kbLoad();
+  if (!KB.secs.length) return { error: 'help guide not available' };
+  const words = String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !['kaise', 'kya', 'hai', 'the', 'how', 'and', 'nahi', 'kyon', 'kahan', 'karna', 'karu', 'kare', 'for', 'what', 'why', 'where', 'mai', 'mein', 'raha', 'rahi', 'ka', 'ki', 'ke', 'se', 'ho', 'is', 'to', 'me', 'pe', 'na', 'do', 'a'].includes(w));
+  const scored = KB.secs.map((s) => { const t = s.title.toLowerCase(); const kw = (s.low.match(/keywords:([^\n]*)/) || ['', ''])[1];
+    let sc = 0; for (const w of words) { const re = new RegExp(w.length <= 3 ? '\\b' + w + '\\b' : w, 'g'); if (re.test(t)) sc += 5; re.lastIndex = 0; if (re.test(kw)) sc += 3; re.lastIndex = 0; sc += Math.min((s.low.match(re) || []).length, 4); } return { s, sc }; })
+    .filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 3);
+  if (!scored.length) return { sections: 'No matching help section. Titles: ' + KB.secs.map((s) => s.title).join(' | ').slice(0, 4000) };
+  let txt = scored.map((x) => x.s.text).join('\n\n'); if (txt.length > 12000) txt = txt.slice(0, 12000) + '…';
+  return { sections: txt };
+}
 const AI_COLS = ['orders', 'job_cards', 'purchase_orders', 'grns', 'inwards', 'vendors', 'materials', 'items', 'boms', 'samples', 'dispatches', 'issues', 'requisitions', 'tickets', 'checklist', 'escalations', 'customers', 'kits', 'stock_adj', 'prod_reports', 'rfd_receipts', 'dispatch_entries', 'sourcing', 'price_requests', 'opening_stock', 'rtvs', 'rgps'];
 const AI_DROP = new Set(['email', 'mobile', 'phone', 'real_email', 'real_mobile', 'wa_numbers', 'contacts', 'pan', 'bank', 'account_no', 'ifsc', 'password', 'pin', 'pin_seed', 'seed', 'otp', 'token', 'photos', 'files', 'image', 'images', 'attachments', 'proof']);
 function aiClean(v: any, depth = 0): any {
@@ -105,16 +129,16 @@ async function staffAi(db: any, m: Doc) {
     let s = JSON.stringify(hit.slice(0, Math.min(40, Math.max(1, limit || 20))).map((d: Doc) => aiClean(d))); if (s.length > 60000) s = s.slice(0, 60000) + '…(cut)';
     return { collection: col, total: all.length, matched: hit.length, rows: s };
   };
-  const system = 'You are Ask Nexus on WhatsApp, the Nexus 2.0 assistant for staff of Zooto Fashion (footwear maker). If you introduce yourself, say you are the Nexus 2.0 assistant. Use the search tool; never invent numbers. Today is ' + new Date().toISOString().slice(0, 10) +
+  const system = 'You are Ask Nexus on WhatsApp, the Nexus 2.0 assistant for staff of Zooto Fashion (footwear maker). If you introduce yourself, say you are the Nexus 2.0 assistant. Use the search tool for data; never invent numbers. For how-to, where-is, why or problem questions call help first and answer from it: the menu path, at most 5 short numbered steps, and for a problem the likely cause and the fix. Never invent a menu or button that the guide or data does not show. Today is ' + new Date().toISOString().slice(0, 10) +
     '. Reply in the language the user writes in, plain text for WhatsApp (no markdown tables). Keep answers very short: 1-3 lines; a small table only when listing more than 3 rows; no extra advice or offers. Dates with the year. You can only read data. Task delays are not in this data: for those, say to use Ask Nexus in the app. Collections: ' + AI_COLS.join(', ') + '. ' + GUIDE;
-  const tools: any[] = [{ name: 'search', description: 'Read Nexus records: newest records of a collection whose text contains every word of `text`.', input_schema: { type: 'object', properties: { collection: { type: 'string', enum: AI_COLS }, text: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 40 } }, required: ['collection'] } }];
+  const tools: any[] = [{ name: 'help', description: 'Search the Nexus 2.0 help guide (every screen and menu path, how to do each job, what each status means and what changes it, common problems and their fixes). Use it for every how-to, where-is, why or problem question.', input_schema: { type: 'object', properties: { query: { type: 'string', description: 'the topic in English words, e.g. "approve BOM", "vendor not in gate entry dropdown"' } }, required: ['query'] } }, { name: 'search', description: 'Read Nexus records: newest records of a collection whose text contains every word of `text`.', input_schema: { type: 'object', properties: { collection: { type: 'string', enum: AI_COLS }, text: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 40 } }, required: ['collection'] } }];
   const msgs: any[] = [{ role: 'user', content: q }]; let ans = '', tin = 0, tout = 0;
   for (let i = 0; i < 6 && !ans; i++) {
     const r: any = await ai.messages.create({ model: 'claude-haiku-5-5', max_tokens: 2000, system, tools, messages: msgs, output_config: { effort: 'low' } } as any);
     tin += r.usage?.input_tokens || 0; tout += r.usage?.output_tokens || 0;
     if (r.stop_reason !== 'tool_use') { ans = (r.content || []).filter((c: Doc) => c.type === 'text').map((c: Doc) => c.text).join('\n').trim() || 'No answer.'; break; }
     msgs.push({ role: 'assistant', content: r.content });
-    const res = []; for (const c of r.content) if (c.type === 'tool_use') res.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(await search(String(c.input?.collection || ''), String(c.input?.text || ''), Number(c.input?.limit || 20))) });
+    const res = []; for (const c of r.content) if (c.type === 'tool_use') res.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(c.name === 'help' ? await kbHelp(String(c.input?.query || '')) : await search(String(c.input?.collection || ''), String(c.input?.text || ''), Number(c.input?.limit || 20))) });
     msgs.push({ role: 'user', content: res });
   }
   await waSend(db, String(m.from), text(ans || 'Please ask a narrower question.'), 'AI: ' + (ans || '').slice(0, 500));
