@@ -1579,3 +1579,4 @@ td.empty { color: #94a3b8; padding: 28px 12px; text-align: center; }
 .fbe-act select[data-fe="w"] { height: 28px; font-size: 12px; width: auto; }
 .fbe-parts { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .fbq-opts.row { flex-direction: row !important; gap: 22px; flex-wrap: wrap; }
+.anx-fab,.anx-hd{cursor:grab;touch-action:none}.anx-hd .anx-ib{cursor:pointer}#anxRoot.anx-drag,#anxRoot.anx-drag *{cursor:grabbing!important;user-select:none}

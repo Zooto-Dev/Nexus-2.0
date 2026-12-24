@@ -1550,3 +1550,14 @@ Problems & fixes:
 - A question does not appear -> it has "Show only if" and the earlier answer does not match.
 - Form not in the "Form to fill" list -> the form is turned off -> Turn on in Form Builder.
 Keywords: form builder, form banana, google form, checklist form, form fill karke done, form responses, form ka data, survey, inspection form
+
+## Ask Nexus popup and the two phone apps
+Menu: the blue "Ask Nexus" button (bottom right, for AI users)
+Who: users ticked for AI by the Super Admin.
+Purpose: the AI chat window; the button and the window can be dragged anywhere so they do not hide the screen behind.
+How to:
+1. Hold the Ask Nexus button (or the chat window's top bar) and drag it; the place is remembered on that device.
+2. Install apps: the full ERP (index.html) installs as "Nexus 2.0"; the task app (app.html) installs as "Nexus Tasks". They are separate apps.
+Problems & fixes:
+- The full Nexus link opens the task app on the phone -> old install of Nexus Tasks; open Nexus Tasks once (it updates itself within a day) or uninstall and reinstall it.
+Keywords: ask nexus move, drag popup, popup chhupa raha hai, nexus app install, task app, alag app

@@ -38,8 +38,8 @@ const AI_STARTERS = [['Pending POs', 'Which POs are pending for receipt? Show ve
 function aiRender() {
   let root = $('#anxRoot');
   if (!aiOk()) { if (root) root.remove(); return; }
-  if (!root) { root = document.createElement('div'); root.id = 'anxRoot'; document.body.appendChild(root); root.addEventListener('click', aiClick); root.addEventListener('keydown', aiKey); }
-  if (!AIX.open) { root.innerHTML = '<button class="anx-fab" data-anx="open" title="Ask Nexus (AI)"><span class="anx-fl">' + AI_LOGO + '</span>' + '<span>Ask Nexus</span></button>'; return; }
+  if (!root) { root = document.createElement('div'); root.id = 'anxRoot'; document.body.appendChild(root); root.addEventListener('click', aiClick); root.addEventListener('keydown', aiKey); root.addEventListener('pointerdown', aiDragStart); }
+  if (!AIX.open) { root.innerHTML = '<button class="anx-fab" data-anx="open" title="Ask Nexus (AI)"><span class="anx-fl">' + AI_LOGO + '</span>' + '<span>Ask Nexus</span></button>'; aiPlace(root); return; }
   const msgs = AIX.chat.map((m, i) => m.role === 'user'
     ? '<div class="anx-row me"><div class="anx-bub">' + esc(m.text) + '</div></div>'
     : '<div class="anx-row ai"><div class="anx-av">' + AI_LOGO + '</div><div class="anx-card">' + aiMd(m.text) + '<div class="anx-act"><button data-anx="copy" data-i="' + i + '" title="Copy">Copy</button></div></div></div>').join('');
@@ -51,6 +51,7 @@ function aiRender() {
     '<div class="anx-body" id="anxBody">' + (AIX.chat.length ? msgs : welcome) + (AIX.busy ? '<div class="anx-row ai"><div class="anx-av">' + AI_LOGO + '</div><div class="anx-card anx-dots"><i></i><i></i><i></i></div></div>' : '') + '</div>' +
     '<div class="anx-cmp"><textarea id="anxQ" rows="1" placeholder="Message Ask Nexus…"' + (AIX.busy ? ' disabled' : '') + '></textarea><button class="anx-send" data-anx="send"' + (AIX.busy ? ' disabled' : '') + ' title="Send">➤</button></div>' +
     '<div class="anx-foot">AI can make mistakes. Check important numbers.</div></div>';
+  aiPlace(root);
   const b = $('#anxBody'); if (b) b.scrollTop = b.scrollHeight;
   const q = $('#anxQ'); if (q && !AIX.busy) { q.focus(); q.addEventListener('input', () => { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight, 120) + 'px'; }); }
 }
@@ -131,3 +132,28 @@ ACTIONS['ai-fill'] = () => { INW_UI.aiBetter = false; aiFillBill(INW_UI); };
 ACTIONS['ai-fill-better'] = () => { INW_UI.aiBetter = true; aiFillBill(INW_UI); };
 // keep the launcher in step with login / access changes
 setInterval(() => { const has = !!$('#anxRoot'); if (has !== aiOk()) aiRender(); }, 2000);
+
+/* ---- the button and the chat window can be dragged anywhere (by the button, or by the window's header); the place is remembered ---- */
+const AI_POS_KEY = 'nx_ai_pos';
+function aiPos() { try { const p = JSON.parse(localStorage.getItem(AI_POS_KEY) || 'null'); if (p && isFinite(p.r) && isFinite(p.b)) return p; } catch (e) { /* none */ } return { r: 18, b: 18 }; }
+function aiPlace(root, p) {
+  p = p || aiPos(); const el = root.firstElementChild; if (!el) return;
+  if (window.innerWidth <= 600 && AIX.open) { root.style.right = ''; root.style.bottom = ''; return; }   // full screen on a phone
+  const w = el.offsetWidth || 160, h = el.offsetHeight || 48;
+  const r = Math.max(4, Math.min(p.r, window.innerWidth - w - 4)), b = Math.max(4, Math.min(p.b, window.innerHeight - h - 4));
+  root.style.right = r + 'px'; root.style.bottom = b + 'px';
+}
+function aiDragStart(e) {
+  const root = $('#anxRoot'); if (!root || e.button > 0) return;
+  const handle = e.target.closest('.anx-fab, .anx-hd'); if (!handle || (e.target.closest('.anx-ib'))) return;
+  if (window.innerWidth <= 600 && AIX.open) return;
+  const p0 = { r: parseFloat(root.style.right) || 18, b: parseFloat(root.style.bottom) || 18 }, x0 = e.clientX, y0 = e.clientY; let moved = false, cur = p0;
+  const mv = ev => { const dx = ev.clientX - x0, dy = ev.clientY - y0; if (!moved && Math.abs(dx) + Math.abs(dy) < 6) return;
+    moved = true; root.classList.add('anx-drag'); cur = { r: p0.r - dx, b: p0.b - dy }; aiPlace(root, cur); ev.preventDefault(); };
+  const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); root.classList.remove('anx-drag');
+    if (moved) { const s = { r: parseFloat(root.style.right), b: parseFloat(root.style.bottom) }; try { localStorage.setItem(AI_POS_KEY, JSON.stringify(s)); } catch (er) { /* no storage */ } AIX.dragged = true; setTimeout(() => { AIX.dragged = false; }, 0); } };
+  document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
+}
+// a drag must not count as a click on the button
+document.addEventListener('click', e => { if (AIX.dragged && e.target.closest('#anxRoot')) { e.stopPropagation(); e.preventDefault(); AIX.dragged = false; } }, true);
+window.addEventListener('resize', () => { const r = $('#anxRoot'); if (r) aiPlace(r); });
