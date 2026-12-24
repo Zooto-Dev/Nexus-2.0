@@ -26,8 +26,9 @@ function dtOrderInfo(jc) {
   if (!o && !j) return null;
   const l = o ? (o.lines || []).find(x => norm(x.jc_no) === norm(jc)) || {} : {};
   const sizes = {}; (l.sizes || []).forEach(s => { if (dtHas(s.size)) sizes[dtSize(s.size)] = num(s.qty); });
+  const sSum = Object.values(sizes).reduce((a, q) => a + q, 0);
   return { brand: (j && j.brand) || (o && (o.brand || o.customer_name)) || '', so: (o && o.buyer_po) || '', article: (j && j.article) || l.article || '',
-    colour: (j && j.colour) || l.colour || '', sizes };
+    colour: (j && j.colour) || l.colour || '', sizes, qty: num(j && j.qty) || sSum || num(l.qty) };
 }
 // a field as the sheet sees it: typed wins, else from the job card's order, else from an RFD row of the same job card
 function dtEff(r, k) {
@@ -65,10 +66,17 @@ function dtBook() {
     if (r.date && r.date > g.lastDisp) g.lastDisp = r.date;
     if (dtHas(r.invoice_no)) g.invoices.add(dtTxt(r.invoice_no));
   });
+  // Order Qty comes straight from the job card(s) of the row — every size, not only the sizes that have an RFD receipt
+  G.forEach(g => {
+    let tot = 0, have = false; const per = {};
+    g.jcs.forEach(jc => { const i = dtOrderInfo(jc); if (!i) return; if (i.qty) { have = true; tot += i.qty; } Object.entries(i.sizes).forEach(([sz0, q]) => { per[sz0] = (per[sz0] || 0) + q; }); });
+    if (have) { g.jcOrder = r3(tot); Object.entries(per).forEach(([sz0, q]) => { sz(g, { size: sz0 }).order = q; }); }
+  });
   G.forEach(g => {
     g.sizes.forEach(s => { g.order += num(s.order); g.rfd += s.rfd; g.disp += s.disp; g.await += s.await; }); g.await = r3(g.await);
-    g.order = r3(g.order); g.rfd = r3(g.rfd); g.disp = r3(g.disp);
+    g.order = g.jcOrder != null ? g.jcOrder : r3(g.order); g.rfd = r3(g.rfd); g.disp = r3(g.disp);
     g.orderBal = g.order > 0 ? r3(g.order - g.rfd) : '';
+    g.dispBal = g.order > 0 ? r3(g.order - g.disp) : '';
     g.rfdBal = r3(g.rfd - g.disp);
     g.status = g.rfd <= 0 && g.disp <= 0 ? (g.await > 0 ? 'AWAITING RECEIPT' : 'NO RFD') : g.rfdBal < 0 ? 'OVER-DISPATCH' : g.rfdBal === 0 ? 'DISPATCHED' : g.disp > 0 ? 'PART DISPATCH' : 'PENDING';
     g.days = g.rfdBal > 0 && g.first ? Math.max(0, Math.round((new Date(todayYmd()) - new Date(g.first)) / 864e5)) : 0;
@@ -76,6 +84,7 @@ function dtBook() {
   S.forEach(s => {
     s.rfd = r3(s.rfd); s.disp = r3(s.disp);
     s.orderBal = s.order ? r3(s.order - s.rfd) : '';
+    s.dispBal = s.order ? r3(s.order - s.disp) : '';
     s.rfdBal = r3(s.rfd - s.disp);
     s.status = !s.order ? 'NO ORDER QTY' : s.orderBal > 0 ? 'PENDING' : s.orderBal === 0 ? 'COMPLETE' : 'EXCESS RFD';
   });
@@ -247,13 +256,14 @@ function summaryTab(host) {
   const { G } = dtBookC(); const q = norm(DT_UI.q);
   const rows = Array.from(G.values()).filter(g => !q || [g.brand, g.so, g.article, g.colour, Array.from(g.jcs).join(' '), Array.from(g.invoices).join(' ')].some(x => norm(x).includes(q)))
     .sort((a, b) => (b.days - a.days) || String(a.brand).localeCompare(String(b.brand)))
-    .map(g => ({ id: g.k, brand: g.brand, so: g.so, jcs: Array.from(g.jcs).join(', '), article: g.article, colour: g.colour, order: g.order || '', await: g.await || '', rfd: g.rfd, orderBal: g.orderBal, disp: g.disp, rfdBal: g.rfdBal, status: g.status, days: g.days, last: g.lastDisp, bills: dtBills(g.k).length || '' }));
+    .map(g => ({ id: g.k, brand: g.brand, so: g.so, jcs: Array.from(g.jcs).join(', '), article: g.article, colour: g.colour, order: g.order || '', await: g.await || '', rfd: g.rfd, orderBal: g.orderBal, disp: g.disp, dispBal: g.dispBal, rfdBal: g.rfdBal, status: g.status, days: g.days, last: g.lastDisp, bills: dtBills(g.k).length || '' }));
   const c = (key, label, w, x) => Object.assign({ key, label, w, ro: true }, x && x.num ? { show: qtyFmt } : {}, x || {});
   DT_GRID = sheetGrid(host, { keep: (DT_KEEP.SUMMARY = DT_KEEP.SUMMARY || {}), freeze: 1, minRows: 1, rows, blank: () => ({ id: uid() }),
     cols: [c('brand', 'Customer / Brand', 120), c('so', 'Sales Order No.', 130), c('jcs', 'Job Card(s)', 100), c('article', 'Article / Style', 190), c('colour', 'Colour', 100),
       c('order', 'Order Qty', 84, { num: true }), c('await', 'Awaiting Receipt', 104, { num: true, cls: r => num(r.await) > 0 ? 'cf-orange' : '' }), c('rfd', 'RFD Received', 96, { num: true }),
       c('orderBal', 'Order Balance', 100, { num: true, onClick: r => r.brand && dtSizeDialog(r.id), cls: r => num(r.orderBal) > 0 ? 'cf-yellow' : r.orderBal === 0 ? 'cf-green' : '' }),
       c('disp', 'Dispatched Qty', 104, { num: true, onClick: r => r.brand && dtBillsDialog(r.id) }),
+      c('dispBal', 'Dispatch Balance', 110, { num: true, cls: r => num(r.dispBal) > 0 ? 'cf-yellow' : r.dispBal === 0 ? 'cf-green' : r.dispBal !== '' && r.dispBal != null ? 'cf-red' : '' }),
       c('rfdBal', 'RFD Balance', 90, { num: true, cls: r => r.rfdBal < 0 ? 'cf-red' : '' }),
       c('status', 'Status', 116, { cls: r => DT_ST_CLS[r.status] || '' }), c('days', 'Days Pending', 92, { num: true, cls: r => r.days > 3 ? 'cf-red' : '' }),
       c('last', 'Last Dispatch', 100, { type: 'date' }), c('bills', 'Bills', 56, { num: true, onClick: r => r.brand && dtBillsDialog(r.id) }),
@@ -290,11 +300,12 @@ const dtGroupTitle = g => esc(g.brand) + ' · ' + esc(g.so || '—') + ' · ' + 
 function dtSizeTable(g) {
   const L = Array.from(g.sizes.values()).sort((a, b) => dtSizeOrder(a.size, b.size));
   const t = { order: 0, rfd: 0, disp: 0 }; L.forEach(s => { t.order += num(s.order); t.rfd += s.rfd; t.disp += s.disp; });
+  if (num(g.order) > 0) t.order = num(g.order);   // the job card total, also when the order has no size break-up
   const cell = (v, cls) => '<td class="num' + (cls ? ' ' + cls : '') + '">' + (v === '' || v == null ? '' : qtyFmt(v)) + '</td>';
-  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Order Balance</th><th class="num">Dispatched</th><th class="num">RFD Balance</th><th>Status</th></tr>' +
+  return '<div class="tbl-wrap"><table class="nofilter nopage"><tr><th>Size</th><th class="num">Order Qty</th><th class="num">RFD Received</th><th class="num">Order Balance</th><th class="num">Dispatched</th><th class="num">Dispatch Balance</th><th class="num">RFD Balance</th><th>Status</th></tr>' +
     L.map(s => '<tr><td><b>' + esc(s.size) + '</b></td>' + cell(s.order) + cell(s.rfd) + cell(s.orderBal, num(s.orderBal) > 0 ? 'cf-yellow' : s.orderBal === 0 ? 'cf-green' : s.orderBal !== '' ? 'cf-red' : '') +
-      cell(s.disp) + cell(s.rfdBal, s.rfdBal < 0 ? 'cf-red' : s.rfdBal === 0 ? 'cf-green' : '') + '<td class="' + (DT_ST_CLS[s.status] || '') + '">' + esc(s.status) + '</td></tr>').join('') +
-    '<tr class="tt"><td><b>TOTAL</b></td>' + cell(r3(t.order) || '') + cell(r3(t.rfd)) + cell(t.order ? r3(t.order - t.rfd) : '') + cell(r3(t.disp)) + cell(r3(t.rfd - t.disp)) + '<td></td></tr></table></div>';
+      cell(s.disp) + cell(s.dispBal, num(s.dispBal) > 0 ? 'cf-yellow' : s.dispBal === 0 ? 'cf-green' : s.dispBal !== '' ? 'cf-red' : '') + cell(s.rfdBal, s.rfdBal < 0 ? 'cf-red' : s.rfdBal === 0 ? 'cf-green' : '') + '<td class="' + (DT_ST_CLS[s.status] || '') + '">' + esc(s.status) + '</td></tr>').join('') +
+    '<tr class="tt"><td><b>TOTAL</b></td>' + cell(r3(t.order) || '') + cell(r3(t.rfd)) + cell(t.order ? r3(t.order - t.rfd) : '') + cell(r3(t.disp)) + cell(t.order ? r3(t.order - t.disp) : '') + cell(r3(t.rfd - t.disp)) + '<td></td></tr></table></div>';
 }
 function dtBillsTable(k) {
   const B = dtBills(k);

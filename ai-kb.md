@@ -203,6 +203,7 @@ How to:
 6. Bill Register: one row per size per bill; can be typed like Excel. Dashboard: pairs per day, over-dispatch, daily control checklist.
 Values & status: Group status: NO RFD, AWAITING RECEIPT, PENDING, PART DISPATCH, DISPATCHED, OVER-DISPATCH. Size status: NO ORDER QTY, PENDING, COMPLETE, EXCESS RFD. Days Pending red after 3 days. Report status: Invoice pending > Details pending > Complete. Report number like <company>/DR/<FY>/001.
 Effects: Pairs count as dispatched as soon as the report is made. Save details writes the invoice and transport details on those rows and closes the details task.
+Order Qty comes straight from the job card(s) of the row (all sizes), not from what was typed in RFD Receipts. Dispatch Balance = Order Qty − Dispatched Qty (yellow = still to dispatch, green = fully dispatched, red = dispatched more than ordered). RFD Balance = RFD Received − Dispatched.
 Problems & fixes:
 - + Dispatch says "You do not have edit access to Dispatch." -> ask for Dispatch edit.
 - "Enter the pairs of at least one size." / "Choose who makes the invoice." -> fill the missing field.
