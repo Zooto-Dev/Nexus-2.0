@@ -143,10 +143,17 @@ ACTIONS['cdb-save'] = () => {
   const waBad = waIn.filter(x => !/^[6-9]\d{9}$/.test(x));
   if (waBad.length) { $('#cdbMsg').innerHTML = '<span class="late-txt">Not a 10-digit mobile number: ' + esc(waBad.join(', ')) + '</span>'; return; }
   const d = CDB_UI.edit ? Store.get('customers', CDB_UI.edit) : { id: uid(), code: 'B' + String(Store.all('customers').length + 1).padStart(3, '0') };
-  const oldName = d.name;
+  const oldName = d.name; const oldPeople = (d.merchandiser || '') + '|' + (d.junior_merchandiser || '');
   d.name = name; d.contact_person = $('#cdbPerson').value.trim(); d.merchandiser = $('#cdbMerch').value.trim().toUpperCase(); d.junior_merchandiser = $('#cdbJunior').value.trim().toUpperCase(); d.phone = $('#cdbPhone').value.trim();
   const waOld = (d.wa_numbers || []).join(', '); d.wa_numbers = Array.from(new Set(waIn));
   Store.put('customers', d);
+  // merchant / junior changed: the brand's open packaging-PPT upload tasks move to the new person
+  if (CDB_UI.edit && oldPeople !== (d.merchandiser || '') + '|' + (d.junior_merchandiser || '') && typeof pptDoer === 'function') {
+    const to = pptDoer(name); const pre = norm(name) + '|';
+    const open = Store.all('checklist').filter(t => t.src === 'ppt' && String(t.ref || '').startsWith(pre) && t.active !== false && !Object.keys(t.done || {}).length && to && norm(t.doer) !== norm(to));
+    open.forEach(t => { const was = t.doer; t.doer = to; Store.put('checklist', t); audit('checklist.doer', t.title || t.task || '', was + ' → ' + to + ' (CDB merchant changed)'); });
+    if (open.length) flash(open.length + ' open packaging PPT task(s) of ' + esc(name) + ' moved to ' + esc(to) + '.');
+  }
   if (waOld !== d.wa_numbers.join(', ')) audit('cdb.whatsapp', name, (waOld || '—') + ' → ' + (d.wa_numbers.join(', ') || '—'));
   if (CDB_UI.edit && oldName && norm(oldName) !== norm(name)) {
     Store.all('orders').filter(o => o.customer_id === d.id).forEach(o => { o.customer_name = name; o.brand = name; Store.put('orders', o); });

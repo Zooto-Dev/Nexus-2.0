@@ -376,6 +376,7 @@ Values & status:
 - Cancelled: the order's tasks drop out of task lists.
 - The hold log keeps every from/to period.
 Effects: Escalation tickets are not raised for held tasks. Delay and score ignore the held period. Dispatch readiness ignores held and cancelled orders.
+Holding an order also holds the PO Raise tasks of its job cards and its job-card checklist tasks; open tickets of those tasks close by themselves ("Order on hold"). A hold set from the order edit form is recorded too.
 Problems & fixes:
 - "My order task disappeared from Open list" -> the order is On Hold or Cancelled -> check the order page; set Priority to Normal to release it.
 - "Delay still shows after hold" -> only the held period is removed; delay before the hold and after the release still counts -> no fix needed.
@@ -838,6 +839,7 @@ How to:
 2. Press "Add Brand", or "Edit" then "Update".
 Values & status: WhatsApp numbers are 10-digit mobiles, comma separated (a leading 91 / +91 / 0 is removed). The Customer ID is automatic (B001…).
 Effects: Merchandiser / Junior Merchandiser drive brand scope on every merchant screen, the PPT task doer, the swatch approvers and the job card mail. Only the listed WhatsApp numbers can see the brand's order status on WhatsApp. Renaming a brand also renames it on its orders.
+Changing a brand's Merchandiser / Junior Merchandiser moves that brand's open packaging-PPT upload tasks to the new person.
 Problems & fixes:
 - "Not a 10-digit mobile number" -> fix the number format.
 - "This brand already exists." -> the name is already used.

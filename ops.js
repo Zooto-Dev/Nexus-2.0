@@ -733,6 +733,7 @@ async function punchSaveNow() {
   lines.forEach(l => { if (l.article && !Store.all('items').some(x => norm(x.code) === norm(l.article))) Store.put('items', { id: uid(), code: l.article, name: l.style, group: P.category, gender: l.gender, brand: cu.name, created_at: nowIso(), created_by: ME.name }); });
   if (P.id) { const o0 = Store.get('orders', P.id); const jl = o0 ? Store.all('job_cards').filter(j => norm(j.order_no || '') === norm(o0.no) && j.status !== 'Cancelled') : []; if (jl.length) { flash('This order has job card ' + esc(jl.map(j => j.no).join(', ')) + ' — it cannot be edited.', 'err'); return; } }
   const o = P.id ? Store.get('orders', P.id) : { id: uid(), no: '', process_id: activeProcess().id, actuals: {}, done_by: {}, jc: {}, created_at: nowIso(), created_by: ME.name };
+  const oldPri = o.priority || '';
   Object.assign(o, { order_date: P.order_date, customer_id: cu.id, customer_name: cu.name, brand: cu.name, buyer_po: P.buyer_po, po_expiry_date: P.po_expiry_date, tooling_no: P.tooling_no, channel: P.channel, category: P.category, priority: P.priority, remarks: P.remarks, extra: P.extra, lines: lines.map(l => ({ article: l.article, style: l.style, colour: l.colour, gender: l.gender, size_run: l.size_run, size: l.size_run, sizes: (l.sizes || []).filter(x => num(x.qty) > 0).map(x => ({ size: x.size, qty: num(x.qty) })), qty: lineQty(l), pack: l.pack, jc_no: l.jc_no || '' })) });
   // Auto-assign a Job Card No (ZF-xxxx) to each article line that lacks one.
   // Cloud: first pull what others saved, so two people never get the same number.
@@ -740,6 +741,7 @@ async function punchSaveNow() {
   if (o.lines.some(l => !l.jc_no)) { const m = $('#pMsg'); if (m) m.textContent = 'Saving… taking the next Job Card number.'; jcSeq = Math.max(jcSeq, await jcCloudMax()); }
   o.lines.forEach(l => { if (!l.jc_no) { jcSeq += 1; l.jc_no = 'ZF-' + String(jcSeq).padStart(4, '0'); } });
   o.no = o.lines[0].jc_no;   // the Job Card No is the order number
+  if (P.id) ordHoldLog(o, oldPri, o.priority || '', '');   // a hold set from the edit form is recorded too, so its tasks stop counting delay
   Store.put('orders', o);
   if (!P.id && typeof draftConsumed === 'function') draftConsumed(P);
   if (!P.id) jcUniqueCheck(o);   // in the background — the number was just read from the cloud, a clash is rare
@@ -853,9 +855,7 @@ VIEWS.order = {
     if (sp) sp.addEventListener('segchange', e => {
       const old = o.priority || ''; const nv = e.detail || '';
       const apply = why => {
-        o.holds = (o.holds || []).slice();
-        if (nv === 'On Hold' && old !== 'On Hold') { o.holds.push({ from: nowIso(), to: '', by: ME.name, reason: why }); o.hold_since = nowIso(); o.hold_reason = why; }
-        if (old === 'On Hold' && nv !== 'On Hold') { const h = o.holds.find(x => !x.to); if (h) { h.to = nowIso(); h.released_by = ME.name; } else o.holds.push({ from: o.hold_since || o.updated_at || nowIso(), to: nowIso(), by: '', reason: o.hold_reason || '', released_by: ME.name }); delete o.hold_since; delete o.hold_reason; }
+        ordHoldLog(o, old, nv, why);
         o.priority = nv; Store.put('orders', o); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
         audit('order.priority', o.no, (old || 'Normal') + ' → ' + (nv || 'Normal') + (why ? ' — ' + why : ''));
         flash(esc(o.no) + (nv === 'On Hold' ? ' is on hold — all its tasks are on hold too.' : old === 'On Hold' ? ' hold released — its tasks run again.' : ' priority: ' + esc(nv || 'Normal')));
@@ -977,3 +977,11 @@ document.addEventListener('keydown', e => {
   e.target.value = ''; e.target.blur();
   if (hit) go('order', hit.id); else { ORD_UI.q = q; ORD_UI.f = 'all'; go('orders', q); }
 });
+
+// record an order hold (from / to / who / why) whenever its priority goes to or from "On Hold", from any screen
+function ordHoldLog(o, old, nv, why) {
+  if ((old === 'On Hold') === (nv === 'On Hold')) return;
+  o.holds = (o.holds || []).slice();
+  if (nv === 'On Hold') { o.holds.push({ from: nowIso(), to: '', by: ME ? ME.name : '', reason: why || '' }); o.hold_since = nowIso(); o.hold_reason = why || ''; }
+  else { const h = o.holds.find(x => !x.to); if (h) { h.to = nowIso(); h.released_by = ME ? ME.name : ''; } else o.holds.push({ from: o.hold_since || o.updated_at || nowIso(), to: nowIso(), by: '', reason: o.hold_reason || '', released_by: ME ? ME.name : '' }); }
+}

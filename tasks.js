@@ -46,6 +46,7 @@ function allTasks(force) {
     x.delay = x.planned ? (x.actual ? (x.actual > x.planned ? wm(x.planned, x.actual) : 0) : (now > x.planned ? wm(x.planned, now) : 0)) : 0;
     // time the PC kept the task on hold is not delay (MIS score, escalations)
     const hs = (holds.get(x.key) || []).concat(x.vholds || []);
+    x.ordHold = (x.vholds || []).some(h => !h.to);
     if (hs.length) { x.hold = hs.find(h => !h.to) || null; x.holdMin = 0;
       if (x.planned && x.delay) { const end = x.actual || now; hs.forEach(h => { const a = new Date(Math.max(new Date(h.from), x.planned)), b = new Date(Math.min(h.to ? new Date(h.to) : now, end)); if (b > a) x.holdMin += wm(a, b); }); x.delay = Math.max(0, x.delay - x.holdMin); } }
     x.late = x.delay > 0;
@@ -77,7 +78,8 @@ function allTasks(force) {
     if (!r.planned || r.status === 'Waiting') return;
     const owner = actDoer(r);
     push({ key: 'pa|' + r.k + '|' + r.ref, src: 'Nexus', proc: r.act, task: r.act + (r.amend ? ' — correction' + (r.amend_with ? ' by ' + r.amend_with : '') : ''), ref: r.ref, party: r.party || '', doer: owner || (r.actual ? doerOfName(r.by) : ''), owner, by: r.by || '',
-      planned: r.planned, actual: r.actual || null, link: '#/' + (ACT_LINK[r.k] || 'planactual'), grp: paDef(r.k).grp, k: r.k });
+      planned: r.planned, actual: r.actual || null, link: '#/' + (ACT_LINK[r.k] || 'planactual'), grp: paDef(r.k).grp, k: r.k,
+      vholds: r.k === 'po_raise' ? jcHolds.get(norm(String(r.ref || '').split(' · ')[0])) || [] : [] });   // a held order holds its job cards' PO Raise too
   });
   // tickets assigned to someone: a task of the assignee, due by the priority's TAT, done when closed
   Store.all('tickets').filter(t => t.assignee && t.due && !t.demo).forEach(t => {
@@ -139,7 +141,10 @@ function escRun(force) {
   // move open tickets on
   Store.all('escalations').filter(e => e.status === 'Open').forEach(e => {
     const t = byKey.get(e.key); let ch = false;
-    if (!t || t.done) {
+    if (t && !t.done && t.ordHold) {
+      e.status = 'Resolved'; e.resolved_at = nowIso(); e.result = 'Order on hold';
+      e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Resolved — the order is on hold' }]); ch = true;
+    } else if (!t || t.done) {
       e.status = 'Resolved'; e.resolved_at = t && t.actual ? t.actual.toISOString() : nowIso();
       e.result = !t ? 'Task closed' : e.commit_at && t.actual <= new Date(e.commit_at) ? 'Done by new date' : 'Task done';
       e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Resolved — ' + e.result }]); ch = true;
