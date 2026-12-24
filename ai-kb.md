@@ -165,6 +165,7 @@ How to:
 5. "Showing" box (top): pick any doer to see their Home; Full summary opens their score detail.
 Values & status: Sent back for correction rows are not with the Super Admin; the raiser has to correct and resend.
 Effects: Approving here is the same as approving on the approval screen.
+Escalations tab: shows ONLY tickets the PC escalated by hand to Level 2 (with who escalated, when and why). Nothing reaches Level 2 by itself, and Level 1 tickets stay with the PC (see them in Operations > PC Desk or Operations > Escalations). Cards: Escalated to you, Escalated today, Oldest waiting; the table has search, Remark / Resolve / Open / Log.
 Problems & fixes:
 - An approval is not in the list -> it was sent back for correction (Amend) -> see "Sent back for correction"; the raiser must resend.
 - Showing box missing -> only the Super Admin can view another person's Home.

@@ -564,7 +564,7 @@ document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { const d 
 document.addEventListener('input', ev => {
   const i = ev.target.closest && ev.target.closest('[data-pcxq]'); if (!i) return;
   PCD_UI.q[i.dataset.pcxq] = i.value; clearTimeout(PCD_UI._qt);
-  PCD_UI._qt = setTimeout(() => { const pos = i.selectionStart; VIEWS.pcdesk.render(); const n = $('[data-pcxq="' + i.dataset.pcxq + '"]'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { /* */ } } }, 250);
+  PCD_UI._qt = setTimeout(() => { const pos = i.selectionStart; (curView().v === 'pcdesk' ? VIEWS.pcdesk.render() : route()); const n = $('[data-pcxq="' + i.dataset.pcxq + '"]'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { /* */ } } }, 250);
 });
 
 VIEWS.pcdesk = {
@@ -740,13 +740,14 @@ function saHomeHtml(names) {
   const smpN = typeof mySampleInwards === 'function' ? Store.all('inwards').filter(x => inwWaiting(x) && inwIsSample(x)).length : 0;
   const adjN = typeof sadjPendingList === 'function' ? sadjPendingList().length : 0;
   const escs = Store.all('escalations').filter(e => e.status === 'Open');
-  const l2 = escs.filter(e => e.level === 2).sort((a, b) => a.planned < b.planned ? -1 : 1); const l1n = escs.length - l2.length;
+  // the Super Admin sees only what the PC escalated by hand (Level 2); nothing reaches Level 2 by itself
+  const l2 = escs.filter(e => e.level === 2 && e.l2_by).sort((a, b) => (b.l2_at || '') < (a.l2_at || '') ? -1 : 1); const l1n = escs.length - l2.length;
   const me = (ME && ME.doer) || '';
   const l1mine = escs.filter(e => e.level === 1 && norm(e.l1 || '') === norm(me)).length;
   const delayed = tasks.filter(t => !t.done && !t.demo && !t.dup && t.status === 'Delayed' && t.doer !== 'SYSTEM');
   const tab = SA_TABS.some(t => t.v === SX_UI.tab) ? SX_UI.tab : 'apr';
   let exN = 0; try { exN = excessPurchaseRows().length + excessIssueRows().length; } catch (e) { }
-  const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length + l1mine, exc: exN, dly: delayed.length });
+  const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length, exc: exN, dly: delayed.length });
   let h = h0;
 
   const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="' + (pg === 'sa_proc' ? '' : 'nofilter ') + 'nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
@@ -777,10 +778,23 @@ function saHomeHtml(names) {
 
   // ---- Escalations: the first ones that are mine to clear, then the second ones ----
   if (tab === 'esc') {
-    if (l1mine && typeof escL1Card === 'function') h += escL1Card(me);
-    h += '<div class="sa-lbl">Second escalations — only you can close these</div>' + saCard({ title: '2nd escalations', n: l2.length, tone: 'bad', ico: 'alert', link: '#/escalations', linkText: 'All escalations', empty: 'No second escalation open', note: 'Tickets the PC escalated after ' + escDays() + ' days.', body:
-      tbl('sa_esc2', ['Ticket', 'Task', 'Reference', 'Doer', 'Planned', 'Escalated by', 'Why', ''], l2.map(e => '<tr><td><b>' + esc(e.no) + '</b></td><td>' + esc(e.task) + '</td><td>' + (e.link ? '<a href="' + esc(e.link) + '">' + esc(e.ref) + '</a>' : esc(e.ref)) + '</td><td>' + esc(e.doer) + '</td><td class="nowrap">' + fmtDT(e.planned) + '</td><td>' + esc(e.l2_by || '') + '</td><td>' + esc(e.l2_why || '') + '</td><td><button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button></td></tr>'), 7) });
-    if (l1n && !l1mine) h += '<div class="muted small">' + l1n + ' first escalation(s) are open with their Level 1 owner — they come to you after one working day. <a href="#/escalations">See all</a></div>';
+    const byKey = new Map(tasks.map(t => [t.key, t]));
+    const today = todayYmd(); const nToday = l2.filter(e => String(e.l2_at || '').slice(0, 10) === today).length;
+    const oldest = l2.reduce((m, e) => Math.max(m, (Date.now() - new Date(e.l2_at || e.raised_at)) / 86400000), 0);
+    const kpi = (c, l, n, d) => '<div class="pcx-kpi pcx-k-' + c + '" style="cursor:default"><span class="pcx-kl">' + l + '</span><b>' + n + '</b><span class="pcx-kd">' + d + '</span></div>';
+    h += '<div class="pcx">' +
+      '<div class="pcx-card pcx-flow"><div class="pcx-steps"><span class="pcx-step pcx-c-orange"><i></i>Ticket with the PC</span>' + pcxIco('arrow') + '<span class="pcx-step pcx-c-red"><i></i>' + escDays() + ' days: PC may escalate</span>' + pcxIco('arrow') + '<span class="pcx-step pcx-c-purple"><i></i>Level 2: only you close it</span></div>' +
+      '<span class="pcx-mute small">Only tickets the PC escalated by hand come here.</span></div>' +
+      '<div class="pcx-kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">' + kpi('purple', 'Escalated to you', l2.length, 'Open Level 2 tickets') + kpi('red', 'Escalated today', nToday, fmtD(today)) + kpi('amber', 'Oldest waiting', l2.length ? Math.floor(oldest) + 'd' : '—', 'Since the PC escalated') + '</div>';
+    const rows = l2.filter(e => pcxHit('sa_esc', [e.no, e.task, e.ref, e.party, e.doer, e.l2_by, e.l2_why]));
+    rows.forEach(e => { const t = byKey.get(e.key); if (t) { t._esc = e; t._b = 'l2'; PCX_ROWS.set(t.key, t); } });
+    h += '<div class="pcx-card"><div class="pcx-ch"><b>Level 2 tickets</b><span class="pcx-mute small">' + rows.length + '</span><span class="grow"></span>' + pcxSearch('sa_esc', 'Search ESC-, task, doer…') + '<a class="small" href="#/escalations">All escalations</a></div>' +
+      '<div class="tbl-wrap"><table class="pcx-t"><tr><th>Ticket</th><th>Escalated</th><th>Escalated by</th><th>Why</th><th>Source</th><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th class="num">Delay</th><th>Task status</th><th></th></tr>' +
+      (rows.length ? rows.map(e => { const t = byKey.get(e.key); const dl = typeof escDelayOf === 'function' ? escDelayOf(e, byKey) : 0;
+        return '<tr><td class="pcx-mono"><b>' + esc(e.no) + '</b></td><td class="nowrap pcx-mono">' + (e.l2_at ? fmtDT(e.l2_at) : '') + '</td><td>' + esc(e.l2_by || '') + '</td><td>' + esc(e.l2_why || '') + '</td><td>' + pcxSrc(e.src) + '</td><td><b>' + esc(e.task) + '</b></td><td><span class="pcx-ref">' + esc(e.ref || '') + '</span></td><td>' + esc(e.party || '') + '</td>' +
+          '<td><span class="pcx-who">' + pcxAv(e.doer) + '<b>' + esc(e.doer || '') + '</b></span></td><td class="nowrap pcx-mono">' + fmtDT(e.planned) + '</td><td class="num">' + pcxDl(dl) + '</td><td>' + pcxSt(t ? t.status : 'Closed') + '</td>' +
+          '<td class="right"><span class="pcx-acts">' + escActs(e, t) + (t ? '<button class="btn sm" data-act="pcx-open" data-key="' + esc(e.key) + '">Open</button>' : '') + '<button class="btn sm" data-act="esc-hist" data-id="' + esc(e.id) + '">Log</button></span></td></tr>'; }).join('')
+        : '<tr><td colspan="13" class="empty">Nothing escalated to you</td></tr>') + '</table></div></div></div>';
     return h;
   }
 
