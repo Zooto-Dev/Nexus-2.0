@@ -1529,3 +1529,23 @@ Effects: read only.
 Problems & fixes:
 - An order is missing -> only open orders with an FMS flow are listed.
 Keywords: production tracker, order production status, material production qc status
+
+## Operations > Form Builder
+Menu: Operations > Form Builder
+Who: module `checklist`; Edit (or Super Admin) to design forms; anyone with view sees the forms and responses.
+Purpose: Design forms like a Google Form and attach one to a checklist task; the doer finishes that task by filling and submitting the form.
+How to:
+1. Press "+ New form", type the form title and description.
+2. Add questions with the Add buttons: Short answer, Paragraph, Number (with Min / Max), Date, Time, Dropdown, Multiple choice, Checkboxes, Yes / No, Rating (1–5), Photo, File (PDF), Section heading.
+3. For each question: the text, help text, Required tick, options (one per line for Dropdown / Multiple choice / Checkboxes). "Show only if" shows a question only when an earlier Dropdown / Multiple choice / Yes-No / Checkbox answer is a chosen value.
+4. Move questions with ↑ ↓, Duplicate or Delete them, use Preview to try the form, then Save form.
+5. In Task > Checklist, when adding a task pick "Form to fill" (or Edit an existing task and pick it).
+6. Responses tab: pick the form; one row per submission, one column per question; Export CSV. Photos / files open from their cell.
+Values & status: a form is Active or Off (Turn off hides it from new tasks; old responses stay). A response keeps who submitted it, when, the task and the task date.
+Effects: when the doer presses Done on a task that has a form, the form opens instead of the usual remark/photo box; Submit saves the response and marks that day of the task done (remark "Form submitted"). Required questions and Min / Max are checked before it submits; hidden questions are skipped.
+Problems & fixes:
+- "The form of this task was removed" -> the form was deleted -> Admin / MIS edits the task and picks another form.
+- Submit does nothing / shows "Answer: …" -> a required question is empty -> fill it.
+- A question does not appear -> it has "Show only if" and the earlier answer does not match.
+- Form not in the "Form to fill" list -> the form is turned off -> Turn on in Form Builder.
+Keywords: form builder, form banana, google form, checklist form, form fill karke done, form responses, form ka data, survey, inspection form

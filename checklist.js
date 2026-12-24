@@ -179,6 +179,8 @@ ACTIONS['cl-done'] = el => {
     flash('Upload the PPT for <b>' + esc(t.article) + '</b> here — the task closes itself. If another article\'s PPT is the same, use <b>Map</b> on that PPT instead.'); return;
   }
   const ymd = el.dataset.d || todayYmd();
+  // a task with a form: submitting the form is what finishes it
+  if (t.form_id && typeof fbForTask === 'function') { fbForTask(t, ymd); return; }
   // a dispatch 'fill the pending details' task is finished by filling them: the form opens, and saving it closes the task
   if (t.kind === 'dsp_details' && typeof dspDetailsFromTask === 'function') { dspDetailsFromTask(t, ymd); return; }
   const isDN = t.kind === 'debit_note' || /^Debit Note/i.test(t.title || ''); let dnPdf = '';
@@ -346,6 +348,7 @@ function clNewHtml() {
     (del ? '' : '<tr><td class="k">Frequency *</td><td class="v">' + freqSel + '</td></tr>' + clSchedHtml(info.detail)) +
     '<tr><td class="k">Shift *</td><td class="v"><select id="clShift">' + Object.keys(CL_SHIFTS).map(k => '<option value="' + k + '">' + k + ' (' + CL_SHIFTS[k] + ')</option>').join('') + '</select></td></tr>' +
     '<tr><td class="k">To mark it done, ask for</td><td class="v">' + needChips('cl', CL_FORM.need) + '</td></tr>' +
+    (typeof fbForms === 'function' && fbForms().length ? '<tr><td class="k">Form to fill</td><td class="v"><select id="clFormId"><option value="">— none —</option>' + fbForms().map(f => '<option value="' + esc(f.id) + '"' + (F.clFormId === f.id ? ' selected' : '') + '>' + esc(f.title) + '</option>').join('') + '</select> <span class="muted small">the doer finishes the task by submitting this form</span></td></tr>' : '') +
     '<tr><td class="k">' + (del ? 'Date *' : 'Start Date *') + '</td><td class="v"><input id="clStart" type="date" value="' + esc(F.clStart || todayYmd()) + '"></td></tr>' +
     (del ? '' : '<tr><td class="k">End Date</td><td class="v"><input id="clEnd" type="date" value="' + esc(F.clEnd || '') + '"></td></tr>' +
       '<tr><td class="k">Skip</td><td class="v"><label class="chip"><input type="checkbox" id="clSkipSun"' + (F.clSkipSun === false ? '' : ' checked') + '>Sunday</label><label class="chip"><input type="checkbox" id="clSkipHol"' + (F.clSkipHol ? ' checked' : '') + '>Holidays</label></td></tr>') +
@@ -358,6 +361,7 @@ ACTIONS['cl-save'] = () => {
   const u = clUserOf(F.clDoer);
   const r = { id: uid(), type: CHK_UI.type, title: F.clTask.trim(), doer: F.clDoer, dept: u.department || '', email: u.email || '', shift: F.clShift || 'G', start: F.clStart, active: true, by: ME.name, done: {} };
   const need = needRead('cl'); if (need) r.need = need;
+  if (F.clFormId) r.form_id = F.clFormId;
   if (del) Object.assign(r, { freq: 'Once', due: F.clStart, frequency: '' });
   else {
     const d = (CL_FREQ_MAP[CHK_UI.freq] || {}).detail; let s = '';
@@ -374,7 +378,7 @@ ACTIONS['cl-save'] = () => {
     if (!n) return msg('No date comes out of this frequency / start / end.');
   }
   Store.put('checklist', r);
-  audit('checklist.create', r.title, r.doer + ' · ' + (del ? 'Delegation ' + r.start : r.frequency + (r.schedule ? ' ' + r.schedule : '')) + (r.need ? ' · needs ' + needText(r.need) : ''));
+  audit('checklist.create', r.title, r.doer + ' · ' + (del ? 'Delegation ' + r.start : r.frequency + (r.schedule ? ' ' + r.schedule : '')) + (r.need ? ' · needs ' + needText(r.need) : '') + (r.form_id ? ' · form ' + ((Store.get('forms', r.form_id) || {}).title || '') : ''));
   if (del && typeof pushTask === 'function') pushTask(r.id);
   if (typeof alarmFor === 'function') alarmFor('task', r);
   CL_FORM = { clDoer: F.clDoer }; CHK_UI.tab = 'list'; flash('Task assigned to ' + esc(r.doer) + '.'); renderNav(); VIEWS.checklist.render();
@@ -388,10 +392,11 @@ ACTIONS['cl-edit'] = el => {
   const t = Store.get('checklist', el.dataset.id); if (!t) return;
   const del = clRule(t).type === 'Delegation';
   formDialog('Edit task', [{ k: 'title', l: 'Task', value: t.title, req: true }, { k: 'doer', l: 'Doer', type: 'select', options: clDoerList(), value: t.doer, req: true },
-    { k: 'start', l: del ? 'Date' : 'Start date', type: 'date', value: t.start || '', req: true }], 'Save', v => {
+    { k: 'start', l: del ? 'Date' : 'Start date', type: 'date', value: t.start || '', req: true }].concat(typeof fbForms === 'function' && (fbForms().length || t.form_id) ? [{ k: 'form', l: 'Form to fill', type: 'select', options: ['— none —'].concat(fbForms().map(f => f.title)), value: t.form_id ? ((Store.get('forms', t.form_id) || {}).title || '— none —') : '— none —' }] : []), 'Save', v => {
     const was = t.doer + ' · ' + fmtD(t.start) + ' · ' + t.title;
     const u = clUserOf(v.doer);
     Object.assign(t, { title: String(v.title).trim(), doer: v.doer, dept: u.department || t.dept || '', email: u.email || t.email || '', start: v.start });
+    if (v.form !== undefined) { const ff = fbForms().find(f => f.title === v.form); if (ff) t.form_id = ff.id; else delete t.form_id; }
     if (del) t.due = v.start;
     t.date_fixed = true;   // set by hand: an automatic task stops following its record's date
     clPin(t); Store.put('checklist', t);
