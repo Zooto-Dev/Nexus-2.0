@@ -316,13 +316,16 @@ const CL_VER = new Map();
 function cloudApply(col, id, data, ver, del) {
   const k = col + '|' + id;
   if (RETRY_Q.has(k)) return false;                 // my own unsaved change wins until it is saved
-  if (del) { CL_VER.delete(k); if (col === 'settings') return false; const list = DB[col]; if (!list) return false; const i = list.findIndex(d => d.id === id); if (i < 0) return false; list.splice(i, 1); SNAP.delete(k); return true; }
+  if (del) { CL_VER.delete(k); if (col === 'settings') return false; const list = DB[col]; if (!list) return false; const i = list.findIndex(d => d && d.id === id); if (i < 0) return false; list.splice(i, 1); SNAP.delete(k); return true; }
+  // the live channel sometimes sends a change without its data (big rows, bulk updates): skip it here — the 90 s sync pulls the full row
+  if (!data || typeof data !== 'object') return false;
   if (ver) CL_VER.set(k, ver);
   if (col === 'settings') { DB.settings = data; SNAP.set('settings|main', JSON.stringify(data)); return true; }
   const list = DB[col]; if (!list) return false;
-  const i = list.findIndex(d => d.id === id);
-  if (col === 'materials' && i >= 0 && data && !('photo' in data) && data.has_photo && list[i].photo) data.photo = list[i].photo;
-  if (i >= 0) list[i] = data; else list.push(data);
+  if (list.some(d => !d)) DB[col] = list.filter(Boolean);   // drop any empty entry an older version let in
+  const L = DB[col]; const i = L.findIndex(d => d.id === id);
+  if (col === 'materials' && i >= 0 && data && !('photo' in data) && data.has_photo && L[i].photo) data.photo = L[i].photo;
+  if (i >= 0) L[i] = data; else L.push(data);
   SNAP.set(k, JSON.stringify(data)); return true;
 }
 function cloudRefreshView() { RES_CACHE.clear(); if (cloudRefreshOk()) { renderNav(); route(); } }
