@@ -7,8 +7,8 @@
  "start_url": "index.html",
  "scope": "./",
  "display": "standalone",
- "background_color": "#0F172A",
- "theme_color": "#0F172A",
+ "background_color": "#ffffff",
+ "theme_color": "#ffffff",
  "icons": [
   {
    "src": "nexus-erp-192.png",
