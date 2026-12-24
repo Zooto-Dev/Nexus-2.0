@@ -1446,3 +1446,29 @@ function gstState(g) { return GST_STATES[String(g || '').slice(0, 2)] || ''; }
 function gstPan(g) { g = String(g || '').trim().toUpperCase(); return !gstinError(g) && g.length === 15 ? g.slice(2, 12) : ''; }
 function mobileError(m) { m = String(m || '').trim(); return !m || /^[6-9][0-9]{9}$/.test(m) ? '' : 'Mobile No. must be 10 digits starting with 6–9.'; }
 function emailSyntaxError(e) { e = String(e || '').trim(); return !e || /^[^@\s,;<>"]+@[^@\s,;<>"]+\.[A-Za-z]{2,}$/.test(e) ? '' : 'Email ID is not valid.'; }
+
+/* ---- keep every open browser on the latest build ----
+   Every 3 minutes (and when the tab comes back) the page asks the server which build is live. A newer one reloads
+   the page by itself when nothing is being typed or saved; otherwise a bar offers "Reload now". */
+(function nxAutoUpdate() {
+  const mine = parseInt(String(window.NX_BUILD || '').replace(/\D/g, ''), 10); if (!mine) return;
+  let shown = false;
+  const busy = () => (typeof pendingWrites !== 'undefined' && pendingWrites > 0) || (typeof RETRY_Q !== 'undefined' && RETRY_Q.size > 0) ||
+    !!document.querySelector('.dlg-back, #pcxDrawer') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.visibilityState === 'visible');
+  async function check() {
+    try {
+      const page = /app\.html/.test(location.pathname) ? 'app.html' : 'index.html';
+      const r = await fetch(page + '?nxv=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+      const m = /NX_BUILD\s*=\s*'build (\d+)'/.exec(await r.text()); const live = m ? parseInt(m[1], 10) : 0;
+      if (!(live > mine)) return;
+      if (!busy()) { location.reload(); return; }
+      if (shown) return; shown = true;
+      const b = document.createElement('div'); b.id = 'nxUpd';
+      b.innerHTML = 'A new version of Nexus is ready (build ' + live + '). <button class="btn sm primary" onclick="location.reload()">Reload now</button>';
+      b.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:1300;background:#0f172a;color:#fff;padding:8px 10px 8px 14px;border-radius:10px;font-size:12.5px;display:flex;gap:10px;align-items:center;box-shadow:0 12px 32px -8px rgba(15,23,42,.4)';
+      document.body.appendChild(b);
+    } catch (e) { /* offline: try again later */ }
+  }
+  setInterval(check, 3 * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+})();
