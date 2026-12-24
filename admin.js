@@ -352,8 +352,11 @@ VIEWS.roles = {
     const users = Store.all('users').filter(u => u.active !== false).sort((x, y) => x.name.localeCompare(y.name)); if (!users.some(u => u.id === T.user)) T.user = (users[0] || {}).id || '';
     const U = Store.get('users', T.user);
     const scr = navScreens();
-    const groups = NAV.filter(g => g.items || g.v).map(g => ({ name: g.menu || g.l, items: (g.items || [g]).map(i => scr.find(x => x.v === i.v)).filter((x, k, arr) => x && x.mod !== 'users' && arr.indexOf(x) === k) })).filter(g => g.items.length);
+    const groups = NAV.filter(g => g.items || g.v).map(g => ({ name: g.menu || g.l, items: (g.items || [g]).map(i => scr.find(x => x.v === i.v)).filter((x, k, arr) => x && arr.indexOf(x) === k) })).filter(g => g.items.length);
+    groups.push({ name: 'Other screens', items: scr.filter(x => x.menu === 'Other screens') });   // opened from links / tiles, not from the menu
     groups.push({ name: 'Approvals', items: scr.filter(x => x.menu === 'Approvals') });   // rights without a screen: Edit = may approve
+    // Manage Users and Change History are Super Admin only (the server checks it too): shown, but not settable
+    const saOnly = x => x.mod === 'users' || !!(navItem(x.v) || {}).sa;
     const dm = (a.dept || {})[T.dept] || {}, gm = (a.desig || {})[T.dept + '|' + T.desig] || {}, ad = a.admin || {}, ru = a.role_user || {}, pu = (a.user || {})[T.user] || {};
     const mv = (o, x) => o['s:' + x.v] || (o[x.mod] && o[x.mod] !== 'none' ? o[x.mod] : '');
     const deptEff = x => mv(dm, x) || ru['s:' + x.v] || 'none';
@@ -365,7 +368,7 @@ VIEWS.roles = {
       if (T.tab === 'dept') return { lv: ru['s:' + x.v] || 'none', src: 'Role · User' };
       if (T.tab === 'desig') return { lv: deptEff(x), src: 'Department' };
       return U ? accessFor(U, x.v, x.mod, true) : { lv: 'none', src: '' }; };
-    const eff = x => isSuper ? 'edit' : own(x) || auto(x).lv;
+    const eff = x => isSuper ? 'edit' : saOnly(x) ? 'none' : own(x) || auto(x).lv;
     const lock = !edit || isSuper;
     const sel = (key, cur, au) => '<select class="ac-' + (cur || (au ? au.lv : '')) + '" data-k="' + esc(key) + '"' + (lock ? ' disabled' : '') + '>' +
       (au ? '<option value=""' + (cur ? '' : ' selected') + '>Auto · ' + AC_L[au.lv] + (au.src && au.src !== 'default' ? ' (' + au.src + ')' : '') + '</option>' : '<option value="">Set all…</option><option value="auto">Auto</option>') +
@@ -384,6 +387,7 @@ VIEWS.roles = {
       const chips = ['edit', 'view', 'none'].filter(k => c[k]).map(k => '<span class="ac-chip ac-' + k + '">' + AC_L[k] + ' ' + c[k] + '</span>').join(' ');
       let r = '<tr class="ac-m"><td class="click" data-act="ac-open" data-g="' + esc(g.name) + '"><span class="ac-car">' + (open ? '▾' : '▸') + '</span><b>' + esc(g.name) + '</b> <span class="muted small">' + g.items.length + '</span></td><td class="c">' + (open && !lock ? sel('g:' + g.name, '', null) : chips) + '</td>' + (T.tab === 'person' ? '<td class="c">' + chips + '</td>' : '') + '</tr>';
       if (open) r += g.items.map(x => { const f = U && T.tab === 'person' ? accessFor(U, x.v, x.mod) : null;
+        if (saOnly(x)) return '<tr class="ac-s"><td>' + esc(x.l) + '</td><td class="c"><span class="ac-chip ac-' + (isSuper ? 'edit">Edit' : 'none">Super Admin only') + '</span></td>' + (T.tab === 'person' ? '<td class="c"><span class="ac-chip ac-' + (isSuper ? 'edit">Edit' : 'none">No access') + '</span></td>' : '') + '</tr>';
         return '<tr class="ac-s"><td>' + esc(x.l) + '</td><td class="c">' + (isSuper ? '<span class="ac-chip ac-edit">Edit</span>' : sel(x.v, own(x), auto(x))) + '</td>' +
           (f ? '<td class="c"><span class="ac-chip ac-' + f.lv + '">' + AC_L[f.lv] + '</span> <span class="small muted">' + esc(f.src) + '</span></td>' : '') + '</tr>'; }).join('');
       return r;
@@ -398,7 +402,7 @@ VIEWS.roles = {
       if (k.startsWith('g:') && !t.value) return;
       const val = t.value === 'auto' ? '' : t.value;
       const acc = clone(accessOf()); const tgt = acStore(acc, T);
-      const list = k.startsWith('g:') ? groups.find(g => g.name === k.slice(2)).items : [scr.find(x => x.v === k)];
+      const list = k.startsWith('g:') ? groups.find(g => g.name === k.slice(2)).items.filter(x => !saOnly(x)) : [scr.find(x => x.v === k)];
       list.forEach(x => { acSpread(tgt, x.mod); if (val) tgt['s:' + x.v] = val; else delete tgt['s:' + x.v]; });
       const st = settings(); st.access = acc; Store.setSettings(st);
       audit('access.edit', acTitle(), (k.startsWith('g:') ? 'All ' + k.slice(2) : list[0].l) + ' → ' + (val ? AC_L[val] : 'Auto'));

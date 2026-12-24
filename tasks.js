@@ -445,8 +445,60 @@ ACTIONS['pc-open'] = el => {
   formDialog((d || 'Everyone') + ' · ' + lbl + ' · ' + L.length + ' task(s)', [{ k: 'x', type: 'html', value: tbl }], 'Close', () => '');
 };
 
+
+/* ---- PC Desk dashboard: every open task in one of seven buckets, most urgent first ---- */
+const PCD_BUCKETS = [
+  { k: 'ready', l: 'Ready to escalate', c: 'red', d: () => 'Ticket open ' + escDays() + '+ days — press Escalate' },
+  { k: 'ticket', l: 'Ticket open', c: 'orange', d: () => 'Escalate allowed after ' + escDays() + ' days' },
+  { k: 'l2', l: 'Escalated (Level 2)', c: 'purple', d: () => 'With the Super Admin' },
+  { k: 'late', l: 'Delayed, no ticket yet', c: 'amber', d: () => 'Ticket comes after ' + fmtDelay(escCfg().after) + ' delay (not for very old misses)' },
+  { k: 'today', l: 'Due today', c: 'blue', d: () => 'Planned today, still on time' },
+  { k: 'up', l: 'Upcoming', c: 'grey', d: () => 'Planned in the next 7 days' },
+  { k: 'hold', l: 'On hold', c: 'slate', d: () => 'Held by the PC — no delay counts' }];
+function pcBuckets(open) {
+  const escBy = new Map(open.map(e => [e.key, e])); const now = Date.now(), wk = now + 7 * 86400000;
+  const tasks = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
+  const out = {}; PCD_BUCKETS.forEach(b => { out[b.k] = []; });
+  tasks.forEach(t => {
+    const e = escBy.get(t.key); t._esc = e || null;
+    const k = t.hold ? 'hold' : e ? (e.level === 2 ? 'l2' : escCanUp(e) ? 'ready' : 'ticket') : t.late ? 'late' : t.status === 'Pending' ? 'today' : +t.planned <= wk ? 'up' : '';
+    if (k) out[k].push(t);
+  });
+  // a ticket whose task is no longer in the list still counts where it stands
+  const keys = new Set(tasks.map(t => t.key));
+  open.filter(e => !keys.has(e.key)).forEach(e => { const k = e.level === 2 ? 'l2' : escCanUp(e) ? 'ready' : 'ticket'; out[k].push({ key: e.key, doer: e.doer, dept: deptOfDoer(e.doer), src: e.src, task: e.task, ref: e.ref, party: e.party, planned: e.planned ? new Date(e.planned) : null, delay: 0, link: e.link, _esc: e }); });
+  out.up.sort((a, b) => a.planned - b.planned); out.today.sort((a, b) => a.planned - b.planned);
+  ['ready', 'ticket', 'l2', 'late', 'hold'].forEach(k => out[k].sort((a, b) => (b.delay || 0) - (a.delay || 0)));
+  return out;
+}
+function pcDash(open) {
+  const B = pcBuckets(open); const sel = PCD_UI.b, who = PCD_UI.d;
+  let h = '<div class="pcd-flow"><span>Task late</span>›<span>' + fmtDelay(escCfg().after) + ' later: ticket</span>›<span>' + escDays() + ' days later: can escalate</span>›<span>Level 2 (Super Admin)</span></div>';
+  h += '<div class="pcd-cards">' + PCD_BUCKETS.map(b => '<a class="pcd-card pcd-' + b.c + (sel === b.k ? ' on' : '') + '" data-act="pcd-b" data-b="' + b.k + '"><b>' + B[b.k].length + '</b><span class="pcd-l">' + esc(b.l) + '</span><span class="pcd-d">' + esc(b.d()) + '</span></a>').join('') + '</div>';
+  // by person: one row per doer, one column per bucket
+  const doers = Array.from(new Set(PCD_BUCKETS.flatMap(b => B[b.k].map(t => t.doer || '—')))).sort();
+  const cnt = (d, k) => B[k].filter(t => (t.doer || '—') === d).length;
+  const cell = (d, k) => { const n = cnt(d, k); return '<td class="num">' + (n ? '<a class="pcd-n pcd-t-' + k + '" data-act="pcd-b" data-b="' + k + '" data-d="' + esc(d) + '">' + n + '</a>' : '') + '</td>'; };
+  const order = d => -(cnt(d, 'ready') * 1e6 + cnt(d, 'ticket') * 1e4 + cnt(d, 'late') * 100 + cnt(d, 'today'));
+  h += '<h2>By person</h2><div class="tbl-wrap"><table class="bomflat nopage"><tr><th>Doer</th><th>Department</th>' + PCD_BUCKETS.map(b => '<th class="num">' + esc(b.l) + '</th>').join('') + '</tr>' +
+    (doers.length ? doers.sort((a, b) => order(a) - order(b)).map(d => '<tr><td><b>' + esc(d) + '</b></td><td>' + esc(deptOfDoer(d) || '') + '</td>' + PCD_BUCKETS.map(b => cell(d, b.k)).join('') + '</tr>').join('') : '<tr><td colspan="9" class="empty">No open tasks</td></tr>') + '</table></div>';
+  if (sel) {
+    const b = PCD_BUCKETS.find(x => x.k === sel); const rows = B[sel].filter(t => !who || (t.doer || '—') === who);
+    h += '<h2 id="pcdList">' + esc(b.l) + (who ? ' · ' + esc(who) : '') + ' · ' + rows.length + ' <a class="small" data-act="pcd-b" data-b="">Close</a></h2>';
+    const isT = ['ready', 'ticket', 'l2'].includes(sel);
+    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Doer</th><th>Department</th><th>Source</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th class="num">Delay</th>' + (isT ? '<th>Ticket</th><th>Raised</th><th>Can escalate from</th>' : '') + '<th></th></tr>' +
+      (rows.length ? rows.slice(0, 500).map(t => { const e = t._esc;
+        const act = sel === 'ready' && escMayUp() ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(t.key) + '">Release hold</button> ' : !isT && !t.hold ? '<button class="btn sm" data-act="task-hold" data-key="' + esc(t.key) + '">Hold</button> ' : '';
+        return '<tr><td><b>' + esc(t.doer || '') + '</b></td><td>' + esc(t.dept || '') + '</td><td>' + esc(t.src || '') + '</td><td>' + esc(t.task || '') + '</td><td>' + esc(t.ref || '') + '</td><td>' + esc(t.party || '') + '</td><td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td>' +
+          (isT ? '<td>' + esc(e ? e.no : '') + '</td><td class="nowrap">' + (e ? fmtDT(e.raised_at) : '') + '</td><td class="nowrap">' + (e && e.level === 1 ? escUpFrom(e) : '') + '</td>' : '') +
+          '<td class="nowrap">' + act + (t.link ? '<a class="small" href="' + esc(t.link) + '">Open</a>' : '') + '</td></tr>'; }).join('') : '<tr><td colspan="12" class="empty">Nothing here</td></tr>') + '</table></div>';
+  }
+  return h;
+}
+ACTIONS['pcd-b'] = el => { const b = el.dataset.b || '', d = el.dataset.d || ''; PCD_UI.b = PCD_UI.b === b && PCD_UI.d === d && !el.dataset.d ? '' : b; PCD_UI.d = d; VIEWS.pcdesk.render(); const l = $('#pcdList'); if (l && PCD_UI.b) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+
 /* ================= PC Desk (Operations): tickets, every open task with Hold, holds, team ================= */
-const PCD_UI = { tab: 'tickets', f: 'open', st: 'Delayed', who: '' };
+const PCD_UI = { tab: 'dash', f: 'open', st: 'Delayed', who: '', b: '', d: '' };
 VIEWS.pcdesk = {
   mod: 'tasks', render() {
     if (!(isSuperAdmin() || isPcUser())) { setMain('<div class="panel empty">The PC Desk is for the PC (designation PC) and the Super Admin.</div>'); return; }
@@ -454,8 +506,9 @@ VIEWS.pcdesk = {
     const open = Store.all('escalations').filter(e => e.status === 'Open');
     const nReady = open.filter(escCanUp).length, nL2 = open.filter(e => e.level === 2).length;
     const holds = Store.all('task_holds').slice().sort((a, b) => (!a.to && b.to ? -1 : a.to && !b.to ? 1 : (b.at || '') < (a.at || '') ? -1 : 1));
-    let h = '<div class="toolbar">' + seg('pcdTab', [{ v: 'tickets', l: 'Tickets · ' + open.filter(e => e.level === 1).length }, { v: 'tasks', l: 'All tasks' }, { v: 'holds', l: 'On hold · ' + holds.filter(x => !x.to).length }, { v: 'team', l: 'Team' }], PCD_UI.tab) + '</div>';
-    if (PCD_UI.tab === 'tickets') {
+    let h = '<div class="toolbar">' + seg('pcdTab', [{ v: 'dash', l: 'Dashboard' }, { v: 'tickets', l: 'Tickets · ' + open.filter(e => e.level === 1).length }, { v: 'tasks', l: 'All tasks' }, { v: 'holds', l: 'On hold · ' + holds.filter(x => !x.to).length }, { v: 'team', l: 'Team' }], PCD_UI.tab) + '</div>';
+    if (PCD_UI.tab === 'dash') h += pcDash(open);
+    else if (PCD_UI.tab === 'tickets') {
       const rows = open.filter(e => PCD_UI.f === 'all' || (PCD_UI.f === 'ready' ? escCanUp(e) : PCD_UI.f === 'l2' ? e.level === 2 : e.level === 1)).sort((a, b) => escAgeDays(b) - escAgeDays(a));
       h += '<div class="toolbar">' + seg('pcdF', [{ v: 'open', l: 'Open tickets' }, { v: 'ready', l: 'Can escalate · ' + nReady }, { v: 'l2', l: 'Level 2 · ' + nL2 }], PCD_UI.f) + '<span class="muted small">' + rows.length + ' ticket(s)</span></div>' + escTable(rows, false, true);
     } else if (PCD_UI.tab === 'tasks') {

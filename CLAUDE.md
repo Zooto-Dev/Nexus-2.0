@@ -23,3 +23,7 @@
 - Every task's doer, TAT and conditions are set in ONE place: Task Tracker › Task Setup (tasksetup.js).
 - A new auto task must use `autoTask(title, autoDoer('<kind>', fallback), days, { kind: '<kind>', … })`
   and add the kind to `TASK_DEFS` in tasksetup.js. New Nexus activities go in `PA_DEFS`; FMS steps show up on their own.
+
+## New screens / features
+- A new screen appears in Users & Access › Access by itself: menu items come from `NAV` (core.js), and any other `VIEWS.<x>` with a `mod` is listed under "Other screens" (give it a name in `AUX_LABEL`). Approval rights without a screen go in `RIGHT_SCREENS`.
+- Every new screen or changed flow gets its section in `ai-kb.md` (the Ask Nexus help guide: menu path, who, how to, values & status, effects, problems & fixes, keywords). Run `node tools/kb-check.js` before pushing; it must pass.

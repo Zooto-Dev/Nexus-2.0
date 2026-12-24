@@ -1353,3 +1353,12 @@ td > .ss-in, label > .ss-in { width: 100%; }
 .anx-fab{padding:6px 16px 6px 6px}.anx-fl{width:30px;height:30px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center}.anx-fl img{width:26px;height:26px;object-fit:contain}
 .anx-logo,.anx-em,.anx-av{background:#fff!important;border:1px solid #E2E8F0}.anx-logo img{width:28px;height:28px;object-fit:contain}.anx-em img{width:40px;height:40px;object-fit:contain}.anx-av img{width:20px;height:20px;object-fit:contain}
 .anx-em{width:56px;height:56px}
+/* PC Desk dashboard */
+.pcd-flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:2px 0 10px}.pcd-flow span{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--text)}
+.pcd-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:16px}
+.pcd-card{display:flex;flex-direction:column;gap:2px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--pc);border-radius:12px;padding:12px 14px;cursor:pointer;color:var(--text);box-shadow:var(--sh)}
+.pcd-card:hover{text-decoration:none;transform:translateY(-1px)}.pcd-card.on{outline:2px solid var(--pc);background:color-mix(in srgb,var(--pc) 7%,var(--panel))}
+.pcd-card b{font-size:26px;line-height:1.1;color:var(--pc)}.pcd-l{font-weight:650;font-size:13px}.pcd-d{font-size:11px;color:var(--muted);line-height:1.35}
+.pcd-red{--pc:#dc2626}.pcd-orange{--pc:#ea580c}.pcd-purple{--pc:#7c3aed}.pcd-amber{--pc:#ca8a04}.pcd-blue{--pc:#2563eb}.pcd-grey{--pc:#64748b}.pcd-slate{--pc:#475569}
+.pcd-n{display:inline-block;min-width:26px;text-align:center;border-radius:999px;padding:1px 8px;font-weight:650;cursor:pointer}
+.pcd-t-ready{background:#fee2e2;color:#b91c1c}.pcd-t-ticket{background:#ffedd5;color:#c2410c}.pcd-t-l2{background:#ede9fe;color:#6d28d9}.pcd-t-late{background:#fef9c3;color:#a16207}.pcd-t-today{background:#dbeafe;color:#1d4ed8}.pcd-t-up{background:#f1f5f9;color:#475569}.pcd-t-hold{background:#e2e8f0;color:#334155}

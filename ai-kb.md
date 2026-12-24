@@ -552,6 +552,7 @@ Menu: Operations > PC Desk
 Who: The PC (user with designation "PC") and the Super Admin only.
 Purpose: The PC's workspace to follow up everyone's tasks.
 How to:
+0. Dashboard tab (opens first): seven cards — Ready to escalate (ticket open for the escalation days; press Escalate), Ticket open (escalation allowed from the date shown), Escalated (Level 2), Delayed no ticket yet (a ticket comes after the delay threshold; very old misses never get one), Due today, Upcoming (next 7 days), On hold. Click a card to list its tasks below; the By person table shows the same counts per doer, click a number to list that person's tasks. The line on top shows the flow: task late > ticket > can escalate > Level 2.
 1. Use the Tickets tab: filters "Open tickets", "Can escalate" and "Level 2". Tick rows, then use Remark, Hold, Release hold or Escalate.
 2. Use the "All tasks" tab for every open task, most delayed first. Tick rows, then use Hold or Release hold, or use the Hold button on a single row.
 3. The "On hold" tab shows each hold: reason, held by, release time and hold time.
@@ -1493,3 +1494,32 @@ Problems & fixes:
 - Job card not in plan list -> already planned or closed.
 - Production Plan sheet not taking typing -> no Production edit access.
 Keywords: production plan, dispatch date, DPR, at risk, MRS, net requirement, kitna material chahiye
+
+## Production > Line Plan (not in the menu)
+Menu: not in the menu; opened by a link to #/lineplan. Production Lines are set in Operations > Settings > Production Lines.
+Who: module `production`, view; edit to plan and enter production.
+Purpose: Plan job cards on production lines by day and enter what each line made.
+How to:
+1. Tab "1 · Plan": put job cards on a line for a date (job card, line, pairs). Click a card to change or Remove it.
+2. Tab "2 · Daily": pick the day; for each planned job card type the good pairs made and the rejected pairs, then Save for that line.
+3. If something ran that was not planned, use "Ran something else" and pick its own plan so it is not run twice.
+4. A plan that did not fully run can be moved to another day / line ("Move to another day").
+5. Tabs "3 · Summary", "4 · Tracker" and the closing report show plan vs made, per line and per job card.
+Values & status: a plan card is done, part, moved, missed (day passed with nothing made) or short (kit short). Made less than planned or any rejection needs a reason.
+Effects: daily entries feed the summary, the tracker and the order closing report.
+Problems & fixes:
+- "Remove" refused -> production is already entered against that plan -> change the quantity instead.
+- Save refused on a row -> made less than planned or rejected pairs without a reason -> write the reason.
+Keywords: line plan, line wise plan, daily production entry, made pairs, rejection entry, plan move, production line
+
+## Production > Production Tracker (not in the menu)
+Menu: not in the menu; opened by a link to #/prodtracker.
+Who: module `production`, view.
+Purpose: One row per open order (job card) with the status, planned and actual time of its Material, Production and QC FMS steps and the current step.
+How to:
+1. Open the screen; click a row to open that order.
+Values & status: each step shows its FMS status (Pending / Late / Done / N/A), Planned and Actual, the same as the FMS Tracker.
+Effects: read only.
+Problems & fixes:
+- An order is missing -> only open orders with an FMS flow are listed.
+Keywords: production tracker, order production status, material production qc status

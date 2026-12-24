@@ -558,7 +558,13 @@ const RIGHT_SCREENS = [
   { v: 'issue_approve', l: 'Requisition issue approval (Store Incharge)', mod: 'issue_approve' },
   { v: 'excess', l: 'Excess material approval', mod: 'excess' },
   { v: 'bom_approve', l: 'BOM approval (Development Head)', mod: 'bom_approve' }];
-function navScreens() { const out = []; NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && i.mod && !out.some(x => x.v === i.v)) out.push({ v: i.v, l: i.tl || i.l, mod: i.mod, menu: g.menu || '' }); })); RIGHT_SCREENS.forEach(r => out.push(Object.assign({ menu: 'Approvals' }, r))); return out; }
+// screens opened from links / tiles (not in the menu) still get their own row in Access, under "Other screens".
+// Any new VIEWS.<x> with a mod shows up there by itself; detail pages and the phone views are left out.
+const AUX_SKIP = new Set(['order', 'sample', 'mytasks', 'myscore', 'mytodo', 'vendormock']);
+const AUX_LABEL = { excessapproval: 'Excess Approval', followup: 'Followups', sourcing: 'Sourcing', tracker: 'FMS Tracker', lineplan: 'Line Plan', materials: 'Materials', items: 'Items', prodtracker: 'Production Tracker', feedback: 'Feedback', walog: 'WhatsApp Log' };
+function navScreens() { const out = []; NAV.forEach(g => (g.items || [g]).forEach(i => { if (i.v && i.mod && !out.some(x => x.v === i.v)) out.push({ v: i.v, l: i.tl || i.l, mod: i.mod, menu: g.menu || '' }); })); RIGHT_SCREENS.forEach(r => out.push(Object.assign({ menu: 'Approvals' }, r)));
+  Object.keys(VIEWS).forEach(v => { const m = VIEWS[v] && VIEWS[v].mod; if (!m || AUX_SKIP.has(v) || out.some(x => x.v === v)) return; out.push({ v, l: AUX_LABEL[v] || (v.charAt(0).toUpperCase() + v.slice(1)), mod: m, menu: 'Other screens' }); });
+  return out; }
 function screenMod(v) { const s = navScreens().find(x => x.v === v); return s ? s.mod : (VIEWS[v] || {}).mod; }
 function screenAccess(dept, desig, v, mod) {
   const a = accessOf(); const g = (a.desig || {})[(dept || '') + '|' + (desig || '')] || {}; const d = (a.dept || {})[dept || ''] || {}; const k = 's:' + v;
