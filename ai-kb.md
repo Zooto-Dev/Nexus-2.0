@@ -1539,6 +1539,7 @@ How to:
 2. Add questions with the Add buttons: Short answer, Paragraph, Number (with Min / Max), Date, Time, Dropdown, Multiple choice, Checkboxes, Yes / No, Rating (1–5), Photo, File (PDF), Section heading.
 3. For each question: the text, help text, Required tick, options (one per line for Dropdown / Multiple choice / Checkboxes). "Show only if" shows a question only when an earlier Dropdown / Multiple choice / Yes-No / Checkbox answer is a chosen value.
 4. Move questions with ↑ ↓, Duplicate or Delete them, use Preview to try the form, then Save form.
+4b. Width: Full / Half (2 in a row) / Third (3 in a row). "Job card" question: type or pick a job card, it must exist. "Total check": tick Number questions to add up and the Number they must equal (e.g. Pass + Rework + Reject = Inspected); it shows the live total and the form will not submit until it matches. "Show only if" can be "is" or "is not".
 5. In Task > Checklist, when adding a task pick "Form to fill" (or Edit an existing task and pick it).
 6. Responses tab: pick the form; one row per submission, one column per question; Export CSV. Photos / files open from their cell.
 Values & status: a form is Active or Off (Turn off hides it from new tasks; old responses stay). A response keeps who submitted it, when, the task and the task date.
