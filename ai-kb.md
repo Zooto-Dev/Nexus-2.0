@@ -327,7 +327,7 @@ Effects: When a step is Done, the steps that start after it open and get their P
 Problems & fixes:
 - "Step shows Waiting, no date" -> its trigger has not happened (previous step not done, or the trigger date field is empty) -> finish the earlier step or fill the date on the order.
 - "Step shows N/A" -> the step's "For which orders?" condition does not match this order -> this is by design. Ask the FMS owner to change the condition in FMS Builder if it is wrong.
-- "Planned date jumped to next day" -> the time fell after 17:30, at lunch, on a Sunday or on a holiday, so it moved to the next working time -> no fix needed.
+- "Planned date jumped to next day" -> the time fell after 12:00 noon, at lunch, on a Sunday or on a holiday, so it moved to the next working time -> no fix needed.
 Keywords: fms kya hai, flow kaise chalta hai, planned date kaise banti hai, TAT kaise count hota hai, working days, waiting kyon dikh raha, N/A kyon, urgent TAT, order to dispatch, sample development, O2D
 
 ## FMS > Marking a step Done, Undo, auto-close steps
@@ -440,7 +440,8 @@ Effects: Overdue items count as delay in the Scorecard and can raise escalation 
 Problems & fixes:
 - "Can't tick tomorrow's / future checklist task" -> same-day lock: a recurring item has no Done button until its own day (status Upcoming). Delegations, one-time tasks and auto tasks can be done early -> do it on its day.
 - "Only X can mark this done" -> only the doer or a tracker editor can tick it -> log in as the doer.
-- "My daily task for a day I was on leave disappeared" -> daily-type tasks are hidden on days the doer has no punch in Payroll attendance, unless they were done anyway. Today is not judged until after 17:30, and the user needs an employee code -> no action needed; if a day is wrongly hidden, check the attendance punch.
+- "My daily task for a day I was on leave disappeared" -> daily-type tasks are hidden on days the doer has no punch in Payroll attendance, unless they were done anyway. Today is not judged until after 12:00 noon, and the user needs an employee code -> no action needed; if a day is wrongly hidden, check the attendance punch.
+- "I was absent but my daily tasks still show" -> the user has no employee code in Users & Access (Manage Users), so attendance cannot be matched -> the Super Admin fills the employee code (as in Payroll).
 - "Could not do still counts" -> it stays "Not done" until Admin or MIS accepts the reason -> ask them to use "Accept reason".
 - "Checklist menu not visible" -> the menu item is for the Super Admin only -> use My Tasks.
 - "No date comes out of this frequency" -> the frequency, start and end give no date -> fix the schedule or the dates.

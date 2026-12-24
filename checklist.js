@@ -123,7 +123,8 @@ async function clPresLoad(force) {
 function clAbsent(doer, ymd) {
   if (!CL_PRES.valid) { if (!CL_PRES.queued) { CL_PRES.queued = true; setTimeout(clPresLoad, 0); } return false; }
   if (!CL_PRES.valid.has(ymd)) return false;
-  if (ymd === todayYmd() && new Date() < new Date(ymd + 'T' + (CL_SHIFTS.G || '17:30') + ':00')) return false;
+  // today: no punch by 12:00 counts as absent (a later punch brings the tasks back on the next attendance refresh)
+  if (ymd === todayYmd() && new Date() < new Date(ymd + 'T12:00:00')) return false;
   const code = norm(clUserOf(doer).emp_code || ''); if (!code) return false;
   return !CL_PRES.days.get(ymd).has(code);
 }
