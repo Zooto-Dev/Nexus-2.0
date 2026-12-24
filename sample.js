@@ -79,10 +79,10 @@ ACTIONS['sm-save'] = () => {
   let sn = smpSeq('SD-', all.map(x => x.no)); const batch = 'SB-' + String(smpSeq('SB-', all.map(x => x.batch_no)) + 1).padStart(4, '0');
   const now = nowIso(); const made = []; const leads = {};
   lines.forEach(l => {
-    sn += 1; const lead = leads.first;
+    sn += 1;
     const s = { id: uid(), kind: 'sample', no: 'SD-' + String(sn).padStart(4, '0'), batch_no: batch, process_id: proc.id, brand: S.brand, customer_name: S.brand, category: S.category, gender: S.gender,
       article: l.article, colour: l.colour, size: l.size, image: l.image || '', status: '', priority: '', actuals: {}, done_by: {}, extra: {}, created_at: now, created_by: ME.name };
-    if (lead) s.lead_id = lead.id; else leads.first = s;   // the batch's first sample leads; the rest wait for it
+    // every sample of a batch starts its own flow at once (no waiting for the batch's first sample)
     Store.put('samples', s); made.push(s.no);
   });
   audit('sample.create', batch, S.brand + ' · ' + made.join(', '));

@@ -806,13 +806,13 @@ How to:
 1. In Sample Entry, pick Brand *, Category *, Gender *. Then one row per sample: Article *, Colour *, Size *, Image. Press "Save".
 2. In Sample Tracker, use the tabs Open / Delayed / Hold / Rejected / Completed / All, or search. "Export CSV" downloads the list.
 3. On a sample, mark FMS steps done, change Remarks, use "Edit" (article/colour/size) or "Start now".
-Values & status: One save = one batch (SB-0001) with one sample ID per row (SD-0001). The first sample of a batch leads. The others show "Waiting for SD-xxxx" until the lead clears its decode step, or until someone presses "Start now". Remarks: Running, Hold, Rejected, Duplicate Entry (a reason is asked). Hold pauses the sample. Rejected and Duplicate Entry close it.
+Values & status: One save = one batch (SB-0001) with one sample ID per row (SD-0001). Every sample of a batch starts its own flow at once (since 24-Dec-2026 there is no waiting for the batch's first sample). Older samples that still show "Waiting for SD-xxxx" can be started with "Start now". Remarks: Running, Hold, Rejected, Duplicate Entry (a reason is asked). Hold pauses the sample. Rejected and Duplicate Entry close it.
 Effects: The FMS steps of the sample flow get planned times and doers.
 Problems & fixes:
 - "Already entered: ... press Save again to add anyway" -> the same brand + article + colour + size exists -> check first. Press Save again only if it is really new.
 - Someone cannot see a sample -> brand scope: they are not Merchandiser / Junior Merchandiser of that brand in CDB -> map them in CDB.
 - "No active Sample Development flow" -> the Admin must activate it in FMS Builder.
-- A sample is stuck on "Waiting for ..." -> the lead sample is not cleared -> finish the lead's step, or press "Start now".
+- An old sample is stuck on "Waiting for ..." -> it was made before 24-Dec-2026 under the old batch rule -> press "Start now" on that sample.
 Keywords: sample entry, sample kaise dale, sample tracker, sample status, sample hold, sample nahi dikh raha, batch id
 
 ## Merchant > Article Master
