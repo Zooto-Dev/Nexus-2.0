@@ -1592,6 +1592,7 @@ Purpose: Enter a vendor bill straight in Accounts (upload the PDF / photo, AI re
 How to:
 1. + Upload bill → 📎 Attach bill (PDF up to 2 MB, or a photo).
 2. ✨ Fill from bill (AI): vendor (matched to Vendors by GSTIN / name), GSTIN, bill no. and date, PO no., item lines (item, HSN, qty, UOM, rate, GST %), freight and total. "Read again (better)" uses the stronger model.
+3b. Consignee (Ship to): the AI reads the Bill to / Ship to block (name, GSTIN, address, state); if the bill has none, the company from Settings is used. It goes to Tally as the consignee (buyer) details, and its GSTIN state decides IGST or CGST + SGST. Vendor address also goes to Tally.
 3a. GST: the AI also reads the CGST / SGST / IGST printed on the bill; "GST on bill" shows them and whether Nexus matches. GST type = Auto (by state) / CGST + SGST / IGST — the bill's own split is picked when read; change it if the bill was made on another GSTIN of the company.
 3. Check every field. Item = the Tally stock item name (pick a Nexus item from the list, or keep the bill's name). Vendor state decides IGST (other state) or CGST + SGST (same state as the company GSTIN).
 4. Total as on bill must match lines + GST + freight within ₹5 (the difference goes to Round Off). Save bill.

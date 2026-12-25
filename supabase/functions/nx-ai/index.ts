@@ -175,7 +175,9 @@ Deno.serve(async (req) => {
       const src = isPdf ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } : { type: 'image', source: { type: 'base64', media_type: mt, data } };
       const line = { type: 'object', properties: { description: { type: 'string' }, hsn: { type: 'string' }, qty: { type: 'number' }, uom: { type: 'string' }, rate: { type: 'number' }, gst_pct: { type: 'number' }, amount: { type: 'number' } }, required: ['description', 'qty'] };
       const tool = { name: 'bill', description: 'Return the fields read from the bill.', input_schema: { type: 'object', properties: {
-        vendor_name: { type: 'string' }, vendor_gstin: { type: 'string' }, bill_no: { type: 'string' }, bill_date: { type: 'string', description: 'YYYY-MM-DD' }, po_no: { type: 'string', description: 'PO number printed on the bill, if any' },
+        vendor_name: { type: 'string' }, vendor_gstin: { type: 'string' }, vendor_address: { type: 'string' }, vendor_state: { type: 'string' },
+        buyer_name: { type: 'string', description: 'Bill to / buyer' }, buyer_gstin: { type: 'string' }, buyer_address: { type: 'string' }, buyer_state: { type: 'string' },
+        ship_to_name: { type: 'string', description: 'Ship to / consignee, if printed separately' }, ship_to_gstin: { type: 'string' }, ship_to_address: { type: 'string' }, ship_to_state: { type: 'string' }, bill_no: { type: 'string' }, bill_date: { type: 'string', description: 'YYYY-MM-DD' }, po_no: { type: 'string', description: 'PO number printed on the bill, if any' },
         lines: { type: 'array', items: line }, taxable: { type: 'number' }, cgst: { type: 'number' }, sgst: { type: 'number' }, igst: { type: 'number' }, freight: { type: 'number' }, total: { type: 'number' },
         unclear: { type: 'array', items: { type: 'string' }, description: 'fields that could not be read clearly' } }, required: ['vendor_name', 'bill_no', 'lines', 'total'] } };
       const model = b.better ? BETTER : FAST;

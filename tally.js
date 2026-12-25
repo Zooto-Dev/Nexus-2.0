@@ -16,6 +16,9 @@ const tAmt = n => (Math.round(n * 100) / 100).toFixed(2);
 const tUnit = u => String(u || 'NOS').trim().toUpperCase().slice(0, 20) || 'NOS';
 const tItem = m => String((m && (m.name || m.code)) || '').trim().slice(0, 100);
 const tCanEdit = () => isSuperAdmin() || can('accounts', 'edit');
+// the company as consignee (ship to): Settings › company, GSTIN and address
+const tallyCompany = () => { const s = settings(); const g = String(s.gstin || '').toUpperCase(); return { name: s.company || '', gstin: g, address: s.address || '', state: g.length === 15 && typeof gstState === 'function' ? gstState(g) : '' }; };
+const tAddrLines = a => String(a || '').split(/\n|,(?=\s)/).map(x => x.trim()).filter(Boolean).reduce((L, x) => { if (L.length && (L[L.length - 1] + ', ' + x).length <= 90) L[L.length - 1] += ', ' + x; else L.push(x); return L; }, []).slice(0, 5);
 
 // the GRN groups that are purchases (not samples / returnable gate passes), released, newest first
 function tallyGroups() {
@@ -52,7 +55,7 @@ function tallyVoucher(parts) {
   if (pb) why.push('this bill went to Tally as ' + pb.no + ' (Purchase Bills)');
   let date = g0.invoice_date || g0.date || todayYmd();
   if (c.edu) date = String(date).slice(0, 8) + '01';   // Educational mode takes only the 1st, 2nd and 31st
-  return { g0, parts, v, venState, compState, inter, lines, taxable, cgst, sgst, igst, total, date, why, rid: 'nexus-grn-' + (g0.group || g0.id) };
+  return { cons: tallyCompany(), g0, parts, v, venState, compState, inter, lines, taxable, cgst, sgst, igst, total, date, why, rid: 'nexus-grn-' + (g0.group || g0.id) };
 }
 const tEnv = (report, body) => '<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>' + report + '</REPORTNAME>' +
   (tallyCfg().company ? '<STATICVARIABLES><SVCURRENTCOMPANY>' + tx(tallyCfg().company) + '</SVCURRENTCOMPANY></STATICVARIABLES>' : '') +
@@ -138,6 +141,12 @@ function tallyVoucherXml(V) {
     '<REFERENCE>' + tx(g0.invoice || '') + '</REFERENCE>' + (g0.invoice_date ? '<REFERENCEDATE>' + tDate(c.edu ? V.date : g0.invoice_date) + '</REFERENCEDATE>' : '') +
     '<PARTYLEDGERNAME>' + tx(V.v.name) + '</PARTYLEDGERNAME><PARTYNAME>' + tx(V.v.name) + '</PARTYNAME>' + (V.v.gstin ? '<PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') +
     (V.venState ? '<STATENAME>' + tx(V.venState) + '</STATENAME>' : '') + (V.compState ? '<PLACEOFSUPPLY>' + tx(V.compState) + '</PLACEOFSUPPLY>' : '') +
+    '<PARTYMAILINGNAME>' + tx(V.nexusParty || V.v.name) + '</PARTYMAILINGNAME><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>' + (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' : '') +
+    (tAddrLines(V.v.address).length ? '<ADDRESS.LIST TYPE="String">' + tAddrLines(V.v.address).map(a => '<ADDRESS>' + tx(a) + '</ADDRESS>').join('') + '</ADDRESS.LIST>' : '') +
+    (V.cons && V.cons.name ? '<BASICBUYERNAME>' + tx(V.cons.name) + '</BASICBUYERNAME><CONSIGNEEMAILINGNAME>' + tx(V.cons.name) + '</CONSIGNEEMAILINGNAME><CONSIGNEECOUNTRYNAME>India</CONSIGNEECOUNTRYNAME>' +
+      (V.cons.gstin ? '<CONSIGNEEGSTIN>' + tx(V.cons.gstin) + '</CONSIGNEEGSTIN><CMPGSTIN>' + tx(V.cons.gstin) + '</CMPGSTIN><CMPGSTREGISTRATIONTYPE>Regular</CMPGSTREGISTRATIONTYPE>' : '') +
+      (V.cons.state ? '<CONSIGNEESTATENAME>' + tx(V.cons.state) + '</CONSIGNEESTATENAME><CMPGSTSTATE>' + tx(V.cons.state) + '</CMPGSTSTATE>' : '') +
+      (tAddrLines(V.cons.address).length ? '<BASICBUYERADDRESS.LIST TYPE="String">' + tAddrLines(V.cons.address).map(a => '<BASICBUYERADDRESS>' + tx(a) + '</BASICBUYERADDRESS>').join('') + '</BASICBUYERADDRESS.LIST>' : '') : '') +
     '<ISINVOICE>Yes</ISINVOICE><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><NARRATION>' + tx(narr) + '</NARRATION>' +
     pos(0, V.v.name, V.total, true) + inv +
     (V.igst ? pos(0, c.igst, V.igst) : '') + (V.cgst ? pos(0, c.cgst, V.cgst) : '') + (V.sgst ? pos(0, c.sgst, V.sgst) : '') +
