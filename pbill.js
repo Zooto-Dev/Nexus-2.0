@@ -7,6 +7,16 @@
 const PB_UI = { st: 'all', q: '', d: null, busy: false };
 const pbAll = () => Store.all('purchase_bills').filter(b => !b.cancelled);
 const pbCan = () => isSuperAdmin() || can('accounts', 'edit');
+// the vendor's address as the GST portal has it (same as Tally does from the GSTIN), remembered per GSTIN for 90 days
+async function pbPortal(gstin) {
+  const g = String(gstin || '').toUpperCase(); if (g.length !== 15 || (typeof gstinError === 'function' && gstinError(g))) return null;
+  const c = Store.get('gst_cache', g); if (c && c.address && c.at > new Date(Date.now() - 90 * 864e5).toISOString()) return c;
+  if (typeof gstLookup !== 'function') return null;
+  const { err, d } = await gstLookup(g); if (err || !d) return null;
+  const rec = { id: g, gstin: g, name: d.name || d.legal_name || '', trade_name: d.trade_name || '', address: d.address || '', state: d.state || '', status: d.status || '', at: nowIso() };
+  if (rec.address) Store.put('gst_cache', rec); audit('vendors.gst_lookup', g, 'purchase bill · ' + (rec.name || '') + (rec.status ? ' · ' + rec.status : ''));
+  return rec;
+}
 const pbGstin = g => String(g || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 const pbR2 = n => Math.round(num(n) * 100) / 100;
 const pbCompState = () => (typeof gstState === 'function' ? gstState(settings().gstin || '') : '') || '';
@@ -73,6 +83,7 @@ async function pbAiRead(better) {
       bill_no: String(b.bill_no || ''), bill_date: /^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') ? b.bill_date : d.bill_date, po_no: String(b.po_no || ''), freight: num(b.freight) || '', total: num(b.total) || '',
       lines: (b.lines || []).map(l => { const mm = pbMatchItem(l.description, l.hsn); const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; }) });
     if (!d.state && b.vendor_state) d.state = String(b.vendor_state);
+    if (d.gstin) { const pr = await pbPortal(d.gstin); if (pr && pr.address) { d.address = pr.address; if (pr.state) d.state = pr.state; d.addr_src = 'GST portal'; } else d.addr_src = d.address ? (ven && ven.address ? 'Vendors master' : 'bill') : ''; }
     const bt = { taxable: num(b.taxable), cgst: num(b.cgst), sgst: num(b.sgst), igst: num(b.igst) };
     d.bill_tax = bt; d.tax_type = bt.igst > 0 ? 'IGST' : (bt.cgst > 0 || bt.sgst > 0) ? 'CGST+SGST' : '';
     const tTax = bt.cgst + bt.sgst + bt.igst, tBase = bt.taxable || d.lines.reduce((t, l) => t + num(l.qty) * num(l.rate), 0);
@@ -129,7 +140,7 @@ function pbFormHtml() {
     '<tr><td class="k">Bill No *</td><td class="v">' + inp('bill_no') + '</td><td class="k">Bill Date *</td><td class="v">' + inp('bill_date', ' type="date"') + '</td></tr>' +
     '<tr><td class="k">Vendor state</td><td class="v"><select data-pb="state"><option value=""></option>' + stateNames().map(n => '<option' + (n === pbVenState(d) ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select> <span class="small muted" id="pbStNote">' + pbStNote(k) + '</span></td>' +
     '<td class="k">PO No on bill</td><td class="v">' + inp('po_no') + '</td></tr>' +
-    '<tr><td class="k">Vendor address</td><td class="v" colspan="3"><input data-pb="address" value="' + esc(d.address || '') + '" style="width:100%"></td></tr>' +
+    '<tr><td class="k">Vendor address</td><td class="v" colspan="3"><div style="display:flex;gap:6px;align-items:center"><input data-pb="address" value="' + esc(d.address || '') + '" style="flex:1"><button class="btn sm" data-act="pb-portal" title="Address and state from the GST portal by the GSTIN">↻ GST portal</button></div>' + (d.addr_src ? '<div class="small muted" id="pbAddrSrc">from ' + esc(d.addr_src) + '</div>' : '<div class="small muted" id="pbAddrSrc"></div>') + '</td></tr>' +
     '<tr><td class="k">Ship to</td><td class="v" colspan="3"><b>' + esc(pbCons().name) + '</b> · ' + esc(pbCons().gstin) + ' · ' + esc(pbCons().address) + ' <span class="muted small">(fixed — our company)</span></td></tr>' +
     '<tr><td class="k">Tally ledgers</td><td class="v" colspan="3" id="pbLedNote">' + pbLedNote(k) + '</td></tr>' +
     '<tr><td class="k">GST type</td><td class="v"><select data-pb="tax_type">' + [['', 'Auto (by state)'], ['CGST+SGST', 'CGST + SGST'], ['IGST', 'IGST']].map(([v, l]) => '<option value="' + v + '"' + ((d.tax_type || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></td>' +
@@ -174,7 +185,7 @@ function pbBind() {
     if (!ev.target.dataset.pb && !ev.target.dataset.pl && !ev.target.dataset.pc) return;
     keep();
     if (ev.target.dataset.pb === 'vendor') { const v = vendorBy(d.vendor); if (v) { d.gstin = pbGstin(v.gstin); d.state = v.state || ''; d.address = v.address || ''; setVal('[data-pb="gstin"]', d.gstin); setVal('[data-pb="state"]', d.state); } }
-    if (ev.target.dataset.pb === 'gstin') { const g = pbGstin(d.gstin); d.gstin = g; setVal('[data-pb="gstin"]', g); if (g.length === 15 && !gstinError(g)) { d.state = gstState(g); setVal('[data-pb="state"]', d.state); } }
+    if (ev.target.dataset.pb === 'gstin') { const g = pbGstin(d.gstin); d.gstin = g; setVal('[data-pb="gstin"]', g); if (g.length === 15 && !gstinError(g)) { d.state = gstState(g); setVal('[data-pb="state"]', d.state); pbPortalFill(); } }
     if (ev.target.dataset.pl === 'item') { const tr = ev.target.closest('tr'); const l = d.lines[+tr.dataset.pbl]; const mm = Store.all('materials').find(x => norm(x.name) === norm(l.item));
       if (mm) { if (!l.hsn) { l.hsn = mm.hsn || ''; setVal('[data-pl="hsn"]', l.hsn, tr); } if (!l.uom || l.uom === 'NOS') { l.uom = mm.uom || l.uom; setVal('[data-pl="uom"]', l.uom, tr); } if (l.gst === '' || l.gst == null) { l.gst = num(mm.gst); setVal('[data-pl="gst"]', l.gst, tr); } } }
     refresh();
@@ -211,7 +222,8 @@ ACTIONS['pb-save'] = () => {
 };
 ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; b.cancelled = true; b.cancelled_by = ME.name; b.cancelled_at = nowIso(); Store.put('purchase_bills', b); audit('pbill.cancel', b.no, b.vendor + ' · bill ' + b.bill_no); VIEWS.pbills.render(); };
 ACTIONS['pb-send'] = async el => {
-  const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan()) return; el.disabled = true;
+  let b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan()) return; el.disabled = true;
+  b = await pbAddrBeforeSend(b);
   const V = pbVoucher(b); if (V.why.length) { flash(esc(b.no + ': ' + V.why.join(', ')), 'err'); el.disabled = false; return; }
   try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(tallyCfg().url) + ' — is TallyPrime open on this computer with the server on (port 9000)?', 'err'); return; }
@@ -287,11 +299,15 @@ ACTIONS['pb-g2b'] = () => {
     d.addEventListener('click', ev => {
       if (ev.target.closest('[data-x]') || ev.target === d) { d.remove(); return; }
       if (!ev.target.closest('[data-go]')) return;
-      const at = nowIso();
-      ok.forEach(x => Store.put('purchase_bills', { id: uid(), no: x.bill_no, mode: 'acct', src: 'gstr2b', at, by: ME.name, vendor: x.vendor, gstin: x.gstin, state: x.state, address: (Store.all('vendors').find(v => pbGstin(v.gstin) === x.gstin) || {}).address || '',
+      const go = ev.target.closest('[data-go]'); go.disabled = true; go.textContent = 'Getting addresses from the GST portal…';
+      (async () => { const at = nowIso(); const gs = Array.from(new Set(ok.map(x => x.gstin))); const pa = {};
+        for (const g of gs) { const vm = Store.all('vendors').find(v => pbGstin(v.gstin) === g); const pr = await pbPortal(g); pa[g] = pr && pr.address ? { a: pr.address, s: pr.state, src: 'GST portal' } : vm && vm.address ? { a: vm.address, s: vm.state, src: 'Vendors master' } : { a: '', s: '' }; }
+        ok.forEach(x => { x.address = pa[x.gstin].a; x.addr_src = pa[x.gstin].src || ''; if (pa[x.gstin].s) x.state = pa[x.gstin].s; });
+      ok.forEach(x => Store.put('purchase_bills', { id: uid(), no: x.bill_no, mode: 'acct', src: 'gstr2b', at, by: ME.name, vendor: x.vendor, gstin: x.gstin, state: x.state, address: x.address || '', addr_src: x.addr_src || '',
         bill_no: x.bill_no, bill_date: x.bill_date, inv_type: x.type, pos: x.pos, total: pbR2(x.total || (x.taxable + x.igst + x.cgst + x.sgst)), taxable: x.taxable, acct: { igst: x.igst, cgst: x.cgst, sgst: x.sgst }, tax: pbR2(x.igst + x.cgst + x.sgst), lines: [], freight: 0, file: '' }));
       audit('pbill.import_g2b', f.name, ok.length + ' bill(s) imported, ' + (rowsH.length - ok.length) + ' left out');
       d.remove(); flash(ok.length + ' bill(s) imported from GSTR-2B.' + (tallyPc() ? ' Press "Send all to Tally".' : '')); VIEWS.pbills.render();
+      })();
     });
   };
   inp.click();
@@ -314,6 +330,7 @@ ACTIONS['pb-send-all'] = async el => {
    every purchase bill and final GRN not yet in Tally — whoever entered it, from any computer or phone.
    Only one tab on that computer does it (a lock in this browser), so nothing is sent twice. ---------- */
 async function pbSendOne(b) {
+  b = await pbAddrBeforeSend(b);
   const V = pbVoucher(b); if (V.why.length) return b.bill_no + ': ' + V.why.join(', ');
   await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V);
   const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); }
@@ -342,3 +359,23 @@ TL_AUTO.id = Math.random().toString(36).slice(2);
 setInterval(() => { tallyAutoRun().catch(e => console.error(e)); }, 120000);
 setTimeout(() => { tallyAutoRun().catch(e => console.error(e)); }, 15000);
 const tallyAutoLine = () => tallyCfg().auto ? (tallyPc() ? '<span class="ok-txt">Auto-sync ON on this computer — pending entries go to Tally every 2 minutes' + (TL_AUTO.last ? ' (last check ' + fmtDT(TL_AUTO.last) + ')' : '') + '</span>' + (TL_AUTO.lastErr ? ' <span class="late-txt">' + esc(TL_AUTO.lastErr) + '</span>' : '') : 'Auto-sync is ON — it runs on the computer where "This computer has Tally" is ticked') : 'Auto-sync OFF (⚙ Settings › Send automatically)';
+
+// fills the open form's vendor address (and state, and the name if empty) from the GST portal
+async function pbPortalFill() {
+  const d = PB_UI.d; if (!d || !d.gstin) { flash('Enter the vendor GSTIN first.', 'err'); return; }
+  const src = $('#pbAddrSrc'); if (src) src.textContent = 'looking up the GST portal…';
+  const pr = await pbPortal(d.gstin); if (PB_UI.d !== d) return;
+  if (!pr || !pr.address) { if (src) src.textContent = 'GST portal gave no address — type it'; return; }
+  if (PB_UI.keep) PB_UI.keep();
+  d.address = pr.address; if (pr.state) d.state = pr.state; if (!d.vendor && pr.name) d.vendor = pr.name; d.addr_src = 'GST portal';
+  const set = (k, v) => { const i = $('[data-pb="' + k + '"]'); if (i) i.value = v || ''; };
+  set('address', d.address); set('state', d.state); if (pr.name && !$('[data-pb="vendor"]').value) set('vendor', d.vendor);
+  if (src) src.textContent = 'from GST portal' + (pr.status && !/active/i.test(pr.status) ? ' · status ' + pr.status : '');
+}
+ACTIONS['pb-portal'] = () => { pbPortalFill(); };
+// before a bill goes to Tally: an empty address comes from the portal
+async function pbAddrBeforeSend(b) {
+  if (b.address || !b.gstin) return b;
+  const pr = await pbPortal(b.gstin); if (!pr || !pr.address) return b;
+  const x = Store.get('purchase_bills', b.id); if (!x) return b; x.address = pr.address; if (!x.state && pr.state) x.state = pr.state; x.addr_src = 'GST portal'; Store.put('purchase_bills', x); return x;
+}
