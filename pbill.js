@@ -83,7 +83,6 @@ async function pbAiRead(better) {
       bill_no: String(b.bill_no || ''), bill_date: /^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') ? b.bill_date : d.bill_date, po_no: String(b.po_no || ''), freight: num(b.freight) || '', total: num(b.total) || '',
       lines: (b.lines || []).map(l => { const mm = pbMatchItem(l.description, l.hsn); const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; }) });
     if (!d.state && b.vendor_state) d.state = String(b.vendor_state);
-    if (d.gstin) { const pr = await pbPortal(d.gstin); if (pr && pr.address) { d.address = pr.address; if (pr.state) d.state = pr.state; d.addr_src = 'GST portal'; } else d.addr_src = d.address ? (ven && ven.address ? 'Vendors master' : 'bill') : ''; }
     const bt = { taxable: num(b.taxable), cgst: num(b.cgst), sgst: num(b.sgst), igst: num(b.igst) };
     d.bill_tax = bt; d.tax_type = bt.igst > 0 ? 'IGST' : (bt.cgst > 0 || bt.sgst > 0) ? 'CGST+SGST' : '';
     const tTax = bt.cgst + bt.sgst + bt.igst, tBase = bt.taxable || d.lines.reduce((t, l) => t + num(l.qty) * num(l.rate), 0);
@@ -140,7 +139,7 @@ function pbFormHtml() {
     '<tr><td class="k">Bill No *</td><td class="v">' + inp('bill_no') + '</td><td class="k">Bill Date *</td><td class="v">' + inp('bill_date', ' type="date"') + '</td></tr>' +
     '<tr><td class="k">Vendor state</td><td class="v"><select data-pb="state"><option value=""></option>' + stateNames().map(n => '<option' + (n === pbVenState(d) ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select> <span class="small muted" id="pbStNote">' + pbStNote(k) + '</span></td>' +
     '<td class="k">PO No on bill</td><td class="v">' + inp('po_no') + '</td></tr>' +
-    '<tr><td class="k">Vendor address</td><td class="v" colspan="3"><div style="display:flex;gap:6px;align-items:center"><input data-pb="address" value="' + esc(d.address || '') + '" style="flex:1"><button class="btn sm" data-act="pb-portal" title="Address and state from the GST portal by the GSTIN">↻ GST portal</button></div>' + (d.addr_src ? '<div class="small muted" id="pbAddrSrc">from ' + esc(d.addr_src) + '</div>' : '<div class="small muted" id="pbAddrSrc"></div>') + '</td></tr>' +
+    '<tr><td class="k">Vendor address</td><td class="v" colspan="3"><span class="small muted">Not sent from Nexus — Tally uses its own ledger address. For a new vendor, open the ledger in Tally once and fetch the details by GSTIN.</span></td></tr>' +
     '<tr><td class="k">Ship to</td><td class="v" colspan="3"><b>' + esc(pbCons().name) + '</b> · ' + esc(pbCons().gstin) + ' · ' + esc(pbCons().address) + ' <span class="muted small">(fixed — our company)</span></td></tr>' +
     '<tr><td class="k">Tally ledgers</td><td class="v" colspan="3" id="pbLedNote">' + pbLedNote(k) + '</td></tr>' +
     '<tr><td class="k">GST type</td><td class="v"><select data-pb="tax_type">' + [['', 'Auto (by state)'], ['CGST+SGST', 'CGST + SGST'], ['IGST', 'IGST']].map(([v, l]) => '<option value="' + v + '"' + ((d.tax_type || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></td>' +
@@ -185,7 +184,7 @@ function pbBind() {
     if (!ev.target.dataset.pb && !ev.target.dataset.pl && !ev.target.dataset.pc) return;
     keep();
     if (ev.target.dataset.pb === 'vendor') { const v = vendorBy(d.vendor); if (v) { d.gstin = pbGstin(v.gstin); d.state = v.state || ''; d.address = v.address || ''; setVal('[data-pb="gstin"]', d.gstin); setVal('[data-pb="state"]', d.state); } }
-    if (ev.target.dataset.pb === 'gstin') { const g = pbGstin(d.gstin); d.gstin = g; setVal('[data-pb="gstin"]', g); if (g.length === 15 && !gstinError(g)) { d.state = gstState(g); setVal('[data-pb="state"]', d.state); pbPortalFill(); } }
+    if (ev.target.dataset.pb === 'gstin') { const g = pbGstin(d.gstin); d.gstin = g; setVal('[data-pb="gstin"]', g); if (g.length === 15 && !gstinError(g)) { d.state = gstState(g); setVal('[data-pb="state"]', d.state); } }
     if (ev.target.dataset.pl === 'item') { const tr = ev.target.closest('tr'); const l = d.lines[+tr.dataset.pbl]; const mm = Store.all('materials').find(x => norm(x.name) === norm(l.item));
       if (mm) { if (!l.hsn) { l.hsn = mm.hsn || ''; setVal('[data-pl="hsn"]', l.hsn, tr); } if (!l.uom || l.uom === 'NOS') { l.uom = mm.uom || l.uom; setVal('[data-pl="uom"]', l.uom, tr); } if (l.gst === '' || l.gst == null) { l.gst = num(mm.gst); setVal('[data-pl="gst"]', l.gst, tr); } } }
     refresh();
@@ -223,7 +222,6 @@ ACTIONS['pb-save'] = () => {
 ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; b.cancelled = true; b.cancelled_by = ME.name; b.cancelled_at = nowIso(); Store.put('purchase_bills', b); audit('pbill.cancel', b.no, b.vendor + ' · bill ' + b.bill_no); VIEWS.pbills.render(); };
 ACTIONS['pb-send'] = async el => {
   let b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan()) return; el.disabled = true;
-  b = await pbAddrBeforeSend(b);
   const V = pbVoucher(b); if (V.why.length) { flash(esc(b.no + ': ' + V.why.join(', ')), 'err'); el.disabled = false; return; }
   try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(tallyCfg().url) + ' — is TallyPrime open on this computer with the server on (port 9000)?', 'err'); return; }
@@ -299,11 +297,8 @@ ACTIONS['pb-g2b'] = () => {
     d.addEventListener('click', ev => {
       if (ev.target.closest('[data-x]') || ev.target === d) { d.remove(); return; }
       if (!ev.target.closest('[data-go]')) return;
-      const go = ev.target.closest('[data-go]'); go.disabled = true; go.textContent = 'Getting addresses from the GST portal…';
-      (async () => { const at = nowIso(); const gs = Array.from(new Set(ok.map(x => x.gstin))); const pa = {};
-        for (const g of gs) { const vm = Store.all('vendors').find(v => pbGstin(v.gstin) === g); const pr = await pbPortal(g); pa[g] = pr && pr.address ? { a: pr.address, s: pr.state, src: 'GST portal' } : vm && vm.address ? { a: vm.address, s: vm.state, src: 'Vendors master' } : { a: '', s: '' }; }
-        ok.forEach(x => { x.address = pa[x.gstin].a; x.addr_src = pa[x.gstin].src || ''; if (pa[x.gstin].s) x.state = pa[x.gstin].s; });
-      ok.forEach(x => Store.put('purchase_bills', { id: uid(), no: x.bill_no, mode: 'acct', src: 'gstr2b', at, by: ME.name, vendor: x.vendor, gstin: x.gstin, state: x.state, address: x.address || '', addr_src: x.addr_src || '',
+      (async () => { const at = nowIso();
+      ok.forEach(x => Store.put('purchase_bills', { id: uid(), no: x.bill_no, mode: 'acct', src: 'gstr2b', at, by: ME.name, vendor: x.vendor, gstin: x.gstin, state: x.state, address: '',
         bill_no: x.bill_no, bill_date: x.bill_date, inv_type: x.type, pos: x.pos, total: pbR2(x.total || (x.taxable + x.igst + x.cgst + x.sgst)), taxable: x.taxable, acct: { igst: x.igst, cgst: x.cgst, sgst: x.sgst }, tax: pbR2(x.igst + x.cgst + x.sgst), lines: [], freight: 0, file: '' }));
       audit('pbill.import_g2b', f.name, ok.length + ' bill(s) imported, ' + (rowsH.length - ok.length) + ' left out');
       d.remove(); flash(ok.length + ' bill(s) imported from GSTR-2B.' + (tallyPc() ? ' Press "Send all to Tally".' : '')); VIEWS.pbills.render();
@@ -330,7 +325,6 @@ ACTIONS['pb-send-all'] = async el => {
    every purchase bill and final GRN not yet in Tally — whoever entered it, from any computer or phone.
    Only one tab on that computer does it (a lock in this browser), so nothing is sent twice. ---------- */
 async function pbSendOne(b) {
-  b = await pbAddrBeforeSend(b);
   const V = pbVoucher(b); if (V.why.length) return b.bill_no + ': ' + V.why.join(', ');
   await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V);
   const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); }

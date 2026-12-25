@@ -99,7 +99,7 @@ function tallyMastersXml(V) {
     units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
     newItems.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS></STOCKITEM>')).join('') +
     (V.partyNew ? led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
-      (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') + (V.v.address ? '<ADDRESS.LIST><ADDRESS>' + tx(String(V.v.address).slice(0, 200)) + '</ADDRESS></ADDRESS.LIST>' : '')) : '') +
+      (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') ) : '') +
     led(c.purchase, 'Purchase Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +
     (V.inter ? led(c.igst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>')
@@ -154,7 +154,6 @@ function tallyVoucherXml(V) {
     '<PARTYLEDGERNAME>' + tx(V.v.name) + '</PARTYLEDGERNAME><PARTYNAME>' + tx(V.v.name) + '</PARTYNAME>' + (V.v.gstin ? '<PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') +
     (V.venState ? '<STATENAME>' + tx(V.venState) + '</STATENAME>' : '') + (V.compState ? '<PLACEOFSUPPLY>' + tx(V.compState) + '</PLACEOFSUPPLY>' : '') +
     '<PARTYMAILINGNAME>' + tx(V.nexusParty || V.v.name) + '</PARTYMAILINGNAME><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>' + (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' : '') +
-    (tAddrLines(V.v.address).length ? '<ADDRESS.LIST TYPE="String">' + tAddrLines(V.v.address).map(a => '<ADDRESS>' + tx(a) + '</ADDRESS>').join('') + '</ADDRESS.LIST>' : '') +
     (V.cons && V.cons.name ? '<BASICBUYERNAME>' + tx(V.cons.name) + '</BASICBUYERNAME><CONSIGNEEMAILINGNAME>' + tx(V.cons.name) + '</CONSIGNEEMAILINGNAME><CONSIGNEECOUNTRYNAME>India</CONSIGNEECOUNTRYNAME>' +
       (V.cons.gstin ? '<CONSIGNEEGSTIN>' + tx(V.cons.gstin) + '</CONSIGNEEGSTIN><CMPGSTIN>' + tx(V.cons.gstin) + '</CMPGSTIN><CMPGSTREGISTRATIONTYPE>Regular</CMPGSTREGISTRATIONTYPE>' : '') +
       (V.cons.state ? '<CONSIGNEESTATENAME>' + tx(V.cons.state) + '</CONSIGNEESTATENAME><CMPGSTSTATE>' + tx(V.cons.state) + '</CMPGSTSTATE>' : '') +
