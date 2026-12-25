@@ -1613,7 +1613,16 @@ td.empty { color: #94a3b8; padding: 28px 12px; text-align: center; }
   table.mcards tr.tt, table.mcards tr.total, table.mcards tr:has(> td.empty) { background: #f8fafc; }
 }
 @media (max-width: 700px) {
-  table.mcards td[data-l]:not(.mc-nol):not(.mc-wide) { display: grid; grid-template-columns: 40% minmax(0, 1fr); column-gap: 10px; align-items: start; }
-  table.mcards td[data-l]:not(.mc-nol):not(.mc-wide)::before { grid-column: 1; grid-row: 1 / span 20; }
-  table.mcards td[data-l]:not(.mc-nol):not(.mc-wide) > * { grid-column: 2; justify-self: end; text-align: right; }
+  table.mcards tr, table.mcards td { height: auto !important; min-height: 0 !important; }
+  table.mcards td { align-items: center; }
+  table.mcards td > .mc-v { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; word-break: break-word; }
+  table.mcards td > .mc-v > * { max-width: 100%; }
+  table.mcards td > .mc-v input, table.mcards td > .mc-v select { width: 100% !important; max-width: 220px; }
+  table.mcards td > .mc-v img { max-height: 48px; width: auto; }
+}
+@media (max-width: 700px) {
+  table.mcards tr { position: relative; }
+  /* a single button with no column name (✕ / remove) sits in the card's top-right corner */
+  table.mcards td.mc-nol:has(> button:only-child), table.mcards td:not([data-l]):has(> button:only-child) { position: absolute !important; top: 4px; right: 6px; border: 0 !important; padding: 0 !important; display: block; }
+  table.mcards tr:has(> td.mc-nol > button:only-child) > td:first-child { padding-right: 40px !important; }
 }

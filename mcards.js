@@ -14,7 +14,10 @@ function mcCardify(root) {
     if (heads.length < 3) return;
     rows.forEach(r => {
       if (r === hr || r.querySelector('th') && !r.querySelector('td')) { r.classList.add('mc-head'); return; }
-      let i = 0; Array.from(r.cells).forEach(c => { const lab = heads[i] || ''; if (lab && !c.hasAttribute('data-l')) c.setAttribute('data-l', lab); if (!lab) c.classList.add('mc-nol'); if ((c.colSpan || 1) > 2) c.classList.add('mc-wide'); i += c.colSpan || 1; });
+      let i = 0; Array.from(r.cells).forEach(c => { const lab = heads[i] || ''; if (lab && !c.hasAttribute('data-l')) c.setAttribute('data-l', lab); if (!lab) c.classList.add('mc-nol'); if ((c.colSpan || 1) > 2) c.classList.add('mc-wide');
+        // the value sits in one box on the right, however many pieces the cell has
+        if (lab && (c.colSpan || 1) <= 2 && !c.querySelector(':scope > .mc-v')) { const v = document.createElement('span'); v.className = 'mc-v'; while (c.firstChild) v.appendChild(c.firstChild); c.appendChild(v); }
+        i += c.colSpan || 1; });
       if (r.cells.length === 1) r.classList.add('mc-one');
     });
     t.dataset.mc = '1'; t.classList.add('mcards');
