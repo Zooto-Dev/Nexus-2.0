@@ -1580,3 +1580,8 @@ td.empty { color: #94a3b8; padding: 28px 12px; text-align: center; }
 .fbe-parts { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .fbq-opts.row { flex-direction: row !important; gap: 22px; flex-wrap: wrap; }
 .anx-fab,.anx-hd{cursor:grab;touch-action:none}.anx-hd .anx-ib{cursor:pointer}#anxRoot.anx-drag,#anxRoot.anx-drag *{cursor:grabbing!important;user-select:none}
+/* every popup fits the screen: the middle scrolls, the title and the buttons stay in view (no zooming out) */
+.dlg-back { padding: 12px; }
+.dlg { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.dlg > .dlg-h { position: sticky; top: 0; z-index: 3; background: #fff; }
+.dlg > .dlg-f { position: sticky; bottom: 0; z-index: 3; background: #fff; }

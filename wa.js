@@ -61,7 +61,7 @@ async function mailSend(id, resend, extra) {
 }
 // Email check before an address is kept (vendors): domain must take mail, a short mail is sent to it,
 // and a bounce ("address not found") in the next ~40 s means the address is dropped. Returns {email: {ok, reason}}.
-async function verifyEmails(list) {
+async function verifyEmails(list, vendorId) {
   const out = {}; const todo = [];
   Array.from(new Set(list.map(e => String(e || '').trim().toLowerCase()).filter(Boolean))).forEach(e => { const er = emailSyntaxError(e); if (er) out[e] = { ok: false, reason: er }; else todo.push(e); });
   if (!todo.length) return out;
@@ -70,7 +70,7 @@ async function verifyEmails(list) {
     const part = todo.slice(i, i + 10);
     try {
       await waSynced();
-      const { data, error } = await SB.functions.invoke('nx-mail', { body: { action: 'verify', emails: part } });
+      const { data, error } = await SB.functions.invoke('nx-mail', { body: Object.assign({ action: 'verify', emails: part }, vendorId && todo.length === 1 ? { vendor_id: vendorId } : {}) });
       let msg = data && data.error;
       if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (e) { } }
       if (msg) part.forEach(e => out[e] = { ok: false, reason: 'could not check: ' + msg });
@@ -79,6 +79,20 @@ async function verifyEmails(list) {
     part.forEach(e => { if (!out[e]) out[e] = { ok: false, reason: 'no answer from mail check' }; });
   }
   return out;
+}
+// Vendor mobile check: a WhatsApp goes to the number; only DELIVERED (or read) counts. The server marks the vendor.
+async function verifyMobile(vendorId, mobile) {
+  const m = String(mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+  const er = mobileError(m); if (er) return { ok: false, reason: er };
+  if (!CLOUD || !SB) return { ok: true, reason: 'local mode — not checked', mobile: m };
+  try {
+    await waSynced();
+    const { data, error } = await SB.functions.invoke('nx-vcheck', { body: { vendor_id: vendorId, mobile: m } });
+    let msg = data && data.error;
+    if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (e) { } }
+    if (msg) return { ok: false, reason: 'could not check: ' + msg };
+    return { ok: !!data.ok, reason: data.reason || '', mobile: data.mobile || m };
+  } catch (e) { return { ok: false, reason: 'could not check: ' + e.message }; }
 }
 function emailBusy(on, text) {
   let d = $('#emChk');

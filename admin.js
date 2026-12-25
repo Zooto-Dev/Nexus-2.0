@@ -8,6 +8,7 @@ function masterView(cfg) {
   const edit = can(cfg.mod, 'edit'); const q = norm(ui.q);
   const rows = Store.all(cfg.col).filter(d => (!cfg.rowFilter || cfg.rowFilter(d)) && (!q || norm(cfg.cols.map(c => d[c.k]).join(' ')).includes(q))).sort((a, b) => String(a[cfg.sort] || '').localeCompare(String(b[cfg.sort] || '')));
   const cell = (c, d) => {
+    if (c.show) return '<td>' + (d ? c.show(d) : '') + '</td>';
     const v = d ? d[c.k] : (cfg.defaults || {})[c.k];
     if (!edit || (d && c.lock)) return '<td>' + esc(c.fmt ? c.fmt(v) : v) + '</td>';
     if (c.opts) { const os = c.opts(); if (v && !os.some(o => String(o.v) === String(v))) os.unshift({ v, l: v }); return '<td><select data-c="' + c.k + '">' + os.map(o => '<option value="' + esc(o.v) + '"' + (String(o.v) === String(v == null ? '' : v) ? ' selected' : '') + '>' + esc(o.l) + '</option>').join('') + '</select></td>'; }
@@ -34,9 +35,16 @@ function masterView(cfg) {
     // a new email address is kept only when the mail check passes
     if (k === cfg.emailKey && v && norm(v) !== norm(d[k] || '')) {
       emailBusy(true, 'Checking ' + v + ' — a short mail is sent to it (about 40 seconds)…');
-      const r = (await verifyEmails([v]))[v.toLowerCase()]; emailBusy(false);
+      const r = (await verifyEmails([v], cfg.verifyContacts ? d.id : null))[v.toLowerCase()]; emailBusy(false);
       if (!r || !r.ok) { flash('Email not saved — ' + esc(v) + ': ' + esc((r && r.reason) || 'check failed'), 'err'); e.target.value = d[k] == null ? '' : d[k]; audit(cfg.col + '.email_rejected', d[cfg.cols[0].k], v + ' · ' + ((r && r.reason) || '')); return; }
-      nd.email_verified_at = nowIso();
+      nd.email_verified_at = nowIso(); if (cfg.verifyContacts) { nd.email_ok = v.toLowerCase(); }
+    }
+    // a vendor mobile is kept only when a WhatsApp to it is delivered
+    if (cfg.verifyContacts && k === 'mobile' && nd.mobile && venTen(nd.mobile) !== venTen(d.mobile)) {
+      emailBusy(true, 'Checking ' + nd.mobile + ' — a WhatsApp is sent to it (up to 45 seconds)…');
+      const r = await verifyMobile(d.id, nd.mobile); emailBusy(false);
+      if (!r.ok) { flash('Mobile not saved — ' + esc(nd.mobile) + ': ' + esc(r.reason), 'err'); e.target.value = d[k] == null ? '' : d[k]; audit(cfg.col + '.mobile_rejected', d[cfg.cols[0].k], nd.mobile + ' · ' + r.reason); return; }
+      nd.mobile_ok = venTen(nd.mobile);
     }
     const cur = Store.get(cfg.col, d.id) || d; const old = cur[k];
     Object.keys(nd).forEach(x => { if (nd[x] !== cur[x]) cur[x] = nd[x]; });
@@ -54,6 +62,17 @@ ACTIONS['mt-add'] = async el => {
   const err = cfg.validate && cfg.validate(d, null); if (err) { flash(esc(err), 'err'); return; }
   if (cfg.beforeAdd) cfg.beforeAdd(d);
   let emailMsg = '';
+  // vendors: saved first, then the email and mobile are checked against the saved record (the server marks it)
+  if (cfg.verifyContacts && (d.email || d.mobile)) {
+    const em = d.email, mo = d.mobile; d.email = ''; d.mobile = ''; Store.put(cfg.col, d); el.disabled = true;
+    emailBusy(true, 'Saved. Checking ' + [em ? em + ' (a short mail)' : '', mo ? mo + ' (a WhatsApp)' : ''].filter(Boolean).join(' and ') + ' — up to a minute…');
+    const why = await venVerify(d, em || '', mo || '', null); emailBusy(false); el.disabled = false;
+    const bad = String(why).split(' · ');
+    if (em && !bad.some(x => x.startsWith('Email'))) d.email = em;
+    if (mo && !bad.some(x => x.startsWith('Mobile'))) d.mobile = mo;
+    Store.put(cfg.col, d); audit(cfg.col + '.create', d[cfg.cols[0].k], d[cfg.cols[1].k] || '');
+    flash('Added.' + (why ? ' Not saved — ' + esc(why) : ' Email and mobile checked.'), why ? 'err' : ''); cfg.view.render(); return;
+  }
   if (cfg.emailKey && d[cfg.emailKey]) {
     const em = d[cfg.emailKey]; el.disabled = true;
     emailBusy(true, 'Checking ' + em + ' — a short mail is sent to it (about 40 seconds)…');

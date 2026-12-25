@@ -180,12 +180,32 @@ ACTIONS['pa-confirm'] = el => {
 /* ================= Vendor details dialog (PO form) ================= */
 const VEN_REQ = [['address', 'Address'], ['state', 'State'], ['gstin', 'GST No'], ['mobile', 'Mobile No.'], ['email', 'Email ID']];
 function vendorMissing(v) { return v ? VEN_REQ.filter(([k]) => !String(v[k] || '').trim()) : []; }
+// email / mobile count only once checked: a mail delivered (no bounce) and a WhatsApp delivered. The server
+// writes email_ok / mobile_ok (the browser cannot); a changed address no longer matches and needs a new check.
+const venTen = m => String(m || '').replace(/\D/g, '').slice(-10);
+const venEmailOk = v => !CLOUD || !!(v && v.email && norm(v.email_ok || '') === norm(v.email));
+const venMobileOk = v => !CLOUD || !!(v && v.mobile && venTen(v.mobile_ok) === venTen(v.mobile));
+const vendorVerified = v => !!v && !vendorMissing(v).length && venEmailOk(v) && venMobileOk(v);
+const venOkChip = ok => ok ? ' <span class="ok-txt small">✓ verified</span>' : ' <span class="late-txt small">not verified</span>';
+// checks the email and / or mobile that are not verified yet, both at once; returns '' or the reason
+async function venVerify(v, email, mobile, busyEl) {
+  const needE = !!email && !(v.email_ok && norm(v.email_ok) === norm(email)), needM = !!mobile && !(v.mobile_ok && venTen(v.mobile_ok) === venTen(mobile));
+  if (!needE && !needM) return '';
+  if (busyEl) busyEl.textContent = 'Checking ' + [needE ? 'email (a short mail, ~40 s)' : '', needM ? 'mobile (a WhatsApp, up to 45 s)' : ''].filter(Boolean).join(' and ') + '…';
+  const [re, rm] = await Promise.all([needE ? verifyEmails([email], v.id).then(r => r[String(email).toLowerCase()] || { ok: false, reason: 'no answer' }) : null, needM ? verifyMobile(v.id, mobile) : null]);
+  const bad = [];
+  if (re) { if (re.ok) { v.email_ok = String(email).toLowerCase(); v.email_ok_at = nowIso(); } else { bad.push('Email: ' + re.reason); audit('vendors.email_rejected', v.name, email + ' · ' + re.reason); } }
+  if (rm) { if (rm.ok) { v.mobile_ok = venTen(mobile); v.mobile_ok_at = nowIso(); } else { bad.push('Mobile: ' + rm.reason); audit('vendors.mobile_rejected', v.name, mobile + ' · ' + rm.reason); } }
+  if (!bad.length) audit('vendors.verified', v.name, [re ? 'email ' + email : '', rm ? 'mobile ' + mobile : ''].filter(Boolean).join(', '));
+  return bad.join(' · ');
+}
 function vendorDialog(v, done) {
   const old = $('#venDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'venDlg'; d.className = 'dlg-back';
   d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(v.name) + '</div><table class="jckv">' +
     VEN_REQ.map(([k, l]) => '<tr><td class="k">' + l + ' *</td><td class="v">' + (k === 'state' ? '<select data-vd="state"><option value=""></option>' + (v.state && !stateNames().includes(v.state) ? '<option selected>' + esc(v.state) + '</option>' : '') + stateNames().map(n => '<option' + (n === v.state ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select>' : '<input data-vd="' + k + '" value="' + esc(v[k] || '') + '"' + (k === 'gstin' ? ' style="text-transform:uppercase" maxlength="15"' : k === 'mobile' ? ' inputmode="numeric" maxlength="10"' : '') + '>') + '</td></tr>').join('') +
-    '</table><div class="dlg-f"><span id="vdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-vd-cancel>Cancel</button><button class="btn primary" data-vd-save>Save</button></div></div>';
+    '</table><div class="small muted" style="margin-top:6px">Email: ' + venOkChip(venEmailOk(v)).trim() + ' · Mobile: ' + venOkChip(venMobileOk(v)).trim() + '. A PO can be raised only after both are checked: a mail is sent to the email and a WhatsApp to the mobile; if either does not reach, it is not saved.</div>' +
+    '<div class="dlg-f"><span id="vdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-vd-cancel>Cancel</button><button class="btn primary" data-vd-save>Check &amp; Save</button></div></div>';
   document.body.appendChild(d);
   const first = VEN_REQ.map(([k]) => $('[data-vd="' + k + '"]', d)).find(i => !i.value.trim()); (first || $('[data-vd]', d)).focus();
   // the state follows the GST No (first 2 digits)
@@ -197,14 +217,11 @@ function vendorDialog(v, done) {
     const err = VEN_REQ.filter(([k]) => !val[k]).map(x => x[1]).join(', ');
     const bad = err ? 'Required: ' + err : gstinError(val.gstin) || (gstState(val.gstin) !== val.state ? 'State does not match the GST No (' + val.gstin.slice(0, 2) + ' = ' + gstState(val.gstin) + ').' : '') || mobileError(val.mobile) || emailSyntaxError(val.email);
     if (bad) { $('#vdMsg', d).textContent = bad; return; }
-    // a new email is kept only when the mail check passes
-    if (norm(val.email) !== norm(v.email || '')) {
-      btn.disabled = true; $('#vdMsg', d).textContent = 'Checking email — a short mail is sent to it (about 40 seconds)…';
-      const r = (await verifyEmails([val.email]))[val.email]; btn.disabled = false;
-      if (!r || !r.ok) { $('#vdMsg', d).textContent = 'Email not accepted: ' + ((r && r.reason) || 'check failed') + '. Enter a working email ID.'; audit('vendors.email_rejected', v.name, val.email + ' · ' + ((r && r.reason) || '')); return; }
-      val.email_verified_at = nowIso();
-    }
-    const cur = vendorBy(v.name); Object.assign(cur, val); Store.put('vendors', cur); audit('vendor.edit', cur.name, 'details completed from PO');
+    // email and mobile are kept only when they are reached: a mail with no bounce, a WhatsApp delivered
+    const cur = vendorBy(v.name);
+    btn.disabled = true; const why = await venVerify(cur, val.email, val.mobile, $('#vdMsg', d)); btn.disabled = false;
+    if (why) { $('#vdMsg', d).textContent = 'Not saved — ' + why + '. Enter a working email ID / WhatsApp number.'; return; }
+    Object.assign(cur, val); Store.put('vendors', cur); audit('vendor.edit', cur.name, 'details completed and checked from PO');
     d.remove(); flash(esc(cur.name) + ' updated.'); if (done) done(cur);
   });
   d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); if (ev.key === 'Enter') { ev.preventDefault(); $('[data-vd-save]', d).click(); } });
@@ -213,7 +230,7 @@ document.addEventListener('change', e => {
   if (e.target.id !== 'npVen') return;
   const v = vendorBy(e.target.value);
   if (!v && e.target.value) flash(esc(e.target.value) + ' is not in the Vendors master — add it in Purchase › Vendors first.', 'err');
-  if (v && vendorMissing(v).length) vendorDialog(v);
+  if (v && (vendorMissing(v).length || !vendorVerified(v))) vendorDialog(v);
 });
 
 /* ================= Attach control ================= */

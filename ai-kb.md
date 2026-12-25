@@ -1030,6 +1030,8 @@ How to:
 5. Press Save PO. You get a PO number and "approval pending".
 Values & status: PO status (column PO Status): Pending Approval -> Open (approved, nothing received) -> Partial -> Received; or Short Closed, Cancelled, Rejected, Amend. Tabs: For approval, Open, Received, Rejected/Cancelled, All. GRN Status per line: Pending / Part received / Received (only after approval).
 Effects: Saving a PO: approval request goes on WhatsApp to Purchase heads; a "Material inwarding for PO ..." task is made for the raiser for the expected date; open manual requirements for these items get linked (PO Raised); Net Requirement drops at once.
+Verified vendor only: a PO is saved only when the vendor's Email and Mobile are both filled AND checked (a mail delivered with no bounce, and a WhatsApp delivered). If not, the vendor details popup opens with Check & Save; if either does not reach, it is not saved and no PO.
+No-price items: in the Price missing popup press ✕ to remove items you do not want priced now. On save, items without an approved price are skipped from the PO (message lists them); they stay in the net requirement for a later PO.
 Problems & fixes:
 - "+ New PO button not visible" -> no Purchase edit access -> ask Super Admin.
 - "Vendor not in dropdown" -> the vendor has no item with net requirement (not set as supplier on BOM / job card / Sourcing, or need is already covered) -> check Net Requirement; add the vendor in Vendors and as supplier.
@@ -1146,6 +1148,7 @@ How to:
 5. No GST No button: shows only vendors with no GST No.
 Values & status: State is set from the first 2 digits of the GST No. PAN is taken from the GST No (locked). GST check column: the status from the GST record, or "not checked". Real Email / Real Mobile filled means a mock run is on and messages go to a test contact.
 Effects: Vendor details are printed on the PO and used for WhatsApp. Renaming from the GST record also updates BOM / job card supplier and item vendor fields; old POs and GRNs keep the old name.
+Verified column: Email ✓ / Mobile ✓ when checked. A new or changed email gets a short mail (kept only if it does not bounce); a new or changed mobile gets a WhatsApp (kept only if WhatsApp reports delivered, up to 45 s). Verify button re-checks a vendor's existing email and mobile. Only the server can mark them verified.
 Problems & fixes:
 - "GST No error" -> must be 15 characters, right format and valid state code -> correct the number.
 - "State does not match the GST No" -> choose the state that matches the first 2 digits.

@@ -11,13 +11,15 @@ function prDialog(codes, source, ref, title) {
   const ms = codes.map(c => matBy(c)).filter(Boolean); if (!ms.length) return;
   const old = $('#prDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'prDlg'; d.className = 'dlg-back';
-  d.innerHTML = '<div class="dlg hx-dlg"><div class="dlg-h">' + esc(title || 'Item price') + '</div><div class="tbl-wrap"><table class="nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Current Price ₹</th><th class="num">New Price ₹</th></tr>' +
-    ms.map(m => { const p = prPending(m.code); return '<tr data-prc="' + esc(m.code) + '"><td><b>' + esc(m.code) + '</b></td><td>' + esc(m.name) + '</td><td>' + esc(m.uom || '') + '</td><td class="num">' + (num(m.price) ? money(m.price) : '<span class="late-txt">—</span>') + '</td>' +
+  d.innerHTML = '<div class="dlg hx-dlg"><div class="dlg-h">' + esc(title || 'Item price') + '</div><div class="tbl-wrap"><table class="nopage nofilter"><tr><th>Item Code</th><th>Item Name</th><th>UOM</th><th style="width:34px"></th><th class="num">Current Price ₹</th><th class="num">New Price ₹</th></tr>' +
+    ms.map(m => { const p = prPending(m.code); return '<tr data-prc="' + esc(m.code) + '"><td><b>' + esc(m.code) + '</b></td><td>' + esc(m.name) + '</td><td>' + esc(m.uom || '') + '</td><td><button class="btn ghost sm" data-pr-skip title="Remove — do not ask a price for this item now">✕</button></td><td class="num">' + (num(m.price) ? money(m.price) : '<span class="late-txt">—</span>') + '</td>' +
       '<td class="num">' + (p ? '<span class="pend-txt">' + money(p.new_price) + ' · pending</span>' : '<input data-prn type="number" min="0" step="any" class="right" style="width:110px">') + '</td></tr>'; }).join('') + '</table></div>' +
     '<div class="dlg-f"><span id="prMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-pr-x>Cancel</button><button class="btn primary" data-pr-ok>Send for approval</button></div></div>';
   document.body.appendChild(d); const f = $('[data-prn]', d); if (f) f.focus();
   d.addEventListener('click', ev => {
     if (ev.target.closest('[data-pr-x]') || ev.target === d) { d.remove(); return; }
+    const sk = ev.target.closest('[data-pr-skip]');
+    if (sk) { sk.closest('tr').remove(); const left = $$('tr[data-prc]', d).length; if (!left) { d.remove(); flash('No price asked. Items without an approved price are skipped on the PO.'); } else $('#prMsg', d).textContent = left + ' item(s) left. Removed items are skipped on the PO.'; return; }
     if (!ev.target.closest('[data-pr-ok]')) return;
     const rows = $$('tr[data-prc]', d).map(tr => ({ code: tr.dataset.prc, inp: $('[data-prn]', tr) })).filter(r => r.inp);
     const bad = rows.find(r => !(num(r.inp.value) > 0)); if (bad) { $('#prMsg', d).textContent = 'Enter a price above 0 for ' + bad.code + '.'; bad.inp.focus(); return; }

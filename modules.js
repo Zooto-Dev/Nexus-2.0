@@ -606,7 +606,7 @@ function poLineRow(l) {
 }
 function poRateCell(code) {
   const p = num((matBy(code) || {}).price); const q = typeof prPending === 'function' && prPending(code);
-  return (p ? money(p) : '<span class="late-txt">No price</span>') + (q ? '<div class="small pend-txt">₹' + money(q.new_price) + ' pending</div>' : '');
+  return (p ? money(p) : '<span class="late-txt">No price · skipped</span>') + (q ? '<div class="small pend-txt">₹' + money(q.new_price) + ' pending</div>' : '');
 }
 function npGst(tr) { const v = $('[data-np="mat"]', tr).value; const m = Store.all('materials').find(x => norm(x.name) === norm(v) || norm(x.code) === norm(v)); return m ? num(m.gst) : 0; }
 function npRate(tr) { const v = $('[data-np="mat"]', tr).value; const m = Store.all('materials').find(x => norm(x.name) === norm(v) || norm(x.code) === norm(v)); return m ? num(m.price) : 0; }
@@ -652,14 +652,19 @@ ACTIONS['po-save'] = async el => {
   if (el) el.disabled = false;   // the live feed keeps the data fresh; the number is double-checked after the save
   if (!$('#npVen')) return;
   const ven = $('#npVen').value.trim(); const exp = $('#npExp').value;
-  { const vv = vendorBy(ven); if (vv && vendorMissing(vv).length) { vendorDialog(vv); return; } }
+  { const vv = vendorBy(ven); if (vv && (vendorMissing(vv).length || !vendorVerified(vv))) { vendorDialog(vv); $('#npMsg').innerHTML = '<span class="late-txt">' + esc(vv.name) + ': fill and check the email and mobile first — a PO is raised only to a verified vendor.</span>'; return; } }
   const mode = PO_UI.editId ? 'manual' : 'jc';
-  const lines = mode === 'manual'
+  let lines = mode === 'manual'
     ? $$('#npLines tr[data-mline]').map(tr => { const m = Store.all('materials').find(x => norm(x.name) === norm($('[data-np="mat"]', tr).value) || norm(x.code) === norm($('[data-np="mat"]', tr).value)); return m ? { material: m.code, uom: m.uom, qty: qWhole($('[data-np="qty"]', tr).value), rate: matPrice(m.code), gst: num(m.gst), remark: $('[data-np="rem"]', tr).value.trim(), brand: $('[data-np="brand"]', tr).value.trim(), jc_no: '', received: 0, rejected: 0 } : null; }).filter(l => l && l.qty > 0)
     : poJcLines().map(L => { const tr = $('#npLines tr[data-key="' + L.key + '"]'); return { material: L.r.material, uom: L.m.uom || '', qty: L.qty, rate: matPrice(L.r.material), gst: num(L.m.gst), remark: $('[data-jrem]', tr).value.trim(), jc_no: L.jc || '', article: L.article || '', colour: L.colour || '', brand: L.brand || ($('[data-jbrand]', tr) || { value: '' }).value.trim(), moq: L.moq, net: L.r.net, received: 0, rejected: 0 }; });
   // an item with no approved price: ask for it now (Super Admin approves), the PO waits
   const noPrice = Array.from(new Set(lines.filter(l => !(num(l.rate) > 0)).map(l => l.material)));
-  if (noPrice.length) { prDialog(noPrice, 'PO', ven, 'Price missing'); $('#npMsg').innerHTML = '<span class="late-txt">' + esc(noPrice.join(', ')) + ': no approved price — the PO can be saved once the Super Admin approves it.</span>'; return; }
+  // items without an approved price are left out of this PO (they stay in the net requirement for a later PO)
+  if (noPrice.length) {
+    lines = lines.filter(l => num(l.rate) > 0);
+    if (!lines.length) { $('#npMsg').innerHTML = '<span class="late-txt">No item has an approved price yet — ask for the prices (Super Admin approves), then raise the PO.</span>'; return; }
+  }
+  PO_UI.skipped = noPrice;
   const brandNames = Store.all('customers').map(c => norm(c.name));
   const noBrand = lines.find(l => !l.brand || l.brand.split(',').some(b => !brandNames.includes(norm(b))));
   if (noBrand) { $('#npMsg').innerHTML = '<span class="late-txt">' + esc(noBrand.material) + ': select a Brand from the CDB list.</span>'; return; }
@@ -678,7 +683,7 @@ ACTIONS['po-save'] = async el => {
   if (exp < todayYmd()) { $('#npMsg').innerHTML = '<span class="late-txt">Expected delivery date ' + fmtD(exp) + ' is already past — enter the real delivery date.</span>'; return; }
   const vm = vendorBy(ven);
   if (!vm) { $('#npMsg').innerHTML = '<span class="late-txt">Vendor is not in the master — add it in Purchase → Vendors first (with GST/mobile).</span>'; return; }
-  if (!vm.mobile && !vm.email) { $('#npMsg').innerHTML = '<span class="late-txt">Add the vendor mobile or email in the vendor master to create a PO.</span>'; return; }
+  if (!vendorVerified(vm)) { vendorDialog(vm); $('#npMsg').innerHTML = '<span class="late-txt">' + esc(vm.name) + ': the email and mobile must be filled and checked (mail and WhatsApp reached) before a PO.</span>'; return; }
   const bad = lines.find(l => !matBy(l.material)); if (bad) { $('#npMsg').innerHTML = '<span class="late-txt">Material "' + esc(bad.material) + '" is not in the master — add it in Store → Materials first.</span>'; return; }
   // double-submit guard: same vendor + same lines within 60s
   const sig = norm(ven) + '|' + lines.map(l => l.material + ':' + l.qty).sort().join(',');
@@ -692,7 +697,7 @@ ACTIONS['po-save'] = async el => {
     ep.amended_by = ME.name; ep.amended_by_id = ME.id; ep.amend_by = ''; ep.amend_by_id = '';
     ep.approval = 'Pending';
     Store.put('purchase_orders', ep); audit('po.amended', ep.no, 'resubmitted for approval'); waSend('po_submitted', ep.id);
-    PO_UI.form = false; PO_UI.editId = null; flash(esc(ep.no) + ' updated and sent for approval.'); VIEWS.po.render(); return;
+    PO_UI.form = false; PO_UI.editId = null; flash(esc(ep.no) + ' updated and sent for approval.' + ((PO_UI.skipped || []).length ? ' Skipped (no approved price): ' + esc(PO_UI.skipped.join(', ')) + '.' : '')); PO_UI.skipped = []; VIEWS.po.render(); return;
   }
   const dup = Store.all('purchase_orders').find(p => p._sig === sig && (Date.now() - new Date(p.at)) < 60000);
   if (dup) { $('#npMsg').innerHTML = '<span class="late-txt">An identical PO ' + esc(dup.no) + ' was just created (double-submit guard).</span>'; return; }
@@ -709,7 +714,8 @@ ACTIONS['po-save'] = async el => {
     const mq = Store.put('mail_queue', { id: uid(), to, subject: 'MOQ over-order on ' + po.no + ' — ' + vm.name, body, ref: po.no, status: to ? 'queued' : 'no_recipient', name: 'Nexus 2.0', no_reply: true, at: nowIso(), by: ME.name }); if (to) mailSend(mq.id);
     mailNote = to ? ' MOQ alert queued for ' + esc(to) + '.' : ' <b>Set the MOQ alert email in Settings</b> — the alert is logged but has no recipient.';
   }
-  PO_UI.form = false; PO_UI.moq = {}; flash(esc(po.no) + ' saved — <b>approval pending</b>.' + mailNote); VIEWS.po.render();
+  const skipNote = (PO_UI.skipped || []).length ? ' Skipped (no approved price): ' + esc(PO_UI.skipped.join(', ')) + ' — they stay in the net requirement.' : ''; PO_UI.skipped = [];
+  PO_UI.form = false; PO_UI.moq = {}; flash(esc(po.no) + ' saved — <b>approval pending</b>.' + skipNote + mailNote); VIEWS.po.render();
 };
 /* ---- price revision of an approved PO: the old PO is cancelled, a new PO with the new rates goes to the CEO ---- */
 // after saving: if the cloud already has another PO with this number, take the next one
@@ -2263,15 +2269,17 @@ VIEWS.vendors = {
     masterView({
       col: 'vendors', mod: 'purchase', title: 'Vendors', view: VIEWS.vendors, sort: 'name', paste: true,
       rowCls: d => !String(d.gstin || '').trim() ? 'nogst' : '', rowFilter: d => !VND_UI.nogst || !String(d.gstin || '').trim(),
-      cols: [{ k: 'name', l: 'Vendor Name', ph: 'e.g. ABC Textiles' }, { k: 'address', l: 'Address' }, { k: 'gstin', l: 'GST No', w: 160, upper: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'state', l: 'State', w: 150, opts: () => [{ v: '', l: '' }].concat(stateNames().map(n => ({ v: n, l: n }))) }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: 'real_email', l: 'Real Email', w: 180, noPaste: true }, { k: 'real_mobile', l: 'Real Mobile', w: 120, noPaste: true }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
+      cols: [{ k: 'name', l: 'Vendor Name', ph: 'e.g. ABC Textiles' }, { k: 'address', l: 'Address' }, { k: 'gstin', l: 'GST No', w: 160, upper: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'state', l: 'State', w: 150, opts: () => [{ v: '', l: '' }].concat(stateNames().map(n => ({ v: n, l: n }))) }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: '_ver', l: 'Verified', noPaste: true, show: d => (d.email || d.mobile) ? 'Email' + venOkChip(venEmailOk(d)) + '<br>Mobile' + venOkChip(venMobileOk(d)) : '<span class="muted small">—</span>' }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
       emailKey: 'email',
       // the state comes from the GST No (first 2 digits)
-      normalize: (d, k) => { d.gstin = String(d.gstin || '').trim().toUpperCase(); const st = gstState(d.gstin); if (st && !gstinError(d.gstin) && k !== 'state') d.state = st; d.pan = gstPan(d.gstin); d.mobile = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.real_mobile = String(d.real_mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.real_email = String(d.real_email || '').trim().toLowerCase(); d.email = String(d.email || '').trim().toLowerCase(); },
-      validate: d => uniq('vendors', 'name', 'Vendor')(d) || gstinError(d.gstin) || (d.real_email ? emailSyntaxError(d.real_email) : '') || (d.real_mobile ? mobileError(String(d.real_mobile).replace(/\D/g, '')) : '') || (d.gstin && d.state && gstState(d.gstin) !== d.state ? 'State does not match the GST No (' + d.gstin.slice(0, 2) + ' = ' + gstState(d.gstin) + ').' : '') || mobileError(d.mobile) || emailSyntaxError(d.email),
+      normalize: (d, k) => { d.gstin = String(d.gstin || '').trim().toUpperCase(); const st = gstState(d.gstin); if (st && !gstinError(d.gstin) && k !== 'state') d.state = st; d.pan = gstPan(d.gstin); d.mobile = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.email = String(d.email || '').trim().toLowerCase(); },
+      validate: d => uniq('vendors', 'name', 'Vendor')(d) || gstinError(d.gstin) || (d.gstin && d.state && gstState(d.gstin) !== d.state ? 'State does not match the GST No (' + d.gstin.slice(0, 2) + ' = ' + gstState(d.gstin) + ').' : '') || mobileError(d.mobile) || emailSyntaxError(d.email),
       inUse: d => Store.all('purchase_orders').some(p => norm(p.vendor) === norm(d.name)) ? 'Vendor has POs — cannot delete.' : '',
       // one lookup per row: it fills the address and flags a cancelled GST, and never renames the
       // vendor by itself — POs, GRNs and BOMs carry the vendor's name, so a rename is the user's call
-      extra: d => d.gstin && !gstinError(d.gstin) && can('purchase', 'edit') ? '<button class="btn ghost sm" data-act="gst-fill" data-id="' + esc(d.id) + '" title="Fill the address from the GST No">GST</button> ' : ''
+      verifyContacts: true,
+      extra: d => (CLOUD && can('purchase', 'edit') && (d.email || d.mobile) && !(venEmailOk(d) && venMobileOk(d)) ? '<button class="btn sm" data-act="ven-verify" data-id="' + esc(d.id) + '" title="Send a mail and a WhatsApp to check them">Verify</button> ' : '') +
+        (d.gstin && !gstinError(d.gstin) && can('purchase', 'edit') ? '<button class="btn ghost sm" data-act="gst-fill" data-id="' + esc(d.id) + '" title="Fill the address from the GST No">GST</button> ' : '')
     });
     if (CLOUD && can('purchase', 'edit')) {
       const tb = $('#main .toolbar');
@@ -2433,4 +2441,14 @@ ACTIONS['rsv-save'] = el => {
   if (qty <= 0 || qty > openStockOf(code)) { $('#rsvMsg').innerHTML = '<span class="late-txt">Open stock is only ' + qtyFmt(openStockOf(code)) + '.</span>'; return; }
   Store.put('rsjw', { id: uid(), jc_no: jc, material: code, qty, by: ME.name, at: nowIso() });
   audit('stock.reserve', jc, code + ' × ' + qtyFmt(qty)); VIEWS.stock.rsv = null; flash(qtyFmt(qty) + ' ' + esc(code) + ' reserved for ' + esc(jc) + '.'); VIEWS.stock.render();
+};
+
+// vendor sheet: check the email and mobile of one vendor (a mail and a WhatsApp), the server marks them verified
+ACTIONS['ven-verify'] = async el => {
+  const v = Store.get('vendors', el.dataset.id); if (!v || !requirePerm('purchase', 'edit')) return;
+  if (!v.email || !v.mobile) { vendorDialog(v); return; }
+  emailBusy(true, 'Checking ' + v.name + ' — a mail to ' + v.email + ' and a WhatsApp to ' + v.mobile + ' (up to a minute)…');
+  const why = await venVerify(v, v.email, v.mobile, null); emailBusy(false);
+  if (why) flash(esc(v.name) + ' — ' + esc(why) + '. Correct the email / mobile and check again.', 'err'); else flash(esc(v.name) + ': email and mobile verified.');
+  VIEWS.vendors.render();
 };

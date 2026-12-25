@@ -145,6 +145,12 @@ Deno.serve(async (req) => {
       const now = new Date().toISOString();
       await db.from('nx_docs').upsert(emails.map((e) => ({ collection: 'mail_queue', id: 'vchk_' + crypto.randomUUID(), updated_at: now,
         data: { kind: 'verify', uid, to: e, subject, body, ref: 'email-check', status: res[e].ok ? 'sent' : 'failed', error: res[e].ok ? '' : res[e].reason, at: now, sent_at: res[e].ok ? now : '', by: me.email || '', name: company } })).map((r) => ({ ...r, data: { ...r.data, id: r.id } })));
+      // a vendor's email that passed is marked verified here, on the server (the browser cannot set it: a DB trigger keeps it)
+      const vid = String(b.vendor_id || '');
+      if (vid && emails.length === 1 && res[emails[0]]?.ok) {
+        const { data: vrow } = await db.from('nx_docs').select('data').eq('collection', 'vendors').eq('id', vid).maybeSingle();
+        if (vrow?.data) await db.from('nx_docs').update({ data: { ...vrow.data, email_ok: emails[0], email_ok_at: now }, updated_at: now }).eq('collection', 'vendors').eq('id', vid);
+      }
       return out({ ok: true, results: emails.map((e) => ({ email: e, ...res[e] })) });
     }
     // one queued mail (normal use, right after it is queued); a failed one only by Admin
