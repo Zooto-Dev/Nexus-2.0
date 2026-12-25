@@ -187,7 +187,7 @@ ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id)
 ACTIONS['pb-send'] = async el => {
   const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan()) return; el.disabled = true;
   const V = pbVoucher(b); if (V.why.length) { flash(esc(b.no + ': ' + V.why.join(', ')), 'err'); el.disabled = false; return; }
-  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 600)); await tallyPost(tallyVoucherXml(V)); }
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(tallyCfg().url) + ' — is TallyPrime open on this computer with the server on (port 9000)?', 'err'); return; }
   b.tally_at = nowIso(); b.tally_by = ME.name; b.tally_sends = (b.tally_sends || 0) + 1; Store.put('purchase_bills', b);
   audit('tally.pbill', b.no, b.vendor + ' · bill ' + b.bill_no + ' · ₹' + money(V.total) + (tallyCfg().edu ? ' · educational date ' + fmtD(V.date) : ''));

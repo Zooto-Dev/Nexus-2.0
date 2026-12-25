@@ -64,11 +64,10 @@ function tallyMastersXml(V) {
   const led = (name, parent, extra) => msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
   return tEnv('All Masters',
     units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
-    items.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS>' +
-      (x.hsn ? '<GSTAPPLICABLE>Applicable</GSTAPPLICABLE><HSNDETAILS.LIST><HSNCODE>' + tx(x.hsn) + '</HSNCODE></HSNDETAILS.LIST>' : '') + '</STOCKITEM>')).join('') +
+    items.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS></STOCKITEM>')).join('') +
     led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
       (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') + (V.v.address ? '<ADDRESS.LIST><ADDRESS>' + tx(String(V.v.address).slice(0, 200)) + '</ADDRESS></ADDRESS.LIST>' : '')) +
-    led(c.purchase, 'Purchase Accounts', '<GSTAPPLICABLE>Applicable</GSTAPPLICABLE><AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
+    led(c.purchase, 'Purchase Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +
     (V.inter ? led(c.igst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>')
       : led(c.cgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
@@ -97,7 +96,7 @@ async function tallyPost(xml) { await fetch(tallyCfg().url, { method: 'POST', mo
 async function tallySend(groupKey, quiet) {
   const parts = tallyGroups().find(ps => (ps[0].group || ps[0].id) === groupKey); if (!parts) return 'GRN not found';
   const V = tallyVoucher(parts); if (V.why.length) return V.g0.no + ': ' + V.why.join(', ');
-  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 600)); await tallyPost(tallyVoucherXml(V)); }
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); }
   catch (e) { return V.g0.no + ': Tally not reachable at ' + tallyCfg().url + ' — is TallyPrime open on this computer with the server on (port 9000)?'; }
   const at = nowIso();
   V.parts.forEach(g => { const x = Store.get('grns', g.id); if (!x) return; x.tally_at = at; x.tally_by = ME.name; x.tally_amt = V.total; x.tally_rid = V.rid; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('grns', x); });
@@ -192,7 +191,7 @@ ACTIONS['tl-test'] = async el => {
   const day = todayYmd().slice(0, 8) + '01';
   const V = { g0: { no: 'NEXUS-TEST-' + Date.now().toString().slice(-5), invoice: 'TEST-INV-1', invoice_date: day, date: day }, parts: [{ po_no: 'TEST' }], v: { name: 'Nexus Test Vendor', gstin: '', state: compState },
     venState: compState, compState, inter: false, lines, taxable, cgst: h, sgst: h, igst: 0, total: Math.round((taxable + 2 * h) * 100) / 100, date: day, why: [], rid: 'nexus-test-' + Date.now() };
-  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 600)); await tallyPost(tallyVoucherXml(V)); }
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(c.url) + ' — is TallyPrime open with the server on (port 9000)?', 'err'); return; }
   audit('tally.test', V.g0.no, 'test voucher ₹' + money(V.total));
   el.disabled = false; flash('Test voucher <b>' + esc(V.g0.no) + '</b> sent (₹' + money(V.total) + ', dated ' + fmtD(day) + '). In Tally open Day Book and go to ' + fmtD(day) + ' (Alt+F2 / F2 to change the date).');
