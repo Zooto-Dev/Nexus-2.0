@@ -16,7 +16,7 @@ function pbCalc(d) {
   const lines = (d.lines || []).filter(l => String(l.item || '').trim() && num(l.qty) > 0);
   lines.forEach(l => { l.amt = pbR2(num(l.qty) * num(l.rate)); l.tax = pbR2(l.amt * num(l.gst) / 100); });
   const taxable = pbR2(lines.reduce((s, l) => s + l.amt, 0)), tax = pbR2(lines.reduce((s, l) => s + l.tax, 0));
-  const cs = pbCompState(), vs = pbVenState(d); const inter = !!(cs && vs && norm(cs) !== norm(vs));
+  const cs = pbCompState(), vs = pbVenState(d); const inter = d.tax_type === 'IGST' ? true : d.tax_type === 'CGST+SGST' ? false : !!(cs && vs && norm(cs) !== norm(vs));
   const cgst = inter ? 0 : pbR2(tax / 2), sgst = inter ? 0 : pbR2(tax - pbR2(tax / 2)), igst = inter ? tax : 0;
   const freight = pbR2(d.freight); const calc = pbR2(taxable + tax + freight);
   const billTotal = num(d.total) > 0 ? pbR2(d.total) : calc; const round = pbR2(billTotal - calc);
@@ -65,7 +65,11 @@ async function pbAiRead(better) {
     const ven = (g && Store.all('vendors').find(v => pbGstin(v.gstin) === g)) || Store.all('vendors').find(v => norm(v.name) === norm(b.vendor_name || ''));
     Object.assign(d, { vendor: ven ? ven.name : String(b.vendor_name || ''), gstin: ven ? pbGstin(ven.gstin) || g : g, state: ven && ven.state ? ven.state : (g.length === 15 ? gstState(g) : ''), address: ven ? ven.address || '' : d.address || '',
       bill_no: String(b.bill_no || ''), bill_date: /^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') ? b.bill_date : d.bill_date, po_no: String(b.po_no || ''), freight: num(b.freight) || '', total: num(b.total) || '',
-      lines: (b.lines || []).map(l => { const mm = pbMatchItem(l.description, l.hsn); const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), matched: !!mm }; }) });
+      lines: (b.lines || []).map(l => { const mm = pbMatchItem(l.description, l.hsn); const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; }) });
+    const bt = { taxable: num(b.taxable), cgst: num(b.cgst), sgst: num(b.sgst), igst: num(b.igst) };
+    d.bill_tax = bt; d.tax_type = bt.igst > 0 ? 'IGST' : (bt.cgst > 0 || bt.sgst > 0) ? 'CGST+SGST' : '';
+    const tTax = bt.cgst + bt.sgst + bt.igst, tBase = bt.taxable || d.lines.reduce((t, l) => t + num(l.qty) * num(l.rate), 0);
+    if (tTax > 0 && tBase > 0) { const pct = [0, 0.25, 3, 5, 12, 18, 28].reduce((a, x) => Math.abs(x - tTax / tBase * 100) < Math.abs(a - tTax / tBase * 100) ? x : a, 0); d.lines.forEach(l => { if (!(num(l.gst) > 0) && !l.gst_read) l.gst = pct; }); }
     if (!d.lines.length) d.lines = [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }];
     flash('Bill read. Check every field before saving.' + (d.ai.unclear.length ? ' Not clear: ' + esc(d.ai.unclear.join(', ')) : ''));
   } catch (e) { flash(esc(e.message), 'err'); }
@@ -116,12 +120,14 @@ function pbFormHtml() {
     '<td class="k">Vendor GSTIN</td><td class="v">' + inp('gstin', ' style="text-transform:uppercase"') + '</td></tr>' +
     '<tr><td class="k">Bill No *</td><td class="v">' + inp('bill_no') + '</td><td class="k">Bill Date *</td><td class="v">' + inp('bill_date', ' type="date"') + '</td></tr>' +
     '<tr><td class="k">Vendor state</td><td class="v"><select data-pb="state"><option value=""></option>' + stateNames().map(n => '<option' + (n === pbVenState(d) ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select> <span class="small muted" id="pbStNote">' + pbStNote(k) + '</span></td>' +
-    '<td class="k">PO No on bill</td><td class="v">' + inp('po_no') + '</td></tr></table>';
-  h += '<div class="tbl-wrap" style="margin-top:10px"><table class="pb-lines nopage nofilter"><tr><th>Item (Tally stock item)</th><th>HSN</th><th class="num">Qty</th><th>UOM</th><th class="num">Rate ₹</th><th class="num">GST %</th><th class="num">Amount ₹</th><th></th></tr>' +
+    '<td class="k">PO No on bill</td><td class="v">' + inp('po_no') + '</td></tr>' +
+    '<tr><td class="k">GST type</td><td class="v"><select data-pb="tax_type">' + [['', 'Auto (by state)'], ['CGST+SGST', 'CGST + SGST'], ['IGST', 'IGST']].map(([v, l]) => '<option value="' + v + '"' + ((d.tax_type || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></td>' +
+    '<td class="k">GST on bill</td><td class="v" id="pbBillTax">' + pbBillTaxHtml(d, k) + '</td></tr></table>';
+  h += '<div class="tbl-wrap" style="margin-top:10px"><table class="pb-lines nopage nofilter"><tr><th>Item (Tally stock item)</th><th>HSN</th><th class="num">Qty</th><th>UOM</th><th class="num">Rate ₹</th><th class="num">GST %</th><th class="num">Amount ₹</th><th class="num">GST ₹</th><th></th></tr>' +
     (d.lines || []).map((l, i) => '<tr data-pbl="' + i + '"><td><input data-pl="item" list="pbMat" value="' + esc(l.item || '') + '" style="min-width:220px">' + (l.desc && l.desc !== l.item ? '<div class="small muted">on bill: ' + esc(l.desc) + '</div>' : '') + '</td>' +
       '<td><input data-pl="hsn" value="' + esc(l.hsn || '') + '" style="width:90px"></td><td><input data-pl="qty" type="number" step="any" class="right" value="' + esc(l.qty) + '" style="width:80px"></td>' +
       '<td><input data-pl="uom" value="' + esc(l.uom || '') + '" style="width:70px"></td><td><input data-pl="rate" type="number" step="any" class="right" value="' + esc(l.rate) + '" style="width:90px"></td>' +
-      '<td><input data-pl="gst" type="number" step="any" class="right" value="' + esc(l.gst) + '" style="width:60px"></td><td class="num" data-amt>' + money(pbR2(num(l.qty) * num(l.rate))) + '</td><td><button class="btn ghost sm" data-act="pb-line-del" data-i="' + i + '">✕</button></td></tr>').join('') +
+      '<td><input data-pl="gst" type="number" step="any" class="right" value="' + esc(l.gst) + '" style="width:60px"></td><td class="num" data-amt>' + money(pbR2(num(l.qty) * num(l.rate))) + '</td><td class="num" data-gamt>' + money(pbR2(pbR2(num(l.qty) * num(l.rate)) * num(l.gst) / 100)) + '</td><td><button class="btn ghost sm" data-act="pb-line-del" data-i="' + i + '">✕</button></td></tr>').join('') +
     '</table></div><datalist id="pbMat">' + Store.all('materials').map(m => '<option value="' + esc(m.name) + '">').join('') + '</datalist>' +
     '<button class="btn sm" data-act="pb-line-add" style="margin-top:6px">+ Line</button>';
   h += '<div class="pb-totwrap"><table class="jckv pb-tot"><tr><td class="k">Freight / other charges</td><td class="v">' + inp('freight', ' type="number" step="any" class="right" style="width:120px"') + '</td></tr>' +
@@ -129,6 +135,11 @@ function pbFormHtml() {
     '<div class="toolbar" style="margin-top:10px"><span id="pbMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-act="pb-cancel">Cancel</button><button class="btn primary" data-act="pb-save">Save bill</button></div></div></div>';
   return h;
 }
+const pbBillTaxHtml = (d, k) => { const b = d.bill_tax; if (!b || !(b.cgst || b.sgst || b.igst || b.taxable)) return '<span class="muted small">— (fill from bill to compare)</span>';
+  const mine = k.inter ? 'IGST ' + money(k.igst) : 'CGST ' + money(k.cgst) + ' + SGST ' + money(k.sgst);
+  const theirs = [b.taxable ? 'Taxable ' + money(b.taxable) : '', b.cgst ? 'CGST ' + money(b.cgst) : '', b.sgst ? 'SGST ' + money(b.sgst) : '', b.igst ? 'IGST ' + money(b.igst) : ''].filter(Boolean).join(' · ');
+  const off = Math.abs((b.cgst + b.sgst + b.igst) - k.tax) > 1 || (b.igst > 0) !== k.inter && (b.cgst + b.sgst + b.igst) > 0;
+  return '<b>' + theirs + '</b>' + (off ? '<div class="small late-txt">Nexus works out ' + mine + ' — does not match the bill; check GST % / GST type</div>' : '<div class="small ok-txt">matches: ' + mine + '</div>'); };
 const pbVenNote = d => d.vendor && !vendorBy(d.vendor) ? ' <span class="small pend-txt">not in Vendors — Tally gets a new ledger with this name</span>' : '';
 const pbStNote = k => k.vs && k.cs ? (k.inter ? 'other state → IGST' : 'same state → CGST + SGST') : '';
 const pbTotHtml = k => '<table class="jckv pb-tot"><tr><td class="k">Taxable</td><td class="v num">' + money(k.taxable) + '</td></tr>' +
@@ -141,8 +152,8 @@ function pbBind() {
   const keep = () => { $$('[data-pb]', m).forEach(i => { d[i.dataset.pb] = i.value; }); $$('tr[data-pbl]', m).forEach(tr => { const l = d.lines[+tr.dataset.pbl]; if (!l) return; $$('[data-pl]', tr).forEach(i => { l[i.dataset.pl] = i.value; }); }); };
   PB_UI.keep = keep;
   const refresh = () => { keep(); const k = pbCalc(d);
-    $$('tr[data-pbl]', m).forEach(tr => { const l = d.lines[+tr.dataset.pbl]; const c = $('[data-amt]', tr); if (l && c) c.textContent = money(pbR2(num(l.qty) * num(l.rate))); });
-    const t = $('#pbTot', m); if (t) t.innerHTML = pbTotHtml(k); const sn = $('#pbStNote', m); if (sn) sn.textContent = pbStNote(k); const vn = $('#pbVenNote', m); if (vn) vn.innerHTML = pbVenNote(d); };
+    $$('tr[data-pbl]', m).forEach(tr => { const l = d.lines[+tr.dataset.pbl]; const c = $('[data-amt]', tr); if (l && c) c.textContent = money(pbR2(num(l.qty) * num(l.rate))); const g = $('[data-gamt]', tr); if (l && g) g.textContent = money(pbR2(pbR2(num(l.qty) * num(l.rate)) * num(l.gst) / 100)); });
+    const t = $('#pbTot', m); if (t) t.innerHTML = pbTotHtml(k); const bt = $('#pbBillTax', m); if (bt) bt.innerHTML = pbBillTaxHtml(d, k); const sn = $('#pbStNote', m); if (sn) sn.textContent = pbStNote(k); const vn = $('#pbVenNote', m); if (vn) vn.innerHTML = pbVenNote(d); };
   const setVal = (sel, v, root) => { const i = $(sel, root || m); if (i) i.value = v == null ? '' : v; };
   m.addEventListener('input', ev => { if (ev.target.dataset.pb || ev.target.dataset.pl) refresh(); });
   m.addEventListener('change', ev => {
@@ -179,7 +190,7 @@ ACTIONS['pb-save'] = () => {
   const rec = Object.assign(isNew ? { id: uid(), no: nextNo('purchase_bills', 'PB'), at: nowIso(), by: ME.name } : Store.get('purchase_bills', d.id) || {}, {
     vendor: d.vendor, gstin: d.gstin, state: pbVenState(d), address: d.address || '', bill_no: d.bill_no, bill_date: d.bill_date, po_no: String(d.po_no || '').trim(), freight: num(d.freight), total: pbR2(d.total),
     lines: k.lines.map(l => ({ item: String(l.item).trim(), desc: l.desc || '', hsn: String(l.hsn || '').trim(), qty: num(l.qty), uom: String(l.uom || 'NOS').trim().toUpperCase(), rate: num(l.rate), gst: num(l.gst) })),
-    taxable: k.taxable, tax: k.tax, file: d.file || '', ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
+    taxable: k.taxable, tax: k.tax, tax_type: d.tax_type || '', bill_tax: d.bill_tax || null, file: d.file || '', ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
   Store.put('purchase_bills', rec); audit(isNew ? 'pbill.create' : 'pbill.edit', rec.no, rec.vendor + ' · bill ' + rec.bill_no + ' · ₹' + money(rec.total) + (d.ai ? ' · AI read' : ''));
   PB_UI.d = null; flash(esc(rec.no) + ' saved.' + (tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
 };
