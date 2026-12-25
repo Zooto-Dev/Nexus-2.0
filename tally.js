@@ -208,7 +208,7 @@ VIEWS.tally = {
       (isSuperAdmin() ? '<button class="btn" data-act="tl-cfg">⚙ Settings</button>' : '') + '</div>';
     h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b>' + (c.company ? ' · company <b>' + esc(c.company) + '</b>' : ' · the company open in Tally') +
       ' · Haryana vendor: ' + esc(tLeds(false).purchase) + ' + ' + esc(tLeds(false).cgst) + ' / ' + esc(tLeds(false).sgst) + ' · other state: ' + esc(tLeds(true).purchase) + ' + ' + esc(tLeds(true).igst) + (c.edu ? ' · <span class="late-txt">Educational mode: voucher dated the 1st of the month</span>' : '') +
-      ' · ' + tallyMastLine() + (c.auto ? ' · Auto-send on GRN: ON' : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
+      ' · ' + tallyMastLine() + (typeof tallyAutoLine === 'function' ? '<br>' + tallyAutoLine() : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
     h += '<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>Invoice</th><th>Invoice Date</th><th>PO</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>Tally</th><th></th></tr>' +
       (G.length ? G.map(x => { const V = x.V; const k = x.g0.group || x.g0.id; const s = x.ps.find(g => g.tally_at);
         return '<tr><td><b>' + esc(x.g0.no) + '</b></td><td class="nowrap">' + fmtD(x.g0.date) + '</td><td>' + esc(x.g0.vendor) + '</td><td>' + esc(x.g0.invoice || '') + '</td><td class="nowrap">' + (x.g0.invoice_date ? fmtD(x.g0.invoice_date) : '') + '</td>' +
@@ -245,7 +245,7 @@ ACTIONS['tl-cfg'] = () => {
     { k: 'freight', l: 'Freight ledger (purchase bills)', value: c.freight, req: true },
     { k: 'round', l: 'Round-off ledger (purchase bills)', value: c.round, req: true },
     { k: 'edu', l: 'Educational mode (test Tally: date = 1st of month)', type: 'select', options: ['No', 'Yes'], value: c.edu ? 'Yes' : 'No' },
-    { k: 'auto', l: 'Send automatically when a GRN is final (on the Tally computer)', type: 'select', options: ['No', 'Yes'], value: c.auto ? 'Yes' : 'No' }
+    { k: 'auto', l: 'Auto-sync: send purchase bills and final GRNs to Tally by themselves (on the Tally computer, every 2 min)', type: 'select', options: ['No', 'Yes'], value: c.auto ? 'Yes' : 'No' }
   ], 'Save', v => {
     if (!/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(String(v.url).trim())) { flash('Tally address must look like http://localhost:9000', 'err'); return false; }
     const s = settings(); s.tally = { url: String(v.url).trim().replace(/\/$/, ''), company: String(v.company || '').trim(), purchase_local: v.purchase_local.trim(), purchase_central: v.purchase_central.trim(), cgst: v.cgst.trim(), sgst: v.sgst.trim(), igst: v.igst.trim(), party_group: v.party_group.trim(), freight: v.freight.trim(), round: v.round.trim(), edu: v.edu === 'Yes', auto: v.auto === 'Yes' };

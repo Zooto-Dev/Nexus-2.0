@@ -96,7 +96,7 @@ VIEWS.pbills = {
       '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="pbPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
       (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button><button class="btn" data-act="pb-g2b" title="GSTR-2B / 2A Excel: GSTIN of supplier, Trade/Legal name, Invoice number, … Taxable Value, Integrated / Central / State Tax">⬆ GSTR-2B Excel</button><button class="btn primary" data-act="pb-new">+ Upload bill</button>' : '') +
       (ed && pc && pend ? '<button class="btn primary" data-act="pb-send-all">Send all to Tally (' + pend + ')</button>' : '') + '</div>';
-    { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '<br>' + tallyMastLine() + '</div>'; }
+    { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '<br>' + tallyMastLine() + '<br>' + tallyAutoLine() + '</div>'; }
     h += '<div class="tbl-wrap"><table><tr><th>Bill No</th><th>Bill Date</th><th>Vendor</th><th>GSTIN</th><th>Entered</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>File</th><th>Tally</th><th></th></tr>' +
       (rows.length ? rows.map(b => { const k = pbCalc(b); const V = pbVoucher(b);
         return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
@@ -206,7 +206,8 @@ ACTIONS['pb-save'] = () => {
     lines: k.lines.map(l => ({ item: String(l.item).trim(), desc: l.desc || '', hsn: String(l.hsn || '').trim(), qty: num(l.qty), uom: String(l.uom || 'NOS').trim().toUpperCase(), rate: num(l.rate), gst: num(l.gst) })),
     taxable: k.taxable, tax: k.tax, tax_type: d.tax_type || '', bill_tax: d.bill_tax || null, file: d.file || '', ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
   Store.put('purchase_bills', rec); audit(isNew ? 'pbill.create' : 'pbill.edit', rec.no, rec.vendor + ' · bill ' + rec.bill_no + ' · ₹' + money(rec.total) + (d.ai ? ' · AI read' : ''));
-  PB_UI.d = null; flash('Bill ' + esc(rec.bill_no) + ' saved.' + (tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
+  PB_UI.d = null; flash('Bill ' + esc(rec.bill_no) + ' saved.' + (tallyCfg().auto ? ' It goes to Tally by itself (auto-sync).' : tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
+  if (tallyCfg().auto && tallyPc()) setTimeout(() => tallyAutoRun().catch(e => console.error(e)), 1500);
 };
 ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; b.cancelled = true; b.cancelled_by = ME.name; b.cancelled_at = nowIso(); Store.put('purchase_bills', b); audit('pbill.cancel', b.no, b.vendor + ' · bill ' + b.bill_no); VIEWS.pbills.render(); };
 ACTIONS['pb-send'] = async el => {
@@ -308,3 +309,36 @@ ACTIONS['pb-send-all'] = async el => {
   audit('tally.pbill_all', 'Purchase Bills', ok + ' sent' + (bad.length ? ', stopped: ' + bad.join('; ') : ''));
   flash(ok + ' bill(s) sent to Tally.' + (bad.length ? ' ' + esc(bad.join('; ')) : ' Check them in Tally › Day Book.'), bad.length ? 'err' : ''); VIEWS.pbills.render();
 };
+
+/* ---------- Auto-sync: on the computer that runs Tally (ticked) with Auto on, Nexus sends by itself, every 2 minutes,
+   every purchase bill and final GRN not yet in Tally — whoever entered it, from any computer or phone.
+   Only one tab on that computer does it (a lock in this browser), so nothing is sent twice. ---------- */
+async function pbSendOne(b) {
+  const V = pbVoucher(b); if (V.why.length) return b.bill_no + ': ' + V.why.join(', ');
+  await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V));
+  const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); }
+  audit('tally.pbill', b.bill_no, b.vendor + ' · ₹' + money(V.total) + ' · auto-sync');
+  return '';
+}
+const TL_AUTO = { busy: false, last: '', lastErr: '' };
+async function tallyAutoRun() {
+  if (TL_AUTO.busy || typeof ME === 'undefined' || !ME || !tallyPc() || !tallyCfg().auto) return;
+  const lockKey = 'nx_tally_lock'; const now = Date.now();
+  try { const l = JSON.parse(localStorage.getItem(lockKey) || 'null'); if (l && l.t > now - 90000 && l.id !== TL_AUTO.id) return; localStorage.setItem(lockKey, JSON.stringify({ id: TL_AUTO.id, t: now })); } catch (e) { }
+  TL_AUTO.busy = true; let sent = 0; const bad = [];
+  try {
+    for (const b of pbAll().filter(x => !x.tally_at && !pbVoucher(x).why.length)) {
+      try { const e = await pbSendOne(b); if (e) bad.push(e); else sent++; } catch (e) { TL_AUTO.lastErr = 'Tally not reachable — is TallyPrime open?'; break; }
+      await new Promise(r => setTimeout(r, 400));
+    }
+    if (!TL_AUTO.lastErr || sent) for (const ps of tallyGroups().filter(ps => !ps.some(g => g.tally_at) && !tallyVoucher(ps).why.length)) {
+      const e = await tallySend(ps[0].group || ps[0].id, true); if (e) { if (/not reachable/i.test(e)) { TL_AUTO.lastErr = e; break; } bad.push(e); } else sent++;
+      await new Promise(r => setTimeout(r, 400));
+    }
+    if (sent) { TL_AUTO.lastErr = ''; flash('Tally auto-sync: ' + sent + ' entr' + (sent > 1 ? 'ies' : 'y') + ' sent to Tally.'); if (['pbills', 'tally'].includes(curView().v)) route(); }
+  } finally { TL_AUTO.busy = false; TL_AUTO.last = nowIso(); }
+}
+TL_AUTO.id = Math.random().toString(36).slice(2);
+setInterval(() => { tallyAutoRun().catch(e => console.error(e)); }, 120000);
+setTimeout(() => { tallyAutoRun().catch(e => console.error(e)); }, 15000);
+const tallyAutoLine = () => tallyCfg().auto ? (tallyPc() ? '<span class="ok-txt">Auto-sync ON on this computer — pending entries go to Tally every 2 minutes' + (TL_AUTO.last ? ' (last check ' + fmtDT(TL_AUTO.last) + ')' : '') + '</span>' + (TL_AUTO.lastErr ? ' <span class="late-txt">' + esc(TL_AUTO.lastErr) + '</span>' : '') : 'Auto-sync is ON — it runs on the computer where "This computer has Tally" is ticked') : 'Auto-sync OFF (⚙ Settings › Send automatically)';
