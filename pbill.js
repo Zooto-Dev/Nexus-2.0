@@ -213,7 +213,7 @@ ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id)
 ACTIONS['pb-send'] = async el => {
   const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan()) return; el.disabled = true;
   const V = pbVoucher(b); if (V.why.length) { flash(esc(b.no + ': ' + V.why.join(', ')), 'err'); el.disabled = false; return; }
-  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); }
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(tallyCfg().url) + ' — is TallyPrime open on this computer with the server on (port 9000)?', 'err'); return; }
   b.tally_at = nowIso(); b.tally_by = ME.name; b.tally_sends = (b.tally_sends || 0) + 1; Store.put('purchase_bills', b);
   audit('tally.pbill', b.no, b.vendor + ' · bill ' + b.bill_no + ' · ₹' + money(V.total) + (tallyCfg().edu ? ' · educational date ' + fmtD(V.date) : ''));
@@ -301,7 +301,7 @@ ACTIONS['pb-send-all'] = async el => {
   const todo = pbAll().filter(b => !b.tally_at && !pbVoucher(b).why.length); let ok = 0; const bad = [];
   for (const b of todo) {
     const V = pbVoucher(b);
-    try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); }
+    try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
     catch (e) { bad.push(b.bill_no + ': Tally not reachable'); break; }
     const x = Store.get('purchase_bills', b.id); x.tally_at = nowIso(); x.tally_by = ME.name; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); ok++;
     await new Promise(r => setTimeout(r, 400));
@@ -315,7 +315,7 @@ ACTIONS['pb-send-all'] = async el => {
    Only one tab on that computer does it (a lock in this browser), so nothing is sent twice. ---------- */
 async function pbSendOne(b) {
   const V = pbVoucher(b); if (V.why.length) return b.bill_no + ': ' + V.why.join(', ');
-  await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V));
+  await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V);
   const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); }
   audit('tally.pbill', b.bill_no, b.vendor + ' · ₹' + money(V.total) + ' · auto-sync');
   return '';

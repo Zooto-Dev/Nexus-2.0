@@ -163,10 +163,20 @@ function tallyVoucherXml(V) {
 }
 // posts to Tally; the answer cannot be read by a web page, so success means "Tally took the request"
 async function tallyPost(xml) { await fetch(tallyCfg().url, { method: 'POST', mode: 'no-cors', body: xml }); }
+// a vendor ledger / item Nexus has just made in Tally joins the known masters (with its GSTIN), so the next bill of that
+// vendor — even spelt differently — uses it and never makes a second one
+function tallyRemember(V) {
+  try {
+    const m = Store.get('tally_masters', 'main') || { id: 'main', ledgers: [], items: [], units: [] }; let ch = false;
+    if (V.partyNew && V.v && V.v.name && !(m.ledgers || []).some(x => tKey(x.n) === tKey(V.v.name) || (V.v.gstin && x.g === V.v.gstin))) { m.ledgers = (m.ledgers || []).concat([{ n: V.v.name, p: tallyCfg().party_group, g: V.v.gstin || '', by_nexus: true }]); ch = true; }
+    (V.lines || []).filter(x => x.itemNew && !(m.items || []).some(y => tKey(y.n) === tKey(x.name))).forEach(x => { m.items = (m.items || []).concat([{ n: x.name, u: x.unit, by_nexus: true }]); ch = true; });
+    if (ch) Store.put('tally_masters', m);
+  } catch (e) { console.error(e); }
+}
 async function tallySend(groupKey, quiet) {
   const parts = tallyGroups().find(ps => (ps[0].group || ps[0].id) === groupKey); if (!parts) return 'GRN not found';
   const V = tallyVoucher(parts); if (V.why.length) return V.g0.no + ': ' + V.why.join(', ');
-  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); }
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { return V.g0.no + ': Tally not reachable at ' + tallyCfg().url + ' — is TallyPrime open on this computer with the server on (port 9000)?'; }
   const at = nowIso();
   V.parts.forEach(g => { const x = Store.get('grns', g.id); if (!x) return; x.tally_at = at; x.tally_by = ME.name; x.tally_amt = V.total; x.tally_rid = V.rid; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('grns', x); });
@@ -263,7 +273,7 @@ ACTIONS['tl-test'] = async el => {
   const day = todayYmd().slice(0, 8) + '01';
   const V = { g0: { no: 'NEXUS-TEST-' + Date.now().toString().slice(-5), invoice: 'TEST-INV-1', invoice_date: day, date: day }, parts: [{ po_no: 'TEST' }], v: { name: 'Nexus Test Vendor', gstin: '', state: compState },
     venState: compState, compState, inter: false, lines, taxable, cgst: h, sgst: h, igst: 0, total: Math.round((taxable + 2 * h) * 100) / 100, date: day, why: [], rid: 'nexus-test-' + Date.now() };
-  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); }
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(c.url) + ' — is TallyPrime open with the server on (port 9000)?', 'err'); return; }
   audit('tally.test', V.g0.no, 'test voucher ₹' + money(V.total));
   el.disabled = false; flash('Test voucher <b>' + esc(V.g0.no) + '</b> sent (₹' + money(V.total) + ', dated ' + fmtD(day) + '). In Tally open Day Book and go to ' + fmtD(day) + ' (Alt+F2 / F2 to change the date).');
