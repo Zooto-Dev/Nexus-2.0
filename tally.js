@@ -6,7 +6,7 @@
    are sent first with ACTION="Create": an existing master is never altered. A file download is the fallback
    (Tally: Import › Masters, then Import › Transactions). */
 'use strict';
-const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase: 'Purchase', cgst: 'Input CGST', sgst: 'Input SGST', igst: 'Input IGST', party_group: 'Sundry Creditors', freight: 'Freight Inward', round: 'Round Off' };
+const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase_local: 'PURCHASE LOCAL', purchase_central: 'PURCHASE CENTRAL', cgst: 'CGST INPUT', sgst: 'SGST INPUT', igst: 'IGST INPUT', party_group: 'Sundry Creditors', freight: 'Freight Inward', round: 'Round Off' };
 const tallyCfg = () => Object.assign({}, TALLY_DEF, settings().tally || {});
 const tallyPc = v => { try { if (v === undefined) return localStorage.getItem('nx_tally_pc') === '1'; localStorage.setItem('nx_tally_pc', v ? '1' : '0'); } catch (e) { } return false; };
 const TL_UI = { st: 'pending', q: '' };
@@ -69,6 +69,14 @@ function tallyLedgerFor(name, gstin) {
   return (g && L.find(x => x.g && x.g.toUpperCase() === g)) || L.find(x => tKey(x.n) === tKey(name)) || null;
 }
 const tallyItemFor = name => (tMast().items || []).find(x => tKey(x.n) === tKey(name)) || null;
+// vendor in the company's own state (Haryana) → PURCHASE LOCAL with CGST + SGST input; any other state → PURCHASE CENTRAL with IGST input.
+// The names follow Settings; when the Tally masters are loaded and a name is not found there, the Tally ledger that looks like it is used.
+function tLeds(inter) {
+  const c = tallyCfg(); const L = tMast().ledgers || [];
+  const pick = (want, re) => { if (!L.length || L.some(x => tKey(x.n) === tKey(want))) return want; const m = L.find(x => re.every(r => r.test(String(x.n).toLowerCase()))); return m ? m.n : want; };
+  return { purchase: inter ? pick(c.purchase_central, [/purchase/, /central|inter/]) : pick(c.purchase_local, [/purchase/, /local|intra/]),
+    cgst: pick(c.cgst, [/cgst/, /input/]), sgst: pick(c.sgst, [/sgst/, /input/]), igst: pick(c.igst, [/igst/, /input/]) };
+}
 const tallyHasLedger = name => (tMast().ledgers || []).some(x => tKey(x.n) === tKey(name));
 // names as Tally knows them; what Tally does not have yet is marked to be created
 function tallyResolve(V) {
@@ -79,7 +87,7 @@ function tallyResolve(V) {
 }
 function tallyMastersXml(V) {
   tallyResolve(V);
-  const c = tallyCfg(); const msg = x => '<TALLYMESSAGE xmlns:UDF="TallyUDF">' + x + '</TALLYMESSAGE>';
+  const c = Object.assign(tallyCfg(), tLeds(V.inter)); const msg = x => '<TALLYMESSAGE xmlns:UDF="TallyUDF">' + x + '</TALLYMESSAGE>';
   const newItems = Array.from(new Map(V.lines.filter(x => x.itemNew).map(x => [x.name, x])).values());
   const units = Array.from(new Set(newItems.map(x => x.unit))).filter(u => !(tMast().units || []).some(k => tKey(k) === tKey(u)));
   const led = (name, parent, extra) => tallyHasLedger(name) ? '' : msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
@@ -129,7 +137,7 @@ ACTIONS['tl-mast'] = () => {
 const tallyMastLine = () => { const m = tMast(); return m.at ? 'Tally masters: ' + (m.ledgers || []).length + ' ledgers, ' + (m.items || []).length + ' items (loaded ' + fmtDT(m.at) + ')' : '<span class="late-txt">Tally masters not loaded — upload them once so vendors and items already in Tally are not made again</span>'; };
 function tallyVoucherXml(V) {
   tallyResolve(V);
-  const c = tallyCfg(); const g0 = V.g0;
+  const c = Object.assign(tallyCfg(), tLeds(V.inter)); const g0 = V.g0;
   const pos = (n, l, amt, party) => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(l) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (party ? 'No' : 'Yes') + '</ISDEEMEDPOSITIVE>' + (party ? '<ISPARTYLEDGER>Yes</ISPARTYLEDGER>' : '') +
     '<AMOUNT>' + (party ? tAmt(amt) : '-' + tAmt(amt)) + '</AMOUNT>' + (party ? '<BILLALLOCATIONS.LIST><NAME>' + tx(g0.invoice || g0.no) + '</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>' + tAmt(amt) + '</AMOUNT></BILLALLOCATIONS.LIST>' : '') + '</LEDGERENTRIES.LIST>';
   const inv = V.lines.map(x => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + tx(x.name) + '</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>' +
@@ -199,7 +207,7 @@ VIEWS.tally = {
       (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button>' : '') +
       (isSuperAdmin() ? '<button class="btn" data-act="tl-cfg">⚙ Settings</button>' : '') + '</div>';
     h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b>' + (c.company ? ' · company <b>' + esc(c.company) + '</b>' : ' · the company open in Tally') +
-      ' · ledgers: ' + esc(c.purchase) + ', ' + esc(c.cgst) + ' / ' + esc(c.sgst) + ' / ' + esc(c.igst) + (c.edu ? ' · <span class="late-txt">Educational mode: voucher dated the 1st of the month</span>' : '') +
+      ' · Haryana vendor: ' + esc(tLeds(false).purchase) + ' + ' + esc(tLeds(false).cgst) + ' / ' + esc(tLeds(false).sgst) + ' · other state: ' + esc(tLeds(true).purchase) + ' + ' + esc(tLeds(true).igst) + (c.edu ? ' · <span class="late-txt">Educational mode: voucher dated the 1st of the month</span>' : '') +
       ' · ' + tallyMastLine() + (c.auto ? ' · Auto-send on GRN: ON' : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
     h += '<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>Invoice</th><th>Invoice Date</th><th>PO</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>Tally</th><th></th></tr>' +
       (G.length ? G.map(x => { const V = x.V; const k = x.g0.group || x.g0.id; const s = x.ps.find(g => g.tally_at);
@@ -228,7 +236,8 @@ ACTIONS['tl-cfg'] = () => {
   formDialog('Tally settings', [
     { k: 'url', l: 'Tally address', value: c.url, req: true },
     { k: 'company', l: 'Company name in Tally (blank = the one open)', value: c.company },
-    { k: 'purchase', l: 'Purchase ledger', value: c.purchase, req: true },
+    { k: 'purchase_local', l: 'Purchase ledger — vendor in our state (local)', value: c.purchase_local, req: true },
+    { k: 'purchase_central', l: 'Purchase ledger — vendor in another state (central)', value: c.purchase_central, req: true },
     { k: 'cgst', l: 'Input CGST ledger', value: c.cgst, req: true },
     { k: 'sgst', l: 'Input SGST ledger', value: c.sgst, req: true },
     { k: 'igst', l: 'Input IGST ledger', value: c.igst, req: true },
@@ -239,7 +248,7 @@ ACTIONS['tl-cfg'] = () => {
     { k: 'auto', l: 'Send automatically when a GRN is final (on the Tally computer)', type: 'select', options: ['No', 'Yes'], value: c.auto ? 'Yes' : 'No' }
   ], 'Save', v => {
     if (!/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(String(v.url).trim())) { flash('Tally address must look like http://localhost:9000', 'err'); return false; }
-    const s = settings(); s.tally = { url: String(v.url).trim().replace(/\/$/, ''), company: String(v.company || '').trim(), purchase: v.purchase.trim(), cgst: v.cgst.trim(), sgst: v.sgst.trim(), igst: v.igst.trim(), party_group: v.party_group.trim(), freight: v.freight.trim(), round: v.round.trim(), edu: v.edu === 'Yes', auto: v.auto === 'Yes' };
+    const s = settings(); s.tally = { url: String(v.url).trim().replace(/\/$/, ''), company: String(v.company || '').trim(), purchase_local: v.purchase_local.trim(), purchase_central: v.purchase_central.trim(), cgst: v.cgst.trim(), sgst: v.sgst.trim(), igst: v.igst.trim(), party_group: v.party_group.trim(), freight: v.freight.trim(), round: v.round.trim(), edu: v.edu === 'Yes', auto: v.auto === 'Yes' };
     Store.setSettings(s); audit('tally.settings', 'Tally', JSON.stringify(s.tally)); flash('Tally settings saved.'); VIEWS.tally.render();
   });
 };
