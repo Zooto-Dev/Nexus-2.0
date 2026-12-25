@@ -1596,7 +1596,8 @@ How to:
 3. Check every field. Item = the Tally stock item name (pick a Nexus item from the list, or keep the bill's name). Vendor state decides IGST (other state) or CGST + SGST (same state as the company GSTIN).
 4. Total as on bill must match lines + GST + freight within ₹5 (the difference goes to Round Off). Save bill.
 5. On the Tally computer (tick "This computer has Tally"): Send to Tally. Or XML → two files for Tally Import (Masters, then Transactions).
-Values & status: PB-number; Pending / Sent (time, who). Ledgers from Tally Sync ⚙ Settings: Purchase, Input CGST / SGST / IGST, Freight Inward, Round Off; new vendor ledgers under Sundry Creditors.
+Values & status: the vendor's invoice number is the bill's number in Nexus and the voucher number in Tally; Pending / Sent (time, who).
+Tally masters (no duplicates): ⬆ Tally masters (Purchase Bills or Tally Sync) takes Tally › E: Export › Masters › All Masters (XML). Then a vendor is matched to its Tally ledger by GSTIN (or a near-same name, e.g. Ltd = Limited) and items by name; the Tally name is used and nothing existing is created again. The form shows "Tally: existing ledger …" or "new ledger will be made". Load the file again after adding masters in Tally. Ledgers from Tally Sync ⚙ Settings: Purchase, Input CGST / SGST / IGST, Freight Inward, Round Off; new vendor ledgers under Sundry Creditors.
 Effects: Missing masters are created in Tally first (never altered). A bill whose invoice already has a GRN cannot be saved here (send that GRN from Tally Sync); a GRN whose bill was sent from here shows the reason in Tally Sync and cannot be sent again — no double entry.
 Problems & fixes:
 - "lines do not match the bill total" -> a qty / rate / GST % read wrong -> correct the line or the total.

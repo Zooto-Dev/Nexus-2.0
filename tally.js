@@ -57,22 +57,75 @@ function tallyVoucher(parts) {
 const tEnv = (report, body) => '<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>' + report + '</REPORTNAME>' +
   (tallyCfg().company ? '<STATICVARIABLES><SVCURRENTCOMPANY>' + tx(tallyCfg().company) + '</SVCURRENTCOMPANY></STATICVARIABLES>' : '') +
   '</REQUESTDESC><REQUESTDATA>' + body + '</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
+/* ---- what Tally already has (from the masters file Accounts uploads once): an existing ledger / item is used
+   by its Tally name and never sent again, so no duplicate is made even when Nexus spells it differently ---- */
+const tMast = () => Store.get('tally_masters', 'main') || { ledgers: [], items: [], units: [] };
+const tKey = s => String(s || '').toLowerCase().replace(/\bm\/s\.?\s*/g, '').replace(/\bprivate\b/g, 'pvt').replace(/\blimited\b/g, 'ltd').replace(/\bcompany\b/g, 'co').replace(/[^a-z0-9]+/g, '');
+function tallyLedgerFor(name, gstin) {
+  const L = tMast().ledgers || []; const g = String(gstin || '').toUpperCase();
+  return (g && L.find(x => x.g && x.g.toUpperCase() === g)) || L.find(x => tKey(x.n) === tKey(name)) || null;
+}
+const tallyItemFor = name => (tMast().items || []).find(x => tKey(x.n) === tKey(name)) || null;
+const tallyHasLedger = name => (tMast().ledgers || []).some(x => tKey(x.n) === tKey(name));
+// names as Tally knows them; what Tally does not have yet is marked to be created
+function tallyResolve(V) {
+  if (V._res) return V; V._res = true;
+  const led = tallyLedgerFor(V.v.name, V.v.gstin); V.partyNew = !led; V.nexusParty = V.v.name; if (led) V.v = Object.assign({}, V.v, { name: led.n });
+  V.lines.forEach(x => { const it = tallyItemFor(x.name); x.itemNew = !it; if (it) { x.name = it.n; if (it.u) x.unit = it.u; } });
+  return V;
+}
 function tallyMastersXml(V) {
+  tallyResolve(V);
   const c = tallyCfg(); const msg = x => '<TALLYMESSAGE xmlns:UDF="TallyUDF">' + x + '</TALLYMESSAGE>';
-  const units = Array.from(new Set(V.lines.map(x => x.unit)));
-  const items = Array.from(new Map(V.lines.map(x => [x.name, x])).values());
-  const led = (name, parent, extra) => msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
+  const newItems = Array.from(new Map(V.lines.filter(x => x.itemNew).map(x => [x.name, x])).values());
+  const units = Array.from(new Set(newItems.map(x => x.unit))).filter(u => !(tMast().units || []).some(k => tKey(k) === tKey(u)));
+  const led = (name, parent, extra) => tallyHasLedger(name) ? '' : msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
   return tEnv('All Masters',
     units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
-    items.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS></STOCKITEM>')).join('') +
-    led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
-      (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') + (V.v.address ? '<ADDRESS.LIST><ADDRESS>' + tx(String(V.v.address).slice(0, 200)) + '</ADDRESS></ADDRESS.LIST>' : '')) +
+    newItems.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS></STOCKITEM>')).join('') +
+    (V.partyNew ? led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
+      (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') + (V.v.address ? '<ADDRESS.LIST><ADDRESS>' + tx(String(V.v.address).slice(0, 200)) + '</ADDRESS></ADDRESS.LIST>' : '')) : '') +
     led(c.purchase, 'Purchase Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +
     (V.inter ? led(c.igst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>')
       : led(c.cgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
 }
+// Tally › Export › Masters (All Masters, XML): ledgers with group and GSTIN, stock items with unit, units
+async function tallyReadMasters(files) {
+  const led = new Map(), items = new Map(), units = new Set(); let n = 0;
+  for (const f of files) {
+    const buf = new Uint8Array(await f.arrayBuffer());
+    const enc = buf[0] === 0xFF && buf[1] === 0xFE ? 'utf-16le' : buf[0] === 0xFE && buf[1] === 0xFF ? 'utf-16be' : 'utf-8';
+    let text = new TextDecoder(enc).decode(buf).replace(/&#([0-8]|1[124-9]|2[0-9]|3[01]);/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error(f.name + ' is not a Tally XML file');
+    const txt = (el, tag) => { const e = el.getElementsByTagName(tag)[0]; return e ? String(e.textContent || '').trim() : ''; };
+    Array.from(doc.getElementsByTagName('LEDGER')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (!name) return; n++;
+      const g = (txt(e, 'PARTYGSTIN') || txt(e, 'GSTIN')).toUpperCase(); led.set(tKey(name), { n: name, p: txt(e, 'PARENT'), g: /^[0-9]{2}[A-Z0-9]{13}$/.test(g) ? g : '' }); });
+    Array.from(doc.getElementsByTagName('STOCKITEM')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (!name) return; n++; items.set(tKey(name), { n: name, u: txt(e, 'BASEUNITS') }); });
+    Array.from(doc.getElementsByTagName('UNIT')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (name) units.add(name); });
+  }
+  if (!n) throw new Error('No ledgers or stock items found — export "All Masters" in XML from Tally');
+  return { ledgers: Array.from(led.values()), items: Array.from(items.values()), units: Array.from(units) };
+}
+ACTIONS['tl-mast'] = () => {
+  if (!tCanEdit()) return;
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xml,application/xml,text/xml'; inp.multiple = true;
+  inp.onchange = async () => {
+    if (!inp.files.length) return;
+    try {
+      const m = await tallyReadMasters(Array.from(inp.files));
+      Store.put('tally_masters', Object.assign({ id: 'main' }, m, { at: nowIso(), by: ME.name, company: tallyCfg().company || '' }));
+      audit('tally.masters', 'Tally', m.ledgers.length + ' ledgers, ' + m.items.length + ' stock items');
+      flash('Tally masters loaded: <b>' + m.ledgers.length + '</b> ledgers (' + m.ledgers.filter(x => x.g).length + ' with GSTIN), <b>' + m.items.length + '</b> stock items. Existing ones will not be created again.');
+      route();
+    } catch (e) { flash(esc(e.message), 'err'); }
+  };
+  inp.click();
+};
+const tallyMastLine = () => { const m = tMast(); return m.at ? 'Tally masters: ' + (m.ledgers || []).length + ' ledgers, ' + (m.items || []).length + ' items (loaded ' + fmtDT(m.at) + ')' : '<span class="late-txt">Tally masters not loaded — upload them once so vendors and items already in Tally are not made again</span>'; };
 function tallyVoucherXml(V) {
+  tallyResolve(V);
   const c = tallyCfg(); const g0 = V.g0;
   const pos = (n, l, amt, party) => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(l) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (party ? 'No' : 'Yes') + '</ISDEEMEDPOSITIVE>' + (party ? '<ISPARTYLEDGER>Yes</ISPARTYLEDGER>' : '') +
     '<AMOUNT>' + (party ? tAmt(amt) : '-' + tAmt(amt)) + '</AMOUNT>' + (party ? '<BILLALLOCATIONS.LIST><NAME>' + tx(g0.invoice || g0.no) + '</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>' + tAmt(amt) + '</AMOUNT></BILLALLOCATIONS.LIST>' : '') + '</LEDGERENTRIES.LIST>';
@@ -134,10 +187,11 @@ VIEWS.tally = {
       '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="tlPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
       (ed && pc && pend ? '<button class="btn primary" data-act="tl-all">Send all pending (' + pend + ')</button>' : '') +
       (ed && pc ? '<button class="btn" data-act="tl-test" title="A sample purchase (test vendor, test items) — no Nexus data">Send test voucher</button>' : '') +
+      (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button>' : '') +
       (isSuperAdmin() ? '<button class="btn" data-act="tl-cfg">⚙ Settings</button>' : '') + '</div>';
     h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b>' + (c.company ? ' · company <b>' + esc(c.company) + '</b>' : ' · the company open in Tally') +
       ' · ledgers: ' + esc(c.purchase) + ', ' + esc(c.cgst) + ' / ' + esc(c.sgst) + ' / ' + esc(c.igst) + (c.edu ? ' · <span class="late-txt">Educational mode: voucher dated the 1st of the month</span>' : '') +
-      (c.auto ? ' · Auto-send on GRN: ON' : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
+      ' · ' + tallyMastLine() + (c.auto ? ' · Auto-send on GRN: ON' : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
     h += '<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>Invoice</th><th>Invoice Date</th><th>PO</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>Tally</th><th></th></tr>' +
       (G.length ? G.map(x => { const V = x.V; const k = x.g0.group || x.g0.id; const s = x.ps.find(g => g.tally_at);
         return '<tr><td><b>' + esc(x.g0.no) + '</b></td><td class="nowrap">' + fmtD(x.g0.date) + '</td><td>' + esc(x.g0.vendor) + '</td><td>' + esc(x.g0.invoice || '') + '</td><td class="nowrap">' + (x.g0.invoice_date ? fmtD(x.g0.invoice_date) : '') + '</td>' +

@@ -26,7 +26,7 @@ function pbCalc(d) {
 function pbDup(d) {
   const no = norm(d.bill_no), g = pbGstin(d.gstin), vn = norm(d.vendor);
   const same = x => norm(x.bill_no || x.invoice) === no && (g ? pbGstin((vendorBy(x.vendor) || {}).gstin || x.gstin) === g || norm(x.vendor) === vn : norm(x.vendor) === vn);
-  const b = pbAll().find(x => x.id !== d.id && same(x)); if (b) return 'already entered as ' + b.no;
+  const b = pbAll().find(x => x.id !== d.id && same(x)); if (b) return 'already entered on ' + fmtD(String(b.at || '').slice(0, 10)) + ' by ' + (b.by || '');
   const gr = Store.all('grns').find(x => !x.sample && !x.rgp && same(x)); if (gr) return 'this invoice has GRN ' + gr.no + ' — send it from Accounts › Tally Sync instead';
   return '';
 }
@@ -35,11 +35,11 @@ function pbVoucher(d) {
   const why = [];
   if (!k.lines.length) why.push('no item lines'); if (k.lines.some(l => !(num(l.rate) > 0))) why.push('a line has no rate');
   if (!d.vendor) why.push('no vendor'); if (!d.bill_no) why.push('no bill no.'); if (Math.abs(k.round) > 5) why.push('bill total differs from the lines by ₹' + money(k.round) + ' — check the lines');
-  return { g0: { no: d.no, invoice: d.bill_no, invoice_date: d.bill_date, date: d.bill_date }, parts: [], v: { name: d.vendor, gstin: pbGstin(d.gstin), state: k.vs, address: d.address || '' },
+  return { g0: { no: d.bill_no, invoice: d.bill_no, invoice_date: d.bill_date, date: d.bill_date }, parts: [], v: { name: d.vendor, gstin: pbGstin(d.gstin), state: k.vs, address: d.address || '' },
     venState: k.vs, compState: k.cs, inter: k.inter, taxable: k.taxable, cgst: k.cgst, sgst: k.sgst, igst: k.igst, total: k.total, date, why, rid: 'nexus-pb-' + d.id,
     lines: k.lines.map(l => ({ m: { code: l.item }, name: String(l.item).trim().slice(0, 100), unit: tUnit(l.uom), hsn: l.hsn || '', qty: num(l.qty), rate: num(l.rate), gst: num(l.gst), amt: l.amt, tax: l.tax })),
     extra: [{ ledger: c.freight, parent: 'Indirect Expenses', amt: k.freight }, { ledger: c.round, parent: 'Indirect Expenses', amt: k.round }],
-    narr: 'Nexus ' + d.no + ' · bill ' + d.bill_no + (d.po_no ? ' · PO ' + d.po_no : '') };
+    narr: 'Nexus purchase bill ' + d.bill_no + ' · ' + d.vendor + (d.po_no ? ' · PO ' + d.po_no : '') };
 }
 
 /* ---------- reading the file and the bill ---------- */
@@ -87,17 +87,17 @@ VIEWS.pbills = {
     let h = '<div class="toolbar">' + seg('pbSt', [{ v: 'all', l: 'All' }, { v: 'pending', l: 'Not in Tally (' + pend + ')' }, { v: 'sent', l: 'In Tally' }], PB_UI.st) +
       '<input id="pbQ" placeholder="Find vendor, bill no., GSTIN" value="' + esc(PB_UI.q) + '"><span class="grow"></span>' +
       '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="pbPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
-      (ed ? '<button class="btn primary" data-act="pb-new">+ Upload bill</button>' : '') + '</div>';
-    { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '</div>'; }
-    h += '<div class="tbl-wrap"><table><tr><th>No</th><th>Entered</th><th>Vendor</th><th>GSTIN</th><th>Bill No</th><th>Bill Date</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>Bill</th><th>Tally</th><th></th></tr>' +
+      (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button><button class="btn primary" data-act="pb-new">+ Upload bill</button>' : '') + '</div>';
+    { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '<br>' + tallyMastLine() + '</div>'; }
+    h += '<div class="tbl-wrap"><table><tr><th>Bill No</th><th>Bill Date</th><th>Vendor</th><th>GSTIN</th><th>Entered</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>File</th><th>Tally</th><th></th></tr>' +
       (rows.length ? rows.map(b => { const k = pbCalc(b); const V = pbVoucher(b);
-        return '<tr><td><b>' + esc(b.no) + '</b></td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td>' + esc(b.bill_no) + '</td><td class="nowrap">' + fmtD(b.bill_date) + '</td>' +
+        return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
           '<td class="num">' + k.lines.length + '</td><td class="num">' + money(k.taxable) + '</td><td class="num">' + money(k.tax) + (k.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(k.total) + '</b></td>' +
           '<td>' + (b.file ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
           '<td>' + (b.tally_at ? '<span class="ok-txt">Sent</span><div class="small muted">' + fmtDT(b.tally_at) + ' · ' + esc(b.tally_by || '') + '</div>' : V.why.length ? '<span class="late-txt small">' + esc(V.why.join(', ')) + '</span>' : '<span class="pend-txt">Pending</span>') + '</td>' +
           '<td class="nowrap right">' + (ed && pc && !V.why.length ? '<button class="btn sm' + (b.tally_at ? '' : ' primary') + '" data-act="pb-send" data-id="' + esc(b.id) + '"' + (b.tally_at ? ' data-confirm="' + esc(b.no) + ' was already sent to Tally. Send again? Check Tally first so it is not entered twice."' : '') + '>' + (b.tally_at ? 'Send again' : 'Send to Tally') + '</button> ' : '') +
           (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && !b.tally_at ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
-        : '<tr><td colspan="13" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>';
+        : '<tr><td colspan="12" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>';
     if (!pc) h += '<div class="small muted" style="margin-top:8px">Send to Tally works on the computer that runs TallyPrime — open Nexus there and tick "This computer has Tally". XML download works anywhere.</div>';
     setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'pbSt') { PB_UI.st = e.detail; VIEWS.pbills.render(); } });
@@ -109,7 +109,7 @@ function pbFormHtml() {
   const d = PB_UI.d; const k = pbCalc(d); const ai = aiOk();
   const inp = (key, attrs) => '<input data-pb="' + key + '" value="' + esc(d[key] == null ? '' : d[key]) + '"' + (attrs || '') + '>';
   const vens = Store.all('vendors').map(v => v.name).sort();
-  let h = '<div class="toolbar"><button class="btn" data-act="pb-cancel">← Back</button><b style="font-size:15px">' + (d.no ? 'Edit ' + esc(d.no) : 'New purchase bill') + '</b><span class="grow"></span></div>';
+  let h = '<div class="toolbar"><button class="btn" data-act="pb-cancel">← Back</button><b style="font-size:15px">' + (d.id ? 'Edit bill ' + esc(d.bill_no) : 'New purchase bill') + '</b><span class="grow"></span></div>';
   h += '<div class="pb-grid"><div class="panel pb-file">' +
     (d.file ? (/^data:application\/pdf/.test(d.file) ? '<iframe src="' + esc(d.file) + '" class="pb-prev"></iframe>' : '<img src="' + esc(d.file) + '" class="pb-prev" data-act="pb-file-cur">') : '<div class="empty" style="padding:40px 10px">Attach the bill (PDF, JPG or PNG)</div>') +
     '<label class="btn" style="margin-top:8px">' + (d.file ? 'Change file' : '📎 Attach bill') + '<input type="file" id="pbFile" accept="application/pdf,image/*" style="display:none"></label>' +
@@ -124,7 +124,7 @@ function pbFormHtml() {
     '<tr><td class="k">GST type</td><td class="v"><select data-pb="tax_type">' + [['', 'Auto (by state)'], ['CGST+SGST', 'CGST + SGST'], ['IGST', 'IGST']].map(([v, l]) => '<option value="' + v + '"' + ((d.tax_type || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></td>' +
     '<td class="k">GST on bill</td><td class="v" id="pbBillTax">' + pbBillTaxHtml(d, k) + '</td></tr></table>';
   h += '<div class="tbl-wrap" style="margin-top:10px"><table class="pb-lines nopage nofilter"><tr><th>Item (Tally stock item)</th><th>HSN</th><th class="num">Qty</th><th>UOM</th><th class="num">Rate ₹</th><th class="num">GST %</th><th class="num">Amount ₹</th><th class="num">GST ₹</th><th></th></tr>' +
-    (d.lines || []).map((l, i) => '<tr data-pbl="' + i + '"><td><input data-pl="item" list="pbMat" value="' + esc(l.item || '') + '" style="min-width:220px">' + (l.desc && l.desc !== l.item ? '<div class="small muted">on bill: ' + esc(l.desc) + '</div>' : '') + '</td>' +
+    (d.lines || []).map((l, i) => '<tr data-pbl="' + i + '"><td><input data-pl="item" list="pbMat" value="' + esc(l.item || '') + '" style="min-width:220px">' + (l.desc && l.desc !== l.item ? '<div class="small muted">on bill: ' + esc(l.desc) + '</div>' : '') + (tMast().at && l.item ? (tallyItemFor(l.item) ? '<div class="small ok-txt">in Tally: ' + esc(tallyItemFor(l.item).n) + '</div>' : '<div class="small pend-txt">new stock item in Tally</div>') : '') + '</td>' +
       '<td><input data-pl="hsn" value="' + esc(l.hsn || '') + '" style="width:90px"></td><td><input data-pl="qty" type="number" step="any" class="right" value="' + esc(l.qty) + '" style="width:80px"></td>' +
       '<td><input data-pl="uom" value="' + esc(l.uom || '') + '" style="width:70px"></td><td><input data-pl="rate" type="number" step="any" class="right" value="' + esc(l.rate) + '" style="width:90px"></td>' +
       '<td><input data-pl="gst" type="number" step="any" class="right" value="' + esc(l.gst) + '" style="width:60px"></td><td class="num" data-amt>' + money(pbR2(num(l.qty) * num(l.rate))) + '</td><td class="num" data-gamt>' + money(pbR2(pbR2(num(l.qty) * num(l.rate)) * num(l.gst) / 100)) + '</td><td><button class="btn ghost sm" data-act="pb-line-del" data-i="' + i + '">✕</button></td></tr>').join('') +
@@ -140,7 +140,8 @@ const pbBillTaxHtml = (d, k) => { const b = d.bill_tax; if (!b || !(b.cgst || b.
   const theirs = [b.taxable ? 'Taxable ' + money(b.taxable) : '', b.cgst ? 'CGST ' + money(b.cgst) : '', b.sgst ? 'SGST ' + money(b.sgst) : '', b.igst ? 'IGST ' + money(b.igst) : ''].filter(Boolean).join(' · ');
   const off = Math.abs((b.cgst + b.sgst + b.igst) - k.tax) > 1 || (b.igst > 0) !== k.inter && (b.cgst + b.sgst + b.igst) > 0;
   return '<b>' + theirs + '</b>' + (off ? '<div class="small late-txt">Nexus works out ' + mine + ' — does not match the bill; check GST % / GST type</div>' : '<div class="small ok-txt">matches: ' + mine + '</div>'); };
-const pbVenNote = d => d.vendor && !vendorBy(d.vendor) ? ' <span class="small pend-txt">not in Vendors — Tally gets a new ledger with this name</span>' : '';
+const pbVenNote = d => { if (!d.vendor) return ''; const t = typeof tallyLedgerFor === 'function' ? tallyLedgerFor(d.vendor, pbGstin(d.gstin)) : null; const m = tMast();
+  return t ? ' <span class="small ok-txt">Tally: existing ledger <b>' + esc(t.n) + '</b> — used as it is</span>' : m.at ? ' <span class="small pend-txt">not in Tally — a new ledger will be made</span>' : (!vendorBy(d.vendor) ? ' <span class="small pend-txt">not in Vendors</span>' : ''); };
 const pbStNote = k => k.vs && k.cs ? (k.inter ? 'other state → IGST' : 'same state → CGST + SGST') : '';
 const pbTotHtml = k => '<table class="jckv pb-tot"><tr><td class="k">Taxable</td><td class="v num">' + money(k.taxable) + '</td></tr>' +
   (k.inter ? '<tr><td class="k">IGST</td><td class="v num">' + money(k.igst) + '</td></tr>' : '<tr><td class="k">CGST</td><td class="v num">' + money(k.cgst) + '</td></tr><tr><td class="k">SGST</td><td class="v num">' + money(k.sgst) + '</td></tr>') +
@@ -187,12 +188,13 @@ ACTIONS['pb-save'] = () => {
   if (Math.abs(k.round) > 5) return msg('The lines + GST + freight come to ₹' + money(k.calc) + ' but the bill total is ₹' + money(k.total) + ' — check qty, rate and GST %.');
   const dup = pbDup(d); if (dup) return msg('Bill ' + d.bill_no + ': ' + dup + '.');
   const isNew = !d.id;
-  const rec = Object.assign(isNew ? { id: uid(), no: nextNo('purchase_bills', 'PB'), at: nowIso(), by: ME.name } : Store.get('purchase_bills', d.id) || {}, {
+  const rec = Object.assign(isNew ? { id: uid(), at: nowIso(), by: ME.name } : Store.get('purchase_bills', d.id) || {}, {
+    no: d.bill_no,
     vendor: d.vendor, gstin: d.gstin, state: pbVenState(d), address: d.address || '', bill_no: d.bill_no, bill_date: d.bill_date, po_no: String(d.po_no || '').trim(), freight: num(d.freight), total: pbR2(d.total),
     lines: k.lines.map(l => ({ item: String(l.item).trim(), desc: l.desc || '', hsn: String(l.hsn || '').trim(), qty: num(l.qty), uom: String(l.uom || 'NOS').trim().toUpperCase(), rate: num(l.rate), gst: num(l.gst) })),
     taxable: k.taxable, tax: k.tax, tax_type: d.tax_type || '', bill_tax: d.bill_tax || null, file: d.file || '', ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
   Store.put('purchase_bills', rec); audit(isNew ? 'pbill.create' : 'pbill.edit', rec.no, rec.vendor + ' · bill ' + rec.bill_no + ' · ₹' + money(rec.total) + (d.ai ? ' · AI read' : ''));
-  PB_UI.d = null; flash(esc(rec.no) + ' saved.' + (tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
+  PB_UI.d = null; flash('Bill ' + esc(rec.bill_no) + ' saved.' + (tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
 };
 ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; b.cancelled = true; b.cancelled_by = ME.name; b.cancelled_at = nowIso(); Store.put('purchase_bills', b); audit('pbill.cancel', b.no, b.vendor + ' · bill ' + b.bill_no); VIEWS.pbills.render(); };
 ACTIONS['pb-send'] = async el => {
