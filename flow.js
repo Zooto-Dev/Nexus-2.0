@@ -1039,6 +1039,7 @@ function grnRelease(grp, interactive) {
   audit('grn.final', g0.no, 'stock updated · GRN ' + qtyFmt(sum(l => num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0))) + (totRej ? ' / rej ' + qtyFmt(totRej) : '') + (totShort ? ' / short ' + qtyFmt(totShort) : ''));
   // reserves stay with the job card they were made for (no re-share by Needed By)
   waSend('grn_final', g0.id);
+  if (typeof tallyAutoGrn === 'function') tallyAutoGrn(g0);   // on the Tally computer with Auto on: straight into Tally
   if (interactive) { flash(esc(g0.no) + ' saved — stock updated.' + (resv.length ? ' Reserved: ' + resv.map(x => x.jc + ' ' + qtyFmt(x.add)).join(', ') + '.' : '')); ACTIONS['print-grn']({ dataset: { id: g0.id } }); }
   else flash('GRN ' + esc(g0.no) + ' is complete — stock updated, report ready in the GRN Register.');
   return true;

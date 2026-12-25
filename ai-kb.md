@@ -1564,3 +1564,23 @@ How to:
 Problems & fixes:
 - The full Nexus link opens the task app on the phone -> old install of Nexus Tasks; open Nexus Tasks once (it updates itself within a day) or uninstall and reinstall it.
 Keywords: ask nexus move, drag popup, popup chhupa raha hai, nexus app install, task app, alag app
+
+## Accounts > Tally Sync
+Menu: Accounts > Tally Sync
+Who: module `accounts`; Edit (or Super Admin) sends; Super Admin sets ⚙ Settings.
+Purpose: A final GRN becomes a Purchase voucher (item invoice) in TallyPrime — vendor ledger, items with qty and PO rate, Input CGST/SGST or IGST — without typing it in Tally.
+How to:
+1. On the computer where TallyPrime runs, turn on Tally's server once: F1 > Settings > Connectivity > Client/Server configuration > TallyPrime acts as Both, Port 9000; restart Tally. Check http://localhost:9000 shows "TallyPrime Server is Running".
+2. Open Nexus in Chrome on that same computer, Accounts > Tally Sync, tick "This computer has Tally".
+3. Pending tab lists final GRNs not yet in Tally with taxable, GST and total. Press Send to Tally (or Send all pending).
+4. Check the voucher in Tally > Day Book. Masters missing in Tally (unit, stock item, vendor ledger, Purchase and GST ledgers) are created first; existing masters are never changed.
+5. XML button downloads two files for Tally Import (Masters first, then Transactions) when sending directly is not possible.
+6. ⚙ Settings (Super Admin): Tally address, company name, ledger names, Educational mode (test Tally takes only the 1st/2nd/31st, so the voucher is dated the 1st and the real date goes in the narration), Auto-send when a GRN is final.
+Values & status: Pending / Sent (with time, who and how many times). Amount = accepted qty (+ approved excess) × PO rate; GST from the PO line; IGST when the vendor state differs from the company GSTIN state, else CGST + SGST half each. Voucher number = GRN No, reference = invoice no., REMOTEID nexus-grn-<id>.
+Effects: Sending closes the Accounts task "Tally Entry — GRN …". Nexus cannot read Tally's reply (browser rule), so "Sent" means Tally took the request — confirm in Day Book.
+Problems & fixes:
+- "Tally not reachable" -> TallyPrime is closed or the server is off, or this is not the Tally computer -> open Tally, check http://localhost:9000.
+- Voucher not in Day Book -> wrong company open in Tally, or a ledger / item name clash -> open the right company; in Educational mode look on the 1st of the month.
+- Red reason in the Tally column (no rate / no GST No / no accepted qty) -> fix the PO rate or vendor GST No first.
+- Sent twice by mistake -> delete the extra voucher in Tally.
+Keywords: tally, tally prime, purchase voucher, tally entry, tally sync, grn tally, tally mein daalna, xml import

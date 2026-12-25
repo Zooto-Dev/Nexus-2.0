@@ -1,0 +1,193 @@
+/* Nexus 2.0 — Tally Sync (Accounts › Tally Sync).
+   A final GRN becomes a Purchase voucher (item invoice) in TallyPrime. The browser on the computer that runs
+   Tally posts the XML straight to Tally's own server (http://localhost:9000) — nothing is installed. Tally does
+   not let a web page read its answer (CORS), so Nexus records "Sent"; the voucher carries a fixed REMOTEID
+   (nexus-grn-<id>) so it can be matched. Masters (unit, stock item, vendor ledger, purchase and GST ledgers)
+   are sent first with ACTION="Create": an existing master is never altered. A file download is the fallback
+   (Tally: Import › Masters, then Import › Transactions). */
+'use strict';
+const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase: 'Purchase', cgst: 'Input CGST', sgst: 'Input SGST', igst: 'Input IGST', party_group: 'Sundry Creditors' };
+const tallyCfg = () => Object.assign({}, TALLY_DEF, settings().tally || {});
+const tallyPc = v => { try { if (v === undefined) return localStorage.getItem('nx_tally_pc') === '1'; localStorage.setItem('nx_tally_pc', v ? '1' : '0'); } catch (e) { } return false; };
+const TL_UI = { st: 'pending', q: '' };
+const tx = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+const tDate = ymd => String(ymd || todayYmd()).slice(0, 10).replace(/-/g, '');
+const tAmt = n => (Math.round(n * 100) / 100).toFixed(2);
+const tUnit = u => String(u || 'NOS').trim().toUpperCase().slice(0, 20) || 'NOS';
+const tItem = m => String((m && (m.name || m.code)) || '').trim().slice(0, 100);
+const tCanEdit = () => isSuperAdmin() || can('accounts', 'edit');
+
+// the GRN groups that are purchases (not samples / returnable gate passes), released, newest first
+function tallyGroups() {
+  const G = new Map();
+  Store.all('grns').filter(g => !g.sample && !g.rgp && !g.hold && g.released_at).forEach(g => { const k = g.group || g.id; if (!G.has(k)) G.set(k, []); G.get(k).push(g); });
+  return Array.from(G.values()).map(parts => parts.sort((a, b) => (a.part || 0) - (b.part || 0)));
+}
+// the purchase as Tally will see it: one voucher per GRN (invoice), lines = accepted qty (+ approved excess) × PO rate
+function tallyVoucher(parts) {
+  const g0 = parts[0]; const c = tallyCfg(); const v = vendorBy(g0.vendor) || { name: g0.vendor };
+  const compState = typeof gstState === 'function' ? gstState(settings().gstin || '') : '';
+  const venState = v.state || (v.gstin ? gstState(v.gstin) : '');
+  const inter = !!(compState && venState && norm(compState) !== norm(venState));
+  const lines = []; const why = [];
+  parts.forEach(g => {
+    const p = Store.get('purchase_orders', g.po_id);
+    (g.lines || []).forEach(l => {
+      const qty = r3(num(l.accepted) + (l.excess_status === 'Approved' ? num(l.excess) : 0)); if (qty <= 0) return;
+      const pl = p && p.lines ? p.lines[l.po_line] || {} : {}; const m = matBy(l.material) || { code: l.material, name: l.material, uom: l.uom };
+      const rate = num(pl.rate) || num(m.price); const gst = pl.gst != null && pl.gst !== '' ? num(pl.gst) : num(m.gst);
+      if (!(rate > 0)) why.push(m.code + ' has no rate');
+      const amt = Math.round(qty * rate * 100) / 100;
+      lines.push({ m, name: tItem(m), unit: tUnit(l.uom || m.uom), hsn: m.hsn || '', qty, rate, gst, amt, tax: Math.round(amt * gst) / 100 });
+    });
+  });
+  const taxable = lines.reduce((s, x) => s + x.amt, 0);
+  const byRate = {}; lines.forEach(x => { byRate[x.gst] = (byRate[x.gst] || 0) + x.tax; });
+  let cgst = 0, sgst = 0, igst = 0;
+  Object.values(byRate).forEach(t => { if (inter) igst += Math.round(t * 100) / 100; else { const h = Math.round(t * 50) / 100; cgst += h; sgst += h; } });
+  const total = Math.round((taxable + cgst + sgst + igst) * 100) / 100;
+  if (!lines.length) why.push('no accepted quantity');
+  if (!v.gstin) why.push('vendor has no GST No');
+  let date = g0.invoice_date || g0.date || todayYmd();
+  if (c.edu) date = String(date).slice(0, 8) + '01';   // Educational mode takes only the 1st, 2nd and 31st
+  return { g0, parts, v, venState, compState, inter, lines, taxable, cgst, sgst, igst, total, date, why, rid: 'nexus-grn-' + (g0.group || g0.id) };
+}
+const tEnv = (report, body) => '<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>' + report + '</REPORTNAME>' +
+  (tallyCfg().company ? '<STATICVARIABLES><SVCURRENTCOMPANY>' + tx(tallyCfg().company) + '</SVCURRENTCOMPANY></STATICVARIABLES>' : '') +
+  '</REQUESTDESC><REQUESTDATA>' + body + '</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
+function tallyMastersXml(V) {
+  const c = tallyCfg(); const msg = x => '<TALLYMESSAGE xmlns:UDF="TallyUDF">' + x + '</TALLYMESSAGE>';
+  const units = Array.from(new Set(V.lines.map(x => x.unit)));
+  const items = Array.from(new Map(V.lines.map(x => [x.name, x])).values());
+  const led = (name, parent, extra) => msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
+  return tEnv('All Masters',
+    units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
+    items.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS>' +
+      (x.hsn ? '<GSTAPPLICABLE>Applicable</GSTAPPLICABLE><HSNDETAILS.LIST><HSNCODE>' + tx(x.hsn) + '</HSNCODE></HSNDETAILS.LIST>' : '') + '</STOCKITEM>')).join('') +
+    led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
+      (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') + (V.v.address ? '<ADDRESS.LIST><ADDRESS>' + tx(String(V.v.address).slice(0, 200)) + '</ADDRESS></ADDRESS.LIST>' : '')) +
+    led(c.purchase, 'Purchase Accounts', '<GSTAPPLICABLE>Applicable</GSTAPPLICABLE><AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
+    (V.inter ? led(c.igst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>')
+      : led(c.cgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
+}
+function tallyVoucherXml(V) {
+  const c = tallyCfg(); const g0 = V.g0;
+  const pos = (n, l, amt, party) => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(l) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (party ? 'No' : 'Yes') + '</ISDEEMEDPOSITIVE>' + (party ? '<ISPARTYLEDGER>Yes</ISPARTYLEDGER>' : '') +
+    '<AMOUNT>' + (party ? tAmt(amt) : '-' + tAmt(amt)) + '</AMOUNT>' + (party ? '<BILLALLOCATIONS.LIST><NAME>' + tx(g0.invoice || g0.no) + '</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>' + tAmt(amt) + '</AMOUNT></BILLALLOCATIONS.LIST>' : '') + '</LEDGERENTRIES.LIST>';
+  const inv = V.lines.map(x => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + tx(x.name) + '</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>' +
+    '<RATE>' + x.rate + '/' + tx(x.unit) + '</RATE><AMOUNT>-' + tAmt(x.amt) + '</AMOUNT><ACTUALQTY> ' + x.qty + ' ' + tx(x.unit) + '</ACTUALQTY><BILLEDQTY> ' + x.qty + ' ' + tx(x.unit) + '</BILLEDQTY>' +
+    '<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>' + tx(c.purchase) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + tAmt(x.amt) + '</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>').join('');
+  const narr = 'Nexus ' + g0.no + ' · PO ' + Array.from(new Set(V.parts.map(g => g.po_no).filter(Boolean))).join(', ') + (c.edu ? ' · real date ' + fmtD(g0.invoice_date || g0.date) : '');
+  return tEnv('Vouchers', '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="' + tx(V.rid) + '" VCHTYPE="Purchase" ACTION="Create" OBJVIEW="Invoice Voucher View">' +
+    '<DATE>' + tDate(V.date) + '</DATE><VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME><VOUCHERNUMBER>' + tx(g0.no) + '</VOUCHERNUMBER>' +
+    '<REFERENCE>' + tx(g0.invoice || '') + '</REFERENCE>' + (g0.invoice_date ? '<REFERENCEDATE>' + tDate(c.edu ? V.date : g0.invoice_date) + '</REFERENCEDATE>' : '') +
+    '<PARTYLEDGERNAME>' + tx(V.v.name) + '</PARTYLEDGERNAME><PARTYNAME>' + tx(V.v.name) + '</PARTYNAME>' + (V.v.gstin ? '<PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') +
+    (V.venState ? '<STATENAME>' + tx(V.venState) + '</STATENAME>' : '') + (V.compState ? '<PLACEOFSUPPLY>' + tx(V.compState) + '</PLACEOFSUPPLY>' : '') +
+    '<ISINVOICE>Yes</ISINVOICE><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><NARRATION>' + tx(narr) + '</NARRATION>' +
+    pos(0, V.v.name, V.total, true) + inv +
+    (V.igst ? pos(0, c.igst, V.igst) : '') + (V.cgst ? pos(0, c.cgst, V.cgst) : '') + (V.sgst ? pos(0, c.sgst, V.sgst) : '') +
+    '</VOUCHER></TALLYMESSAGE>');
+}
+// posts to Tally; the answer cannot be read by a web page, so success means "Tally took the request"
+async function tallyPost(xml) { await fetch(tallyCfg().url, { method: 'POST', mode: 'no-cors', body: xml }); }
+async function tallySend(groupKey, quiet) {
+  const parts = tallyGroups().find(ps => (ps[0].group || ps[0].id) === groupKey); if (!parts) return 'GRN not found';
+  const V = tallyVoucher(parts); if (V.why.length) return V.g0.no + ': ' + V.why.join(', ');
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 600)); await tallyPost(tallyVoucherXml(V)); }
+  catch (e) { return V.g0.no + ': Tally not reachable at ' + tallyCfg().url + ' — is TallyPrime open on this computer with the server on (port 9000)?'; }
+  const at = nowIso();
+  V.parts.forEach(g => { const x = Store.get('grns', g.id); if (!x) return; x.tally_at = at; x.tally_by = ME.name; x.tally_amt = V.total; x.tally_rid = V.rid; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('grns', x); });
+  // the Accounts task "Tally Entry — GRN …" is done by this
+  Store.all('checklist').filter(t => t.kind === 'tally_entry' && String(t.title || '').includes('GRN ' + V.g0.no + ' ')).forEach(t => {
+    t.done = t.done || {}; if (!t.done.once) { t.done.once = { at, by: ME.name, remark: 'Sent to Tally from Nexus' }; t.done_at = at; Store.put('checklist', t); }
+  });
+  audit('tally.grn', V.g0.no, V.v.name + ' · inv ' + (V.g0.invoice || '') + ' · ₹' + money(V.total) + (tallyCfg().edu ? ' · educational date ' + fmtD(V.date) : ''));
+  if (!quiet) flash(esc(V.g0.no) + ' sent to Tally (₹' + money(V.total) + '). Check it in Tally › Day Book.');
+  return '';
+}
+// GRN final on the computer that runs Tally, with Auto on: sent straight away
+function tallyAutoGrn(g0) {
+  try { if (!tallyCfg().auto || !tallyPc()) return; setTimeout(() => tallySend(g0.group || g0.id, true).then(e => { if (e) flash('Tally: ' + esc(e), 'err'); else flash(esc(g0.no) + ' also sent to Tally.'); }), 800); } catch (e) { console.error(e); }
+}
+function tallyDownload(groupKey) {
+  const parts = tallyGroups().find(ps => (ps[0].group || ps[0].id) === groupKey); if (!parts) return;
+  const V = tallyVoucher(parts); if (V.why.length) { flash(esc(V.g0.no + ': ' + V.why.join(', ')), 'err'); return; }
+  const dl = (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/xml' })); a.download = name; a.click(); };
+  const base = String(V.g0.no).replace(/[^A-Za-z0-9]+/g, '_');
+  dl(base + '_1_masters.xml', tallyMastersXml(V)); setTimeout(() => dl(base + '_2_voucher.xml', tallyVoucherXml(V)), 400);
+  flash('Two files downloaded. In Tally: Import › Masters (file 1), then Import › Transactions (file 2).');
+}
+
+VIEWS.tally = {
+  mod: 'accounts', render() {
+    const c = tallyCfg(); const ed = tCanEdit(); const pc = tallyPc(); const q = norm(TL_UI.q);
+    const G = tallyGroups().map(ps => ({ ps, g0: ps[0], sent: ps.some(g => g.tally_at), V: tallyVoucher(ps) }))
+      .filter(x => TL_UI.st === 'all' || (TL_UI.st === 'pending' ? !x.sent : x.sent))
+      .filter(x => !q || norm([x.g0.no, x.g0.vendor, x.g0.invoice, x.ps.map(g => g.po_no).join(' ')].join(' ')).includes(q))
+      .sort((a, b) => String(b.g0.released_at || '').localeCompare(String(a.g0.released_at || '')));
+    const pend = tallyGroups().filter(ps => !ps.some(g => g.tally_at)).length;
+    let h = '<div class="toolbar">' + seg('tlSt', [{ v: 'pending', l: 'Pending (' + pend + ')' }, { v: 'sent', l: 'Sent' }, { v: 'all', l: 'All' }], TL_UI.st) +
+      '<input id="tlQ" placeholder="Find GRN, vendor, invoice, PO" value="' + esc(TL_UI.q) + '"><span class="grow"></span>' +
+      '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="tlPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
+      (ed && pc && pend ? '<button class="btn primary" data-act="tl-all">Send all pending (' + pend + ')</button>' : '') +
+      (ed && pc ? '<button class="btn" data-act="tl-test" title="A sample purchase (test vendor, test items) — no Nexus data">Send test voucher</button>' : '') +
+      (isSuperAdmin() ? '<button class="btn" data-act="tl-cfg">⚙ Settings</button>' : '') + '</div>';
+    h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b>' + (c.company ? ' · company <b>' + esc(c.company) + '</b>' : ' · the company open in Tally') +
+      ' · ledgers: ' + esc(c.purchase) + ', ' + esc(c.cgst) + ' / ' + esc(c.sgst) + ' / ' + esc(c.igst) + (c.edu ? ' · <span class="late-txt">Educational mode: voucher dated the 1st of the month</span>' : '') +
+      (c.auto ? ' · Auto-send on GRN: ON' : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
+    h += '<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>Invoice</th><th>Invoice Date</th><th>PO</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>Tally</th><th></th></tr>' +
+      (G.length ? G.map(x => { const V = x.V; const k = x.g0.group || x.g0.id; const s = x.ps.find(g => g.tally_at);
+        return '<tr><td><b>' + esc(x.g0.no) + '</b></td><td class="nowrap">' + fmtD(x.g0.date) + '</td><td>' + esc(x.g0.vendor) + '</td><td>' + esc(x.g0.invoice || '') + '</td><td class="nowrap">' + (x.g0.invoice_date ? fmtD(x.g0.invoice_date) : '') + '</td>' +
+          '<td>' + esc(Array.from(new Set(x.ps.map(g => g.po_no).filter(Boolean))).join(', ')) + '</td><td class="num">' + V.lines.length + '</td><td class="num">' + money(V.taxable) + '</td><td class="num">' + money(V.cgst + V.sgst + V.igst) + (V.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(V.total) + '</b></td>' +
+          '<td>' + (V.why.length ? '<span class="late-txt small">' + esc(V.why.join(', ')) + '</span>' : s ? '<span class="ok-txt">Sent</span><div class="small muted">' + fmtDT(s.tally_at) + ' · ' + esc(s.tally_by || '') + (s.tally_sends > 1 ? ' · ' + s.tally_sends + '×' : '') + '</div>' : '<span class="pend-txt">Pending</span>') + '</td>' +
+          '<td class="nowrap right">' + (ed && pc && !V.why.length ? '<button class="btn sm' + (s ? '' : ' primary') + '" data-act="tl-send" data-k="' + esc(k) + '"' + (s ? ' data-confirm="' + esc(x.g0.no) + ' was already sent to Tally on ' + esc(fmtDT(s.tally_at)) + '. Send again? Check Tally first so it is not entered twice."' : '') + '>' + (s ? 'Send again' : 'Send to Tally') + '</button> ' : '') +
+          (!V.why.length ? '<button class="btn sm ghost" data-act="tl-xml" data-k="' + esc(k) + '" title="Download for Tally Import">XML</button>' : '') + '</td></tr>'; }).join('')
+        : '<tr><td colspan="12" class="empty">' + (TL_UI.st === 'pending' ? 'Nothing pending — every final GRN is in Tally' : 'No GRNs') + '</td></tr>') + '</table></div>';
+    setMain(h);
+    onSeg(e => { if (e.target.dataset.seg === 'tlSt') { TL_UI.st = e.detail; VIEWS.tally.render(); } });
+    const qi = $('#tlQ'); if (qi) qi.addEventListener('input', () => { TL_UI.q = qi.value; clearTimeout(TL_UI.t); TL_UI.t = setTimeout(() => { VIEWS.tally.render(); const i = $('#tlQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
+    const pcb = $('#tlPc'); if (pcb) pcb.addEventListener('change', () => { tallyPc(pcb.checked); VIEWS.tally.render(); });
+  }
+};
+ACTIONS['tl-send'] = async el => { if (!tCanEdit()) return; el.disabled = true; const e = await tallySend(el.dataset.k); if (e) flash(esc(e), 'err'); VIEWS.tally.render(); };
+ACTIONS['tl-xml'] = el => tallyDownload(el.dataset.k);
+ACTIONS['tl-all'] = async el => {
+  if (!tCanEdit()) return; el.disabled = true;
+  const todo = tallyGroups().filter(ps => !ps.some(g => g.tally_at)); let ok = 0; const bad = [];
+  for (const ps of todo) { const e = await tallySend(ps[0].group || ps[0].id, true); if (e) bad.push(e); else ok++; await new Promise(r => setTimeout(r, 400)); }
+  flash(ok + ' GRN(s) sent to Tally.' + (bad.length ? ' Not sent: ' + esc(bad.join('; ')) : ' Check them in Tally › Day Book.'), bad.length ? 'err' : ''); VIEWS.tally.render();
+};
+ACTIONS['tl-cfg'] = () => {
+  if (!isSuperAdmin()) return; const c = tallyCfg();
+  formDialog('Tally settings', [
+    { k: 'url', l: 'Tally address', value: c.url, req: true },
+    { k: 'company', l: 'Company name in Tally (blank = the one open)', value: c.company },
+    { k: 'purchase', l: 'Purchase ledger', value: c.purchase, req: true },
+    { k: 'cgst', l: 'Input CGST ledger', value: c.cgst, req: true },
+    { k: 'sgst', l: 'Input SGST ledger', value: c.sgst, req: true },
+    { k: 'igst', l: 'Input IGST ledger', value: c.igst, req: true },
+    { k: 'party_group', l: 'Group for new vendor ledgers', value: c.party_group, req: true },
+    { k: 'edu', l: 'Educational mode (test Tally: date = 1st of month)', type: 'select', options: ['No', 'Yes'], value: c.edu ? 'Yes' : 'No' },
+    { k: 'auto', l: 'Send automatically when a GRN is final (on the Tally computer)', type: 'select', options: ['No', 'Yes'], value: c.auto ? 'Yes' : 'No' }
+  ], 'Save', v => {
+    if (!/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(String(v.url).trim())) { flash('Tally address must look like http://localhost:9000', 'err'); return false; }
+    const s = settings(); s.tally = { url: String(v.url).trim().replace(/\/$/, ''), company: String(v.company || '').trim(), purchase: v.purchase.trim(), cgst: v.cgst.trim(), sgst: v.sgst.trim(), igst: v.igst.trim(), party_group: v.party_group.trim(), edu: v.edu === 'Yes', auto: v.auto === 'Yes' };
+    Store.setSettings(s); audit('tally.settings', 'Tally', JSON.stringify(s.tally)); flash('Tally settings saved.'); VIEWS.tally.render();
+  });
+};
+
+// a sample purchase for checking the set-up: a test vendor and two test items, nothing from Nexus data
+ACTIONS['tl-test'] = async el => {
+  if (!tCanEdit()) return; el.disabled = true; const c = tallyCfg();
+  const compState = gstState(settings().gstin || '') || 'Uttar Pradesh';
+  const mk = (name, unit, hsn, qty, rate, gst) => { const amt = Math.round(qty * rate * 100) / 100; return { m: { code: name }, name, unit, hsn, qty, rate, gst, amt, tax: Math.round(amt * gst) / 100 }; };
+  const lines = [mk('Nexus Test Item EVA Sheet', 'SHEET', '3921', 10, 250, 18), mk('Nexus Test Item Box', 'PCS', '4819', 100, 12.5, 12)];
+  const taxable = lines.reduce((t, x) => t + x.amt, 0); const tax = lines.reduce((t, x) => t + x.tax, 0); const h = Math.round(tax * 50) / 100;
+  const day = todayYmd().slice(0, 8) + '01';
+  const V = { g0: { no: 'NEXUS-TEST-' + Date.now().toString().slice(-5), invoice: 'TEST-INV-1', invoice_date: day, date: day }, parts: [{ po_no: 'TEST' }], v: { name: 'Nexus Test Vendor', gstin: '', state: compState },
+    venState: compState, compState, inter: false, lines, taxable, cgst: h, sgst: h, igst: 0, total: Math.round((taxable + 2 * h) * 100) / 100, date: day, why: [], rid: 'nexus-test-' + Date.now() };
+  try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 600)); await tallyPost(tallyVoucherXml(V)); }
+  catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(c.url) + ' — is TallyPrime open with the server on (port 9000)?', 'err'); return; }
+  audit('tally.test', V.g0.no, 'test voucher ₹' + money(V.total));
+  el.disabled = false; flash('Test voucher <b>' + esc(V.g0.no) + '</b> sent (₹' + money(V.total) + ', dated ' + fmtD(day) + '). In Tally open Day Book and go to ' + fmtD(day) + ' (Alt+F2 / F2 to change the date).');
+};

@@ -991,7 +991,8 @@ const NAV = [
     { v: 'prodreport', l: 'Production Report', mod: 'production' },
     { v: 'mrs', l: 'MRS', mod: 'production' }] },
   { menu: 'Accounts', items: [
-    { v: 'invoices', l: 'Invoices', mod: 'accounts' }] },
+    { v: 'invoices', l: 'Invoices', mod: 'accounts' },
+    { v: 'tally', l: 'Tally Sync', mod: 'accounts' }] },
   { menu: 'Operations', items: [
     { v: 'alltasks', l: 'Task Tracker', mod: 'tasks' },
     { v: 'pcdesk', l: 'PC Desk', mod: 'tasks', pc: true },
