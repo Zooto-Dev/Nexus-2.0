@@ -16,6 +16,9 @@ const pbConsState = () => tallyCompany().state || pbCompState();
 const pbVenState = d => d.state || (pbGstin(d.gstin).length === 15 ? gstState(pbGstin(d.gstin)) : '');
 // line amounts and the GST split as the voucher will carry them
 function pbCalc(d) {
+  if (d.mode === 'acct') { const a = d.acct || {}; const igst = pbR2(a.igst), cgst = pbR2(a.cgst), sgst = pbR2(a.sgst), tax = pbR2(igst + cgst + sgst), taxable = pbR2(d.taxable);
+    const cs = pbConsState(), vs = pbVenState(d); const inter = igst > 0 || (!cgst && !sgst && !!(cs && vs && norm(cs) !== norm(vs)));
+    const calc = pbR2(taxable + tax); const total = num(d.total) > 0 ? pbR2(d.total) : calc; return { lines: [], taxable, tax, cgst, sgst, igst, inter, freight: 0, calc, total, round: pbR2(total - calc), cs, vs, acct: true }; }
   const lines = (d.lines || []).filter(l => String(l.item || '').trim() && num(l.qty) > 0);
   lines.forEach(l => { l.amt = pbR2(num(l.qty) * num(l.rate)); l.tax = pbR2(l.amt * num(l.gst) / 100); });
   const taxable = pbR2(lines.reduce((s, l) => s + l.amt, 0)), tax = pbR2(lines.reduce((s, l) => s + l.tax, 0));
@@ -36,11 +39,11 @@ function pbDup(d) {
 function pbVoucher(d) {
   const c = tallyCfg(); const k = pbCalc(d); let date = d.bill_date || todayYmd(); if (c.edu) date = String(date).slice(0, 8) + '01';
   const why = [];
-  if (!k.lines.length) why.push('no item lines'); if (k.lines.some(l => !(num(l.rate) > 0))) why.push('a line has no rate');
+  if (!k.acct) { if (!k.lines.length) why.push('no item lines'); if (k.lines.some(l => !(num(l.rate) > 0))) why.push('a line has no rate'); } else if (!(k.taxable > 0)) why.push('no taxable value');
   if (!d.vendor) why.push('no vendor'); if (!d.bill_no) why.push('no bill no.'); if (Math.abs(k.round) > 5) why.push('bill total differs from the lines by ₹' + money(k.round) + ' — check the lines');
   return { cons: tallyCompany(), g0: { no: d.bill_no, invoice: d.bill_no, invoice_date: d.bill_date, date: d.bill_date }, parts: [], v: { name: d.vendor, gstin: pbGstin(d.gstin), state: k.vs, address: d.address || '' },
     venState: k.vs, compState: k.cs, inter: k.inter, taxable: k.taxable, cgst: k.cgst, sgst: k.sgst, igst: k.igst, total: k.total, date, why, rid: 'nexus-pb-' + d.id,
-    lines: k.lines.map(l => ({ m: { code: l.item }, name: String(l.item).trim().slice(0, 100), unit: tUnit(l.uom), hsn: l.hsn || '', qty: num(l.qty), rate: num(l.rate), gst: num(l.gst), amt: l.amt, tax: l.tax })),
+    acct: !!k.acct, lines: k.lines.map(l => ({ m: { code: l.item }, name: String(l.item).trim().slice(0, 100), unit: tUnit(l.uom), hsn: l.hsn || '', qty: num(l.qty), rate: num(l.rate), gst: num(l.gst), amt: l.amt, tax: l.tax })),
     extra: [{ ledger: c.freight, parent: 'Indirect Expenses', amt: k.freight }, { ledger: c.round, parent: 'Indirect Expenses', amt: k.round }],
     narr: 'Nexus purchase bill ' + d.bill_no + ' · ' + d.vendor + (d.po_no ? ' · PO ' + d.po_no : '') };
 }
@@ -91,16 +94,17 @@ VIEWS.pbills = {
     let h = '<div class="toolbar">' + seg('pbSt', [{ v: 'all', l: 'All' }, { v: 'pending', l: 'Not in Tally (' + pend + ')' }, { v: 'sent', l: 'In Tally' }], PB_UI.st) +
       '<input id="pbQ" placeholder="Find vendor, bill no., GSTIN" value="' + esc(PB_UI.q) + '"><span class="grow"></span>' +
       '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="pbPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
-      (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button><button class="btn primary" data-act="pb-new">+ Upload bill</button>' : '') + '</div>';
+      (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button><button class="btn" data-act="pb-g2b" title="GSTR-2B / 2A Excel: GSTIN of supplier, Trade/Legal name, Invoice number, … Taxable Value, Integrated / Central / State Tax">⬆ GSTR-2B Excel</button><button class="btn primary" data-act="pb-new">+ Upload bill</button>' : '') +
+      (ed && pc && pend ? '<button class="btn primary" data-act="pb-send-all">Send all to Tally (' + pend + ')</button>' : '') + '</div>';
     { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '<br>' + tallyMastLine() + '</div>'; }
     h += '<div class="tbl-wrap"><table><tr><th>Bill No</th><th>Bill Date</th><th>Vendor</th><th>GSTIN</th><th>Entered</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>File</th><th>Tally</th><th></th></tr>' +
       (rows.length ? rows.map(b => { const k = pbCalc(b); const V = pbVoucher(b);
         return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
-          '<td class="num">' + k.lines.length + '</td><td class="num">' + money(k.taxable) + '</td><td class="num">' + money(k.tax) + (k.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(k.total) + '</b></td>' +
+          '<td class="num">' + (k.acct ? '<span class="muted small" title="from GSTR-2B: ledger entry, no items">2B</span>' : k.lines.length) + '</td><td class="num">' + money(k.taxable) + '</td><td class="num">' + money(k.tax) + (k.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(k.total) + '</b></td>' +
           '<td>' + (b.file ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
           '<td>' + (b.tally_at ? '<span class="ok-txt">Sent</span><div class="small muted">' + fmtDT(b.tally_at) + ' · ' + esc(b.tally_by || '') + '</div>' : V.why.length ? '<span class="late-txt small">' + esc(V.why.join(', ')) + '</span>' : '<span class="pend-txt">Pending</span>') + '</td>' +
           '<td class="nowrap right">' + (ed && pc && !V.why.length ? '<button class="btn sm' + (b.tally_at ? '' : ' primary') + '" data-act="pb-send" data-id="' + esc(b.id) + '"' + (b.tally_at ? ' data-confirm="' + esc(b.no) + ' was already sent to Tally. Send again? Check Tally first so it is not entered twice."' : '') + '>' + (b.tally_at ? 'Send again' : 'Send to Tally') + '</button> ' : '') +
-          (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && !b.tally_at ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
+          (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && !b.tally_at && b.mode !== 'acct' ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
         : '<tr><td colspan="12" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>';
     if (!pc) h += '<div class="small muted" style="margin-top:8px">Send to Tally works on the computer that runs TallyPrime — open Nexus there and tick "This computer has Tally". XML download works anywhere.</div>';
     setMain(h);
@@ -219,4 +223,88 @@ ACTIONS['pb-xml'] = el => {
   const dl = (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/xml' })); a.download = name; a.click(); };
   const base = String(b.no).replace(/[^A-Za-z0-9]+/g, '_'); dl(base + '_1_masters.xml', tallyMastersXml(V)); setTimeout(() => dl(base + '_2_voucher.xml', tallyVoucherXml(V)), 400);
   flash('Two files downloaded. In Tally: Import › Masters (file 1), then Import › Transactions (file 2).');
+};
+
+/* ---------- GSTR-2B / 2A Excel: one row per invoice (or per tax rate of it) → ledger-only purchase bills ---------- */
+// headers: GSTIN of supplier · Trade/Legal name · Invoice number · Invoice type · Invoice Date · Invoice Value · Place of supply ·
+// Supply Attract Reverse Charge · Taxable Value · Integrated Tax · Central Tax · State/UT Tax (Cess if any)
+function pbLoadXlsx() { return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('Could not load the Excel reader — check the internet')); document.head.appendChild(sc); }); }
+function pbXlDate(v) {
+  if (v instanceof Date && !isNaN(v)) return ymdOf(v);
+  if (typeof v === 'number' && v > 20000) { const d = new Date(Math.round((v - 25569) * 864e5)); return d.toISOString().slice(0, 10); }
+  const s = String(v || '').trim(); let m = /^(\d{1,2})[-/.](\d{1,2}|[A-Za-z]{3})[-/.](\d{2,4})$/.exec(s);
+  if (m) { const mon = isNaN(+m[2]) ? ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[2].toLowerCase()) + 1 : +m[2]; const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + String(mon).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0'); }
+  m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return m ? m[0] : '';
+}
+async function pbReadG2b(file) {
+  await pbLoadXlsx();
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+  const byKey = new Map(); let sheetsUsed = [];
+  wb.SheetNames.forEach(sn => {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
+    // the header row: the one that names the supplier GSTIN and the invoice number (credit-note sheets name a note number and are left out)
+    const hasInv = r => (r || []).some(c => /invoice\s*(number|no)/i.test(String(c)));
+    const hi = rows.findIndex((r, i) => r.some(c => /gstin\s*of\s*supplier/i.test(String(c))) && (hasInv(r) || hasInv(rows[i + 1])));
+    if (hi < 0) return;
+    // GSTR-2B has a 2-row header: join it with the row below where that one names the tax columns
+    const H = rows[hi].map((c, i) => (String(c) + ' ' + String((rows[hi + 1] || [])[i] || '')).replace(/\s+/g, ' ').trim().toLowerCase());
+    const col = re => H.findIndex(h => re.test(h));
+    const C = { g: col(/gstin of supplier/), n: col(/trade|legal name/), no: col(/invoice (number|no)/), type: col(/invoice type/), d: col(/invoice date/), val: col(/invoice value/), pos: col(/place of supply/), rc: col(/reverse charge/), tv: col(/taxable value/), ig: col(/integrated tax/), cg: col(/central tax/), sg: col(/state\/?ut tax|state tax/) };
+    if (C.g < 0 || C.no < 0 || C.tv < 0) return;
+    sheetsUsed.push(sn);
+    rows.slice(hi + (hasInv(rows[hi]) ? 1 : 2)).forEach(r => {
+      const g = pbGstin(r[C.g]); const no = String(r[C.no] == null ? '' : r[C.no]).trim();
+      if (!/^[0-9]{2}[A-Z0-9]{13}$/.test(g) || !no) return;
+      const k = g + '|' + norm(no); const x = byKey.get(k) || { gstin: g, vendor: String(r[C.n] || '').trim(), bill_no: no, type: C.type >= 0 ? String(r[C.type] || '') : '', bill_date: pbXlDate(r[C.d]), total: num(String(r[C.val]).replace(/,/g, '')), pos: C.pos >= 0 ? String(r[C.pos] || '') : '', rc: C.rc >= 0 && /^y/i.test(String(r[C.rc])), taxable: 0, igst: 0, cgst: 0, sgst: 0, rows: 0 };
+      const n2 = v => num(String(v == null ? '' : v).replace(/,/g, ''));
+      x.taxable = pbR2(x.taxable + n2(r[C.tv])); if (C.ig >= 0) x.igst = pbR2(x.igst + n2(r[C.ig])); if (C.cg >= 0) x.cgst = pbR2(x.cgst + n2(r[C.cg])); if (C.sg >= 0) x.sgst = pbR2(x.sgst + n2(r[C.sg])); x.rows++;
+      byKey.set(k, x);
+    });
+  });
+  if (!sheetsUsed.length) throw new Error('No sheet with the columns "GSTIN of supplier" and "Invoice number" was found');
+  return Array.from(byKey.values());
+}
+ACTIONS['pb-g2b'] = () => {
+  if (!pbCan()) return;
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return; flash('Reading ' + esc(f.name) + '…');
+    let list; try { list = await pbReadG2b(f); } catch (e) { flash(esc(e.message), 'err'); return; }
+    const rowsH = list.map(x => { const ven = Store.all('vendors').find(v => pbGstin(v.gstin) === x.gstin); x.vendor = ven ? ven.name : x.vendor; x.state = gstState(x.gstin) || '';
+      const dup = pbDup({ id: '', bill_no: x.bill_no, gstin: x.gstin, vendor: x.vendor }); x.skip = dup ? 'already in Nexus' : x.rc ? 'reverse charge — enter by hand' : !x.bill_date ? 'no invoice date' : !(x.taxable > 0) ? 'no taxable value' : '';
+      return x; });
+    const ok = rowsH.filter(x => !x.skip);
+    const old = $('#g2bDlg'); if (old) old.remove();
+    const d = document.createElement('div'); d.id = 'g2bDlg'; d.className = 'dlg-back';
+    d.innerHTML = '<div class="dlg hx-dlg"><div class="dlg-h">GSTR-2B import — ' + esc(f.name) + '</div><div class="small" style="margin:6px 0"><b>' + ok.length + '</b> to import · ' + (rowsH.length - ok.length) + ' left out</div>' +
+      '<div class="tbl-wrap" style="max-height:55vh;overflow:auto"><table class="nopage nofilter"><tr><th>Supplier</th><th>GSTIN</th><th>Invoice No</th><th>Date</th><th class="num">Taxable</th><th class="num">IGST</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">Invoice Value</th><th>Tally</th><th></th></tr>' +
+      rowsH.map(x => { const inter = x.igst > 0 || (!x.cgst && !x.sgst && norm(x.state) !== norm(pbConsState())); const L = tLeds(inter);
+        return '<tr' + (x.skip ? ' class="muted"' : '') + '><td>' + esc(x.vendor) + '</td><td class="nowrap">' + esc(x.gstin) + '</td><td>' + esc(x.bill_no) + '</td><td class="nowrap">' + (x.bill_date ? fmtD(x.bill_date) : '') + '</td><td class="num">' + money(x.taxable) + '</td><td class="num">' + money(x.igst) + '</td><td class="num">' + money(x.cgst) + '</td><td class="num">' + money(x.sgst) + '</td><td class="num"><b>' + money(x.total) + '</b></td>' +
+          '<td class="small">' + esc(L.purchase) + '</td><td class="small ' + (x.skip ? 'late-txt' : 'ok-txt') + '">' + esc(x.skip || 'new') + '</td></tr>'; }).join('') + '</table></div>' +
+      '<div class="dlg-f"><span class="small muted">Each invoice becomes a ledger entry in Tally (no items): party, PURCHASE LOCAL / CENTRAL with the taxable value, and the tax ledgers.</span><span class="grow"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-go' + (ok.length ? '' : ' disabled') + '>Import ' + ok.length + ' bill(s)</button></div></div>';
+    document.body.appendChild(d);
+    d.addEventListener('click', ev => {
+      if (ev.target.closest('[data-x]') || ev.target === d) { d.remove(); return; }
+      if (!ev.target.closest('[data-go]')) return;
+      const at = nowIso();
+      ok.forEach(x => Store.put('purchase_bills', { id: uid(), no: x.bill_no, mode: 'acct', src: 'gstr2b', at, by: ME.name, vendor: x.vendor, gstin: x.gstin, state: x.state, address: (Store.all('vendors').find(v => pbGstin(v.gstin) === x.gstin) || {}).address || '',
+        bill_no: x.bill_no, bill_date: x.bill_date, inv_type: x.type, pos: x.pos, total: pbR2(x.total || (x.taxable + x.igst + x.cgst + x.sgst)), taxable: x.taxable, acct: { igst: x.igst, cgst: x.cgst, sgst: x.sgst }, tax: pbR2(x.igst + x.cgst + x.sgst), lines: [], freight: 0, file: '' }));
+      audit('pbill.import_g2b', f.name, ok.length + ' bill(s) imported, ' + (rowsH.length - ok.length) + ' left out');
+      d.remove(); flash(ok.length + ' bill(s) imported from GSTR-2B.' + (tallyPc() ? ' Press "Send all to Tally".' : '')); VIEWS.pbills.render();
+    });
+  };
+  inp.click();
+};
+ACTIONS['pb-send-all'] = async el => {
+  if (!pbCan()) return; el.disabled = true;
+  const todo = pbAll().filter(b => !b.tally_at && !pbVoucher(b).why.length); let ok = 0; const bad = [];
+  for (const b of todo) {
+    const V = pbVoucher(b);
+    try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); }
+    catch (e) { bad.push(b.bill_no + ': Tally not reachable'); break; }
+    const x = Store.get('purchase_bills', b.id); x.tally_at = nowIso(); x.tally_by = ME.name; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); ok++;
+    await new Promise(r => setTimeout(r, 400));
+  }
+  audit('tally.pbill_all', 'Purchase Bills', ok + ' sent' + (bad.length ? ', stopped: ' + bad.join('; ') : ''));
+  flash(ok + ' bill(s) sent to Tally.' + (bad.length ? ' ' + esc(bad.join('; ')) : ' Check them in Tally › Day Book.'), bad.length ? 'err' : ''); VIEWS.pbills.render();
 };

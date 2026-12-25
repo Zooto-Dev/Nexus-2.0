@@ -140,11 +140,11 @@ function tallyVoucherXml(V) {
   const c = Object.assign(tallyCfg(), tLeds(V.inter)); const g0 = V.g0;
   const pos = (n, l, amt, party) => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(l) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (party ? 'No' : 'Yes') + '</ISDEEMEDPOSITIVE>' + (party ? '<ISPARTYLEDGER>Yes</ISPARTYLEDGER>' : '') +
     '<AMOUNT>' + (party ? tAmt(amt) : '-' + tAmt(amt)) + '</AMOUNT>' + (party ? '<BILLALLOCATIONS.LIST><NAME>' + tx(g0.invoice || g0.no) + '</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>' + tAmt(amt) + '</AMOUNT></BILLALLOCATIONS.LIST>' : '') + '</LEDGERENTRIES.LIST>';
-  const inv = V.lines.map(x => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + tx(x.name) + '</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>' +
+  const inv = V.acct ? '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(c.purchase) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + tAmt(V.taxable) + '</AMOUNT></LEDGERENTRIES.LIST>' : V.lines.map(x => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + tx(x.name) + '</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>' +
     '<RATE>' + x.rate + '/' + tx(x.unit) + '</RATE><AMOUNT>-' + tAmt(x.amt) + '</AMOUNT><ACTUALQTY> ' + x.qty + ' ' + tx(x.unit) + '</ACTUALQTY><BILLEDQTY> ' + x.qty + ' ' + tx(x.unit) + '</BILLEDQTY>' +
     '<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>' + tx(c.purchase) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + tAmt(x.amt) + '</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>').join('');
   const narr = V.narr ? V.narr + (c.edu ? ' · real date ' + fmtD(g0.invoice_date || g0.date) : '') : 'Nexus ' + g0.no + ' · PO ' + Array.from(new Set(V.parts.map(g => g.po_no).filter(Boolean))).join(', ') + (c.edu ? ' · real date ' + fmtD(g0.invoice_date || g0.date) : '');
-  return tEnv('Vouchers', '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="' + tx(V.rid) + '" VCHTYPE="Purchase" ACTION="Create" OBJVIEW="Invoice Voucher View">' +
+  return tEnv('Vouchers', '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="' + tx(V.rid) + '" VCHTYPE="Purchase" ACTION="Create" OBJVIEW="' + (V.acct ? 'Accounting Voucher View' : 'Invoice Voucher View') + '">' +
     '<DATE>' + tDate(V.date) + '</DATE><VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME><VOUCHERNUMBER>' + tx(g0.no) + '</VOUCHERNUMBER>' +
     '<REFERENCE>' + tx(g0.invoice || '') + '</REFERENCE>' + (g0.invoice_date ? '<REFERENCEDATE>' + tDate(c.edu ? V.date : g0.invoice_date) + '</REFERENCEDATE>' : '') +
     '<PARTYLEDGERNAME>' + tx(V.v.name) + '</PARTYLEDGERNAME><PARTYNAME>' + tx(V.v.name) + '</PARTYNAME>' + (V.v.gstin ? '<PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') +
@@ -155,7 +155,7 @@ function tallyVoucherXml(V) {
       (V.cons.gstin ? '<CONSIGNEEGSTIN>' + tx(V.cons.gstin) + '</CONSIGNEEGSTIN><CMPGSTIN>' + tx(V.cons.gstin) + '</CMPGSTIN><CMPGSTREGISTRATIONTYPE>Regular</CMPGSTREGISTRATIONTYPE>' : '') +
       (V.cons.state ? '<CONSIGNEESTATENAME>' + tx(V.cons.state) + '</CONSIGNEESTATENAME><CMPGSTSTATE>' + tx(V.cons.state) + '</CMPGSTSTATE>' : '') +
       (tAddrLines(V.cons.address).length ? '<BASICBUYERADDRESS.LIST TYPE="String">' + tAddrLines(V.cons.address).map(a => '<BASICBUYERADDRESS>' + tx(a) + '</BASICBUYERADDRESS>').join('') + '</BASICBUYERADDRESS.LIST>' : '') : '') +
-    '<ISINVOICE>Yes</ISINVOICE><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><NARRATION>' + tx(narr) + '</NARRATION>' +
+    (V.acct ? '<ISINVOICE>No</ISINVOICE><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>' : '<ISINVOICE>Yes</ISINVOICE><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>') + '<NARRATION>' + tx(narr) + '</NARRATION>' +
     pos(0, V.v.name, V.total, true) + inv +
     (V.igst ? pos(0, c.igst, V.igst) : '') + (V.cgst ? pos(0, c.cgst, V.cgst) : '') + (V.sgst ? pos(0, c.sgst, V.sgst) : '') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(x.ledger) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (x.amt > 0 ? 'Yes' : 'No') + '</ISDEEMEDPOSITIVE><AMOUNT>' + (x.amt > 0 ? '-' : '') + tAmt(Math.abs(x.amt)) + '</AMOUNT></LEDGERENTRIES.LIST>').join('') +
