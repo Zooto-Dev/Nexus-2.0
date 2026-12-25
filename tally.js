@@ -66,7 +66,9 @@ const tMast = () => Store.get('tally_masters', 'main') || { ledgers: [], items: 
 const tKey = s => String(s || '').toLowerCase().replace(/\bm\/s\.?\s*/g, '').replace(/\bprivate\b/g, 'pvt').replace(/\blimited\b/g, 'ltd').replace(/\bcompany\b/g, 'co').replace(/[^a-z0-9]+/g, '');
 function tallyLedgerFor(name, gstin) {
   const L = tMast().ledgers || []; const g = String(gstin || '').toUpperCase();
-  return (g && L.find(x => x.g && x.g.toUpperCase() === g)) || L.find(x => tKey(x.n) === tKey(name)) || null;
+  // a vendor with a GSTIN is matched ONLY by its GSTIN (unique per business); the name is used only for a vendor with no GSTIN
+  if (g) return L.find(x => x.g && x.g.toUpperCase() === g) || null;
+  return L.find(x => tKey(x.n) === tKey(name) && !x.g) || L.find(x => tKey(x.n) === tKey(name)) || null;
 }
 const tallyItemFor = name => (tMast().items || []).find(x => tKey(x.n) === tKey(name)) || null;
 // vendor in the company's own state (Haryana) → PURCHASE LOCAL with CGST + SGST input; any other state → PURCHASE CENTRAL with IGST input.
@@ -82,6 +84,8 @@ const tallyHasLedger = name => (tMast().ledgers || []).some(x => tKey(x.n) === t
 function tallyResolve(V) {
   if (V._res) return V; V._res = true;
   const led = tallyLedgerFor(V.v.name, V.v.gstin); V.partyNew = !led; V.nexusParty = V.v.name; if (led) V.v = Object.assign({}, V.v, { name: led.n });
+  // a new vendor whose name is already taken in Tally by another GSTIN gets its GSTIN in the ledger name, so the entry never lands on the other party
+  if (!led && V.v.gstin && (tMast().ledgers || []).some(x => tKey(x.n) === tKey(V.v.name) && String(x.g || '').toUpperCase() !== String(V.v.gstin).toUpperCase())) V.v = Object.assign({}, V.v, { name: String(V.v.name).slice(0, 80) + ' - ' + V.v.gstin });
   V.lines.forEach(x => { const it = tallyItemFor(x.name); x.itemNew = !it; if (it) { x.name = it.n; if (it.u) x.unit = it.u; } });
   return V;
 }

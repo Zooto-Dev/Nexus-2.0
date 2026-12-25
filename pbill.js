@@ -68,7 +68,7 @@ async function pbAiRead(better) {
     const r = await aiCall({ action: 'bill', data: m[2], media_type: m[1] === 'image/jpg' ? 'image/jpeg' : m[1], better: !!better });
     const b = r.bill || {}; d.ai = { model: r.model || '', unclear: b.unclear || [], at: nowIso() };
     const g = pbGstin(b.vendor_gstin);
-    const ven = (g && Store.all('vendors').find(v => pbGstin(v.gstin) === g)) || Store.all('vendors').find(v => norm(v.name) === norm(b.vendor_name || ''));
+    const ven = g ? Store.all('vendors').find(v => pbGstin(v.gstin) === g) : Store.all('vendors').find(v => norm(v.name) === norm(b.vendor_name || ''));   // GSTIN only, when the bill has one
     Object.assign(d, { vendor: ven ? ven.name : String(b.vendor_name || ''), gstin: ven ? pbGstin(ven.gstin) || g : g, state: ven && ven.state ? ven.state : (g.length === 15 ? gstState(g) : ''), address: ven ? ven.address || b.vendor_address || '' : String(b.vendor_address || d.address || ''),
       bill_no: String(b.bill_no || ''), bill_date: /^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') ? b.bill_date : d.bill_date, po_no: String(b.po_no || ''), freight: num(b.freight) || '', total: num(b.total) || '',
       lines: (b.lines || []).map(l => { const mm = pbMatchItem(l.description, l.hsn); const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; }) });
