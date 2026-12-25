@@ -6,7 +6,7 @@
    are sent first with ACTION="Create": an existing master is never altered. A file download is the fallback
    (Tally: Import › Masters, then Import › Transactions). */
 'use strict';
-const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase: 'Purchase', cgst: 'Input CGST', sgst: 'Input SGST', igst: 'Input IGST', party_group: 'Sundry Creditors' };
+const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase: 'Purchase', cgst: 'Input CGST', sgst: 'Input SGST', igst: 'Input IGST', party_group: 'Sundry Creditors', freight: 'Freight Inward', round: 'Round Off' };
 const tallyCfg = () => Object.assign({}, TALLY_DEF, settings().tally || {});
 const tallyPc = v => { try { if (v === undefined) return localStorage.getItem('nx_tally_pc') === '1'; localStorage.setItem('nx_tally_pc', v ? '1' : '0'); } catch (e) { } return false; };
 const TL_UI = { st: 'pending', q: '' };
@@ -48,6 +48,8 @@ function tallyVoucher(parts) {
   const total = Math.round((taxable + cgst + sgst + igst) * 100) / 100;
   if (!lines.length) why.push('no accepted quantity');
   if (!v.gstin) why.push('vendor has no GST No');
+  const pb = typeof pbAll === 'function' ? pbAll().find(b => b.tally_at && norm(b.bill_no) === norm(g0.invoice) && norm(b.vendor) === norm(g0.vendor)) : null;
+  if (pb) why.push('this bill went to Tally as ' + pb.no + ' (Purchase Bills)');
   let date = g0.invoice_date || g0.date || todayYmd();
   if (c.edu) date = String(date).slice(0, 8) + '01';   // Educational mode takes only the 1st, 2nd and 31st
   return { g0, parts, v, venState, compState, inter, lines, taxable, cgst, sgst, igst, total, date, why, rid: 'nexus-grn-' + (g0.group || g0.id) };
@@ -67,6 +69,7 @@ function tallyMastersXml(V) {
     led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
       (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') + (V.v.address ? '<ADDRESS.LIST><ADDRESS>' + tx(String(V.v.address).slice(0, 200)) + '</ADDRESS></ADDRESS.LIST>' : '')) +
     led(c.purchase, 'Purchase Accounts', '<GSTAPPLICABLE>Applicable</GSTAPPLICABLE><AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
+    (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +
     (V.inter ? led(c.igst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>')
       : led(c.cgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
 }
@@ -77,7 +80,7 @@ function tallyVoucherXml(V) {
   const inv = V.lines.map(x => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + tx(x.name) + '</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>' +
     '<RATE>' + x.rate + '/' + tx(x.unit) + '</RATE><AMOUNT>-' + tAmt(x.amt) + '</AMOUNT><ACTUALQTY> ' + x.qty + ' ' + tx(x.unit) + '</ACTUALQTY><BILLEDQTY> ' + x.qty + ' ' + tx(x.unit) + '</BILLEDQTY>' +
     '<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>' + tx(c.purchase) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + tAmt(x.amt) + '</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>').join('');
-  const narr = 'Nexus ' + g0.no + ' · PO ' + Array.from(new Set(V.parts.map(g => g.po_no).filter(Boolean))).join(', ') + (c.edu ? ' · real date ' + fmtD(g0.invoice_date || g0.date) : '');
+  const narr = V.narr ? V.narr + (c.edu ? ' · real date ' + fmtD(g0.invoice_date || g0.date) : '') : 'Nexus ' + g0.no + ' · PO ' + Array.from(new Set(V.parts.map(g => g.po_no).filter(Boolean))).join(', ') + (c.edu ? ' · real date ' + fmtD(g0.invoice_date || g0.date) : '');
   return tEnv('Vouchers', '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="' + tx(V.rid) + '" VCHTYPE="Purchase" ACTION="Create" OBJVIEW="Invoice Voucher View">' +
     '<DATE>' + tDate(V.date) + '</DATE><VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME><VOUCHERNUMBER>' + tx(g0.no) + '</VOUCHERNUMBER>' +
     '<REFERENCE>' + tx(g0.invoice || '') + '</REFERENCE>' + (g0.invoice_date ? '<REFERENCEDATE>' + tDate(c.edu ? V.date : g0.invoice_date) + '</REFERENCEDATE>' : '') +
@@ -86,6 +89,7 @@ function tallyVoucherXml(V) {
     '<ISINVOICE>Yes</ISINVOICE><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><NARRATION>' + tx(narr) + '</NARRATION>' +
     pos(0, V.v.name, V.total, true) + inv +
     (V.igst ? pos(0, c.igst, V.igst) : '') + (V.cgst ? pos(0, c.cgst, V.cgst) : '') + (V.sgst ? pos(0, c.sgst, V.sgst) : '') +
+    (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(x.ledger) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (x.amt > 0 ? 'Yes' : 'No') + '</ISDEEMEDPOSITIVE><AMOUNT>' + (x.amt > 0 ? '-' : '') + tAmt(Math.abs(x.amt)) + '</AMOUNT></LEDGERENTRIES.LIST>').join('') +
     '</VOUCHER></TALLYMESSAGE>');
 }
 // posts to Tally; the answer cannot be read by a web page, so success means "Tally took the request"
@@ -167,11 +171,13 @@ ACTIONS['tl-cfg'] = () => {
     { k: 'sgst', l: 'Input SGST ledger', value: c.sgst, req: true },
     { k: 'igst', l: 'Input IGST ledger', value: c.igst, req: true },
     { k: 'party_group', l: 'Group for new vendor ledgers', value: c.party_group, req: true },
+    { k: 'freight', l: 'Freight ledger (purchase bills)', value: c.freight, req: true },
+    { k: 'round', l: 'Round-off ledger (purchase bills)', value: c.round, req: true },
     { k: 'edu', l: 'Educational mode (test Tally: date = 1st of month)', type: 'select', options: ['No', 'Yes'], value: c.edu ? 'Yes' : 'No' },
     { k: 'auto', l: 'Send automatically when a GRN is final (on the Tally computer)', type: 'select', options: ['No', 'Yes'], value: c.auto ? 'Yes' : 'No' }
   ], 'Save', v => {
     if (!/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(String(v.url).trim())) { flash('Tally address must look like http://localhost:9000', 'err'); return false; }
-    const s = settings(); s.tally = { url: String(v.url).trim().replace(/\/$/, ''), company: String(v.company || '').trim(), purchase: v.purchase.trim(), cgst: v.cgst.trim(), sgst: v.sgst.trim(), igst: v.igst.trim(), party_group: v.party_group.trim(), edu: v.edu === 'Yes', auto: v.auto === 'Yes' };
+    const s = settings(); s.tally = { url: String(v.url).trim().replace(/\/$/, ''), company: String(v.company || '').trim(), purchase: v.purchase.trim(), cgst: v.cgst.trim(), sgst: v.sgst.trim(), igst: v.igst.trim(), party_group: v.party_group.trim(), freight: v.freight.trim(), round: v.round.trim(), edu: v.edu === 'Yes', auto: v.auto === 'Yes' };
     Store.setSettings(s); audit('tally.settings', 'Tally', JSON.stringify(s.tally)); flash('Tally settings saved.'); VIEWS.tally.render();
   });
 };

@@ -1584,3 +1584,22 @@ Problems & fixes:
 - Red reason in the Tally column (no rate / no GST No / no accepted qty) -> fix the PO rate or vendor GST No first.
 - Sent twice by mistake -> delete the extra voucher in Tally.
 Keywords: tally, tally prime, purchase voucher, tally entry, tally sync, grn tally, tally mein daalna, xml import
+
+## Accounts > Purchase Bills
+Menu: Accounts > Purchase Bills
+Who: module `accounts`; Edit (or Super Admin) uploads, edits and sends; AI reading only for users ticked in Ask Nexus › 👥.
+Purpose: Enter a vendor bill straight in Accounts (upload the PDF / photo, AI reads it), check it, and send it to TallyPrime as a Purchase voucher — without a GRN.
+How to:
+1. + Upload bill → 📎 Attach bill (PDF up to 2 MB, or a photo).
+2. ✨ Fill from bill (AI): vendor (matched to Vendors by GSTIN / name), GSTIN, bill no. and date, PO no., item lines (item, HSN, qty, UOM, rate, GST %), freight and total. "Read again (better)" uses the stronger model.
+3. Check every field. Item = the Tally stock item name (pick a Nexus item from the list, or keep the bill's name). Vendor state decides IGST (other state) or CGST + SGST (same state as the company GSTIN).
+4. Total as on bill must match lines + GST + freight within ₹5 (the difference goes to Round Off). Save bill.
+5. On the Tally computer (tick "This computer has Tally"): Send to Tally. Or XML → two files for Tally Import (Masters, then Transactions).
+Values & status: PB-number; Pending / Sent (time, who). Ledgers from Tally Sync ⚙ Settings: Purchase, Input CGST / SGST / IGST, Freight Inward, Round Off; new vendor ledgers under Sundry Creditors.
+Effects: Missing masters are created in Tally first (never altered). A bill whose invoice already has a GRN cannot be saved here (send that GRN from Tally Sync); a GRN whose bill was sent from here shows the reason in Tally Sync and cannot be sent again — no double entry.
+Problems & fixes:
+- "lines do not match the bill total" -> a qty / rate / GST % read wrong -> correct the line or the total.
+- "this invoice has GRN …" -> the purchase came through the store -> use Accounts › Tally Sync.
+- Fill from bill (AI) not shown -> user not in AI access -> Super Admin ticks the user in Ask Nexus › 👥, or fill by hand.
+- Voucher not in Tally -> see Tally Sync problems (Tally open, server on, right company, Educational mode date = 1st).
+Keywords: purchase bill, bill upload, invoice upload, accounts entry, bill padhna, tally purchase, purchase voucher, ai bill
