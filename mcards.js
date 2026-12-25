@@ -17,6 +17,10 @@ function mcCardify(root) {
       let i = 0; Array.from(r.cells).forEach(c => { const lab = heads[i] || ''; if (lab && !c.hasAttribute('data-l')) c.setAttribute('data-l', lab); if (!lab) c.classList.add('mc-nol'); if ((c.colSpan || 1) > 2) c.classList.add('mc-wide');
         // the value sits in one box on the right, however many pieces the cell has
         if (lab && (c.colSpan || 1) <= 2 && !c.querySelector(':scope > .mc-v')) { const v = document.createElement('span'); v.className = 'mc-v'; while (c.firstChild) v.appendChild(c.firstChild); c.appendChild(v); }
+        // long text, boxes to type in and rows of buttons take the full width of the card
+        const txt = String(c.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt.length > 24 || c.querySelector('input:not([type=checkbox]):not([type=radio]), select, textarea') || c.querySelectorAll('.btn, button').length > 1) c.classList.add('mc-long');
+        if (!txt && !c.querySelector('input, select, textarea, img, button, svg')) c.classList.add('mc-empty');
         i += c.colSpan || 1; });
       if (r.cells.length === 1) r.classList.add('mc-one');
     });
