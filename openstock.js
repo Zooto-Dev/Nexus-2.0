@@ -3,7 +3,10 @@
 const OS_UI = { q: '', msg: '' };
 const osAll = () => Store.all('opening_stock');
 const osLive = code => osAll().find(x => norm(x.material) === norm(code) && x.status !== 'Rejected');   // one opening per item
-const osCanApprove = () => isSuperAdmin() || canApprove();
+// approvers: Super Admin, the usual approvers, and the users listed in settings.os_approvers (they may approve their own entries)
+const osExtra = () => !!ME && (settings().os_approvers || []).includes(ME.id);
+const osCanApprove = () => isSuperAdmin() || canApprove() || osExtra();
+const osSelfOk = () => isSuperAdmin() || osExtra();
 // the item typed or picked in the search box: 'Name — CODE' from the list, or a bare code, or an exact item name
 function osPickCode(v) {
   v = String(v || '').trim(); if (!v) return '';
@@ -39,7 +42,9 @@ VIEWS.openstock = {
     const pend = osAll().filter(x => x.status === 'Pending');
     const mats = Store.all('materials').filter(m => !osLive(m.code)).sort((a, b) => a.code.localeCompare(b.code));
     let h = '<div class="toolbar"><input id="osQ" placeholder="Search item / no…" value="' + esc(OS_UI.q) + '"><span class="grow"></span>' +
-      (appr && pend.length ? '<button class="btn primary" data-act="os-approve-all" data-confirm="Approve all ' + pend.length + ' pending?">Approve all (' + pend.length + ')</button>' : '') +
+      (appr && pend.length ? '<button class="btn primary" data-act="os-sel" disabled>Approve selected (0)</button><button class="btn" data-act="os-sel-no" disabled>Reject selected</button>' : '') +
+      (appr && pend.length ? '<button class="btn" data-act="os-approve-all" data-confirm="Approve all ' + pend.length + ' pending?">Approve all (' + pend.length + ')</button>' : '') +
+      (isSuperAdmin() ? '<button class="btn" data-act="os-appr" title="Who approves opening stock">👥 Approvers</button>' : '') +
       '<button class="btn" data-act="os-template">CSV template</button>' +
       (edit ? '<label class="btn">Upload CSV<input type="file" id="osFile" accept=".csv,text/csv" class="hidden"></label>' : '') +
       '<button class="btn" data-act="os-csv">Export CSV</button></div>';
@@ -48,8 +53,8 @@ VIEWS.openstock = {
       '<td id="osUom"></td><td><input id="osQty" type="number" min="0" step="any" class="num"></td><td id="osRate" class="num"></td>' +
       '<td><input id="osRack"></td><td><input id="osDate" type="date" value="' + todayYmd() + '"></td><td><button class="btn primary" data-act="os-add">Add</button></td></tr></table>' +
       (msg ? '<div class="late-txt small">' + esc(msg) + '</div>' : '') + '</div>';
-    h += '<div class="tbl-wrap"><table><tr><th>No</th><th>Date</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Value</th><th>Rack</th><th>Entered by</th><th>Status</th><th>Approved by</th><th></th></tr>' +
-      list.map(({ x, m }) => '<tr' + (x.status === 'Rejected' ? ' class="muted"' : '') + '><td class="nowrap">' + esc(x.no) + '</td><td class="nowrap">' + fmtD(x.date) + '</td><td><b>' + esc(x.material) + '</b></td><td>' + esc(m.name || '') + '</td><td>' + esc(x.uom || m.uom || '') + '</td>' +
+    h += '<div class="tbl-wrap"><table><tr>' + (appr ? '<th style="width:28px" class="nofilter"><input type="checkbox" id="osAllCk" title="Select all pending"></th>' : '') + '<th>No</th><th>Date</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Value</th><th>Rack</th><th>Entered by</th><th>Status</th><th>Approved by</th><th></th></tr>' +
+      list.map(({ x, m }) => '<tr' + (x.status === 'Rejected' ? ' class="muted"' : '') + '>' + (appr ? '<td>' + (x.status === 'Pending' && (x.by !== ME.name || osSelfOk()) ? '<input type="checkbox" data-osck="' + esc(x.id) + '">' : '') + '</td>' : '') + '<td class="nowrap">' + esc(x.no) + '</td><td class="nowrap">' + fmtD(x.date) + '</td><td><b>' + esc(x.material) + '</b></td><td>' + esc(m.name || '') + '</td><td>' + esc(x.uom || m.uom || '') + '</td>' +
         '<td class="num">' + qtyFmt(x.qty) + '</td><td class="num">' + money(x.rate) + '</td><td class="num">' + money(num(x.qty) * num(x.rate)) + '</td><td>' + esc(x.rack || '') + '</td><td>' + esc(x.by) + '<div class="small muted">' + fmtDT(x.at) + '</div></td>' +
         '<td>' + (x.status === 'Approved' ? '<span class="ok-txt">Approved</span>' : x.status === 'Rejected' ? '<span class="late-txt">Rejected</span>' : 'Pending') + '</td><td>' + esc(x.approved_by || '') + (x.approved_at ? '<div class="small muted">' + fmtDT(x.approved_at) + '</div>' : '') + '</td>' +
         '<td class="nowrap">' + (x.status === 'Pending' && appr ? '<button class="btn sm primary" data-act="os-approve" data-id="' + esc(x.id) + '">Approve</button><button class="btn sm" data-act="os-reject" data-id="' + esc(x.id) + '" data-confirm="Reject ' + esc(x.no) + '?">Reject</button>' : '') +
@@ -70,9 +75,9 @@ function osSetStatus(x, st) {
   x.status = st; x.approved_by = ME.name; x.approved_at = nowIso(); Store.put('opening_stock', x);
   audit('opening_stock.' + (st === 'Approved' ? 'approve' : 'reject'), x.no, x.material + ' × ' + qtyFmt(x.qty));
 }
-ACTIONS['os-approve'] = el => { if (!osCanApprove()) return; const x = Store.get('opening_stock', el.dataset.id); if (!x || x.status !== 'Pending') return; if (x.by === ME.name && !isSuperAdmin()) { flash('You entered ' + esc(x.no) + ' — someone else must approve it.', 'err'); return; } osSetStatus(x, 'Approved'); flash(esc(x.no) + ' approved — added to stock.'); VIEWS.openstock.render(); };
+ACTIONS['os-approve'] = el => { if (!osCanApprove()) return; const x = Store.get('opening_stock', el.dataset.id); if (!x || x.status !== 'Pending') return; if (x.by === ME.name && !osSelfOk()) { flash('You entered ' + esc(x.no) + ' — someone else must approve it.', 'err'); return; } osSetStatus(x, 'Approved'); flash(esc(x.no) + ' approved — added to stock.'); VIEWS.openstock.render(); };
 ACTIONS['os-reject'] = el => { if (!osCanApprove()) return; const x = Store.get('opening_stock', el.dataset.id); if (!x || x.status !== 'Pending') return; osSetStatus(x, 'Rejected'); VIEWS.openstock.render(); };
-ACTIONS['os-approve-all'] = () => { if (!osCanApprove()) return; const p = osAll().filter(x => x.status === 'Pending' && (x.by !== ME.name || isSuperAdmin())); p.forEach(x => osSetStatus(x, 'Approved')); flash(p.length + ' approved — added to stock.' + (osAll().some(x => x.status === 'Pending') ? ' Your own entries wait for someone else.' : '')); VIEWS.openstock.render(); };
+ACTIONS['os-approve-all'] = () => { if (!osCanApprove()) return; const p = osAll().filter(x => x.status === 'Pending' && (x.by !== ME.name || osSelfOk())); p.forEach(x => osSetStatus(x, 'Approved')); flash(p.length + ' approved — added to stock.' + (osAll().some(x => x.status === 'Pending') ? ' Your own entries wait for someone else.' : '')); VIEWS.openstock.render(); };
 ACTIONS['os-del'] = el => { const x = Store.get('opening_stock', el.dataset.id); if (!x || x.status !== 'Pending' || x.by !== ME.name) return; Store.del('opening_stock', x.id); audit('opening_stock.delete', x.no, x.material); VIEWS.openstock.render(); };
 ACTIONS['os-template'] = () => downloadCsv('opening-stock-template.csv', [['Item Code', 'Qty', 'Rack', 'Date (YYYY-MM-DD)']].concat(Store.all('materials').filter(m => !osLive(m.code)).sort((a, b) => a.code.localeCompare(b.code)).map(m => [m.code, '', m.rack || '', todayYmd()])));
 ACTIONS['os-csv'] = () => downloadCsv('opening-stock-' + todayYmd() + '.csv', [['No', 'Date', 'Item Code', 'Item Name', 'UOM', 'Qty', 'Rate', 'Value', 'Rack', 'Entered by', 'Status', 'Approved by']].concat(osAll().map(x => { const m = osMat(x.material) || {}; return [x.no, x.date, x.material, m.name || '', x.uom || m.uom || '', x.qty, x.rate, num(x.qty) * num(x.rate), x.rack || '', x.by, x.status, x.approved_by || '']; })));
@@ -115,3 +120,32 @@ function osUpload(file) {
   };
   rd.readAsText(file);
 }
+
+// tick the entries to approve or reject together; the buttons show how many are ticked
+function osSelSync() { const n = $$('[data-osck]:checked').length; $$('[data-act="os-sel"]').forEach(b => { b.disabled = !n; b.textContent = 'Approve selected (' + n + ')'; }); $$('[data-act="os-sel-no"]').forEach(b => { b.disabled = !n; b.textContent = 'Reject selected' + (n ? ' (' + n + ')' : ''); }); }
+document.addEventListener('change', e => { if (e.target.id === 'osAllCk') { $$('[data-osck]').forEach(c => { c.checked = e.target.checked; }); osSelSync(); } else if (e.target.dataset && e.target.dataset.osck !== undefined) osSelSync(); });
+function osSelDo(st) {
+  if (!osCanApprove()) return;
+  const L = $$('[data-osck]:checked').map(c => Store.get('opening_stock', c.dataset.osck)).filter(x => x && x.status === 'Pending' && (x.by !== ME.name || osSelfOk()));
+  if (!L.length) return;
+  if (st === 'Rejected' && !confirm('Reject ' + L.length + ' opening stock entr' + (L.length > 1 ? 'ies' : 'y') + '?')) return;
+  L.forEach(x => osSetStatus(x, st));
+  flash(L.length + (st === 'Approved' ? ' approved — added to stock.' : ' rejected.')); VIEWS.openstock.render();
+}
+ACTIONS['os-sel'] = () => osSelDo('Approved');
+ACTIONS['os-sel-no'] = () => osSelDo('Rejected');
+
+// Super Admin: users who approve opening stock (their own entries too)
+ACTIONS['os-appr'] = () => {
+  if (!isSuperAdmin()) return; const sel = new Set(settings().os_approvers || []);
+  const us = Store.all('users').filter(u => u.active !== false).sort((a, b) => (a.name || '') < (b.name || '') ? -1 : 1);
+  formDialog('Opening stock approvers', [{ type: 'html', value: '<div class="small muted" style="margin-bottom:6px">Ticked users can approve opening stock, also the entries they made themselves. Super Admin and the usual approvers always can.</div>' +
+    '<div class="tbl-wrap" style="max-height:50vh;overflow:auto"><table class="nopage nofilter no-card"><tr><th></th><th>Name</th><th>Department</th></tr>' +
+    us.map(u => '<tr><td><input type="checkbox" class="os-u" value="' + esc(u.id) + '"' + (sel.has(u.id) ? ' checked' : '') + '></td><td>' + esc(u.name || '') + '</td><td>' + esc(u.department || '') + '</td></tr>').join('') + '</table></div>' }],
+  'Save', () => {
+    const ids = $$('.os-u').filter(x => x.checked).map(x => x.value);
+    Store.setSettings(Object.assign({}, settings(), { os_approvers: ids }));
+    audit('settings.os_approvers', 'Opening stock', ids.map(id => (Store.get('users', id) || {}).name || id).join(', ') || '(none)');
+    flash('Opening stock approvers saved.'); VIEWS.openstock.render(); return '';
+  });
+};

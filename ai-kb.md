@@ -1376,6 +1376,7 @@ How to:
 1. Search/filter the table; red rows are below min level.
 Values & status: Stock = approved Opening Stock + approved Stock Adjustments + released GRN qty (+ approved excess) - approved issues + approved returns. Pending entries do not count. Reserved = qty held for a job card; Open stock = Stock - reserved (shown in Issuance). Free stock (used in requisition and kits) = Stock - open slips not yet issued - pending minus adjustments - approved kits/locked qty.
 Effects: Read only.
+Search bar on top: type any part of the item code, name, category, item type, rack or UOM (several words narrow it down); the count shows how many items match.
 Problems & fixes:
 - Stock galat / not matching -> something still pending (GRN on hold, opening stock or adjustment not approved, issue approved but not physically given) -> check those screens; to correct, raise a Stock Adjustment (never type over stock).
 - Stock is there but requisition says no stock -> free stock is lower because of open slips, pending minus adjustments or locked kits -> check Kits > Reserved stock and open slips.
@@ -1390,6 +1391,7 @@ How to:
 2. Approver clicks Approve / Reject, or "Approve all".
 Values & status: Pending -> Approved / Rejected. Rate is taken from the item's approved price. Your own Pending entry can be deleted by you.
 Effects: Adds to stock only when Approved.
+Approve together: tick the pending rows (or the header box for all) → Approve selected (N) / Reject selected, as in Price Approval. Approvers: Super Admin, the usual approvers, and users the Super Admin ticks in 👥 Approvers (now Neeraj Bisht) — these may approve their own entries too.
 Problems & fixes:
 - "already has opening stock" -> only one live entry per item -> use Stock Adjustment for changes.
 - "You entered OPS... - someone else must approve it" -> self approval blocked.

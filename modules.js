@@ -1529,13 +1529,14 @@ ACTIONS['req-reject'] = el => { const r = Store.get('requisitions', el.dataset.i
 
 VIEWS.stock = {
   mod: 'store', render() {
-    const { stk } = stockMaps();
-    const rows = Store.all('materials').map(m => ({ m, q: stk[norm(m.code)] || 0 })).sort((a, b) => a.m.code.localeCompare(b.m.code));
+    const { stk } = stockMaps(); const sq = norm(VIEWS.stock.q || '').split(/\s+/).filter(Boolean);
+    const rows = Store.all('materials').map(m => ({ m, q: stk[norm(m.code)] || 0 })).filter(x => !sq.length || sq.every(w => norm([x.m.code, x.m.name, x.m.group, x.m.item_type, x.m.rack, x.m.uom].join(' ')).includes(w))).sort((a, b) => a.m.code.localeCompare(b.m.code));
     const low = rows.filter(x => num(x.m.min_level) > 0 && x.q < num(x.m.min_level));
-    setMain('<div class="toolbar">' + (low.length ? '<span class="late-txt small"><b>' + low.length + ' item(s) below min level</b></span>' : '') + '<span class="grow"></span><button class="btn" data-act="stock-csv">Export CSV</button></div>' +
+    setMain('<div class="toolbar"><input id="stkQ" type="search" placeholder="🔍 Search item code, name, category, rack…" value="' + esc(VIEWS.stock.q || '') + '" style="flex:1;min-width:220px;max-width:520px"><span class="muted small">' + rows.length + ' item(s)</span>' + (low.length ? '<span class="late-txt small"><b>' + low.length + ' item(s) below min level</b></span>' : '') + '<span class="grow"></span><button class="btn" data-act="stock-csv">Export CSV</button></div>' +
       '<div class="tbl-wrap"><table><tr><th class="nofilter">Photo</th><th>Item Code</th><th>Item Name</th><th>Category</th><th>UOM</th><th>Rack</th><th class="num">Min Level</th><th class="num">Stock</th><th class="num">Price ₹</th><th>Status</th><th></th></tr>' +
       rows.map(x => { const lowRow = num(x.m.min_level) > 0 && x.q < num(x.m.min_level); return '<tr' + (lowRow ? ' style="background:#fdf3f3"' : x.q <= 0 ? ' class="muted"' : '') + '><td>' + matThumb(x.m) + '</td><td><b>' + esc(x.m.code) + '</b></td><td>' + esc(x.m.name) + '</td><td>' + esc(x.m.group || '') + '</td><td>' + esc(x.m.uom) + '</td><td>' + esc(x.m.rack || '') + '</td><td class="num">' + (num(x.m.min_level) ? qtyFmt(x.m.min_level) : '') + '</td><td class="num"><b>' + qtyFmt(x.q) + '</b></td><td class="num">' + poRateCell(x.m.code) + '</td><td>' + (lowRow ? '<span class="late-txt">Below min</span>' : '') + '</td><td>' + (prCanAsk() && !prPending(x.m.code) ? '<button class="btn sm" data-act="pr-ask" data-c="' + esc(x.m.code) + '">Price</button>' : '') + '</td></tr>'; }).join('') + '</table></div>');
     VIEWS.stock.rows = rows;
+    const qi = $('#stkQ'); if (qi) qi.addEventListener('input', () => { VIEWS.stock.q = qi.value; clearTimeout(VIEWS.stock.t); VIEWS.stock.t = setTimeout(() => { VIEWS.stock.render(); const i = $('#stkQ'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); });
   }
 };
 ACTIONS['stock-csv'] = () => downloadCsv('stock-' + todayYmd() + '.csv', [['Material', 'Name', 'Group', 'UOM', 'Stock']].concat((VIEWS.stock.rows || []).map(x => [x.m.code, x.m.name, x.m.group, x.m.uom, x.q])));
