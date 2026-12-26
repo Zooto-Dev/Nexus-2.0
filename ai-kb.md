@@ -1150,6 +1150,7 @@ Values & status: State is set from the first 2 digits of the GST No. PAN is take
 Effects: Vendor details are printed on the PO and used for WhatsApp. Renaming from the GST record also updates BOM / job card supplier and item vendor fields; old POs and GRNs keep the old name.
 Verified column: Email ✓ / Mobile ✓ when checked. A new or changed email gets a short mail (kept only if it does not bounce); a new or changed mobile gets a WhatsApp (kept only if WhatsApp reports delivered, up to 45 s). Verify button re-checks a vendor's existing email and mobile. Only the server can mark them verified.
 PIN code: the GST lookup now brings the PIN code (and the city), kept in the PIN column and added at the end of the address. "Fill PIN · N" looks up again the vendors checked before this (one GST credit each; the name is not changed).
+From the GST portal only: a vendor is added only with "+ GST se vendor" (type the GST No; name, address, city, state and PIN come from the GST record and cannot be typed; only email and mobile are entered). In the sheet those columns are read-only; there is no Add row and no Paste. Address, City, State and PIN are separate columns. The vendor popup on a PO also fills them from the portal by the GST No.
 Problems & fixes:
 - "GST No error" -> must be 15 characters, right format and valid state code -> correct the number.
 - "State does not match the GST No" -> choose the state that matches the first 2 digits.
@@ -1612,3 +1613,13 @@ Problems & fixes:
 - Fill from bill (AI) not shown -> user not in AI access -> Super Admin ticks the user in Ask Nexus › 👥, or fill by hand.
 - Voucher not in Tally -> see Tally Sync problems (Tally open, server on, right company, Educational mode date = 1st).
 Keywords: purchase bill, bill upload, invoice upload, accounts entry, bill padhna, tally purchase, purchase voucher, ai bill
+
+## Approvals > Select all (approve together)
+Menu: PO Approval, Created BOM, Issuance, Stock Adjustment, Tickets, Vendor requests (and Price Approval / Opening Stock with their own boxes)
+Who: whoever can approve that item.
+Purpose: Approve many pending items at once.
+How to:
+1. On the approval list, tick the rows (or "Select all (N)" / the header box).
+2. Press Approve selected (N) and confirm. Each one is approved with the screen's own Approve, one after another.
+Effects: every rule still applies — a row that fails a rule stays pending and the message says which. Approvals that need something typed (a form or a reason, e.g. Kit approval, Invoice Approval) are done one by one.
+Keywords: select all, approve all, bulk approve, ek saath approve, multiple approve

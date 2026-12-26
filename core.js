@@ -1405,7 +1405,7 @@ function setMain(html) {
   const old = $('#main'); const m = old.cloneNode(false); m.innerHTML = (typeof navGroupTabs === 'function' && typeof NAV !== 'undefined' && ME ? navGroupTabs(curView().v) : '') + html;
   try { old.replaceWith(m); }
   catch (e) { const cur = document.getElementById('main'); if (cur && cur !== m) cur.replaceWith(m); }
-  SEG_HANDLER = null; applyPagination(m); selSearch(m); if (typeof mtFill === 'function') mtFill(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;
+  SEG_HANDLER = null; if (typeof bulkInject === 'function') { try { bulkInject(m); } catch (e) { console.error(e); } } applyPagination(m); selSearch(m); if (typeof mtFill === 'function') mtFill(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;
 }
 
 /* ---- table pagination: applied to every .tbl-wrap table after render ---- */

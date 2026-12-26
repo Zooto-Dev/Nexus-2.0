@@ -178,7 +178,7 @@ ACTIONS['pa-confirm'] = el => {
 };
 
 /* ================= Vendor details dialog (PO form) ================= */
-const VEN_REQ = [['address', 'Address'], ['state', 'State'], ['gstin', 'GST No'], ['mobile', 'Mobile No.'], ['email', 'Email ID']];
+const VEN_REQ = [['gstin', 'GST No'], ['address', 'Address'], ['state', 'State'], ['mobile', 'Mobile No.'], ['email', 'Email ID']];
 function vendorMissing(v) { return v ? VEN_REQ.filter(([k]) => !String(v[k] || '').trim()) : []; }
 // email / mobile count only once checked: a mail delivered (no bounce) and a WhatsApp delivered. The server
 // writes email_ok / mobile_ok (the browser cannot); a changed address no longer matches and needs a new check.
@@ -200,28 +200,39 @@ async function venVerify(v, email, mobile, busyEl) {
   return bad.join(' · ');
 }
 function vendorDialog(v, done) {
+  // name, address, city, state and PIN come only from the GST portal (by the GST No); only email and mobile are typed
   const old = $('#venDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'venDlg'; d.className = 'dlg-back';
+  const ro = (l, val) => '<tr><td class="k">' + l + '</td><td class="v">' + (val ? esc(val) : '<span class="muted small">comes from the GST portal on save</span>') + '</td></tr>';
   d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(v.name) + '</div><table class="jckv">' +
-    VEN_REQ.map(([k, l]) => '<tr><td class="k">' + l + ' *</td><td class="v">' + (k === 'state' ? '<select data-vd="state"><option value=""></option>' + (v.state && !stateNames().includes(v.state) ? '<option selected>' + esc(v.state) + '</option>' : '') + stateNames().map(n => '<option' + (n === v.state ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select>' : '<input data-vd="' + k + '" value="' + esc(v[k] || '') + '"' + (k === 'gstin' ? ' style="text-transform:uppercase" maxlength="15"' : k === 'mobile' ? ' inputmode="numeric" maxlength="10"' : '') + '>') + '</td></tr>').join('') +
+    '<tr><td class="k">GST No *</td><td class="v">' + (v.gstin && !gstinError(v.gstin) ? '<b>' + esc(v.gstin) + '</b><input type="hidden" data-vd="gstin" value="' + esc(v.gstin) + '">' : '<input data-vd="gstin" value="' + esc(v.gstin || '') + '" style="text-transform:uppercase" maxlength="15">') + '</td></tr>' +
+    ro('Address', v.address) + ro('City', v.city) + ro('State', v.state) + ro('PIN', v.pin) +
+    '<tr><td class="k">Mobile No. *</td><td class="v"><input data-vd="mobile" value="' + esc(v.mobile || '') + '" inputmode="numeric" maxlength="10"></td></tr>' +
+    '<tr><td class="k">Email ID *</td><td class="v"><input data-vd="email" value="' + esc(v.email || '') + '"></td></tr>' +
     '</table><div class="small muted" style="margin-top:6px">Email: ' + venOkChip(venEmailOk(v)).trim() + ' · Mobile: ' + venOkChip(venMobileOk(v)).trim() + '. A PO can be raised only after both are checked: a mail is sent to the email and a WhatsApp to the mobile; if either does not reach, it is not saved.</div>' +
     '<div class="dlg-f"><span id="vdMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-vd-cancel>Cancel</button><button class="btn primary" data-vd-save>Check &amp; Save</button></div></div>';
   document.body.appendChild(d);
-  const first = VEN_REQ.map(([k]) => $('[data-vd="' + k + '"]', d)).find(i => !i.value.trim()); (first || $('[data-vd]', d)).focus();
-  // the state follows the GST No (first 2 digits)
-  $('[data-vd="gstin"]', d).addEventListener('input', ev => { const g = ev.target.value.trim().toUpperCase(); if (g.length === 15 && !gstinError(g)) $('[data-vd="state"]', d).value = gstState(g); });
+  const first = ['gstin', 'mobile', 'email'].map(k => $('[data-vd="' + k + '"]', d)).find(i => i && i.type !== 'hidden' && !i.value.trim()); if (first) first.focus();
   d.addEventListener('click', async ev => {
     if (ev.target.closest('[data-vd-cancel]')) { d.remove(); return; }
     const btn = ev.target.closest('[data-vd-save]'); if (!btn || btn.disabled) return;
-    const val = {}; VEN_REQ.forEach(([k]) => { val[k] = $('[data-vd="' + k + '"]', d).value.trim(); }); val.gstin = val.gstin.toUpperCase(); val.email = val.email.toLowerCase();
-    const err = VEN_REQ.filter(([k]) => !val[k]).map(x => x[1]).join(', ');
-    const bad = err ? 'Required: ' + err : gstinError(val.gstin) || (gstState(val.gstin) !== val.state ? 'State does not match the GST No (' + val.gstin.slice(0, 2) + ' = ' + gstState(val.gstin) + ').' : '') || mobileError(val.mobile) || emailSyntaxError(val.email);
+    const val = { gstin: $('[data-vd="gstin"]', d).value.trim().toUpperCase(), mobile: $('[data-vd="mobile"]', d).value.trim(), email: $('[data-vd="email"]', d).value.trim().toLowerCase() };
+    const bad = !val.gstin ? 'Enter the GST No.' : gstinError(val.gstin) || (!val.mobile ? 'Enter the mobile no.' : mobileError(val.mobile)) || (!val.email ? 'Enter the email ID.' : emailSyntaxError(val.email));
     if (bad) { $('#vdMsg', d).textContent = bad; return; }
-    // email and mobile are kept only when they are reached: a mail with no bounce, a WhatsApp delivered
     const cur = vendorBy(v.name);
-    btn.disabled = true; const why = await venVerify(cur, val.email, val.mobile, $('#vdMsg', d)); btn.disabled = false;
+    btn.disabled = true;
+    // the GST portal fills what is missing (or all of it when the GST No is new)
+    if (val.gstin !== String(cur.gstin || '').toUpperCase() || !cur.address || !cur.state || !cur.pin) {
+      $('#vdMsg', d).textContent = 'Getting the details from the GST portal…';
+      const { err, d: g } = await gstLookup(val.gstin);
+      if (err || !g) { btn.disabled = false; $('#vdMsg', d).textContent = 'GST portal: ' + (err || 'no details') + ' — check the GST No.'; return; }
+      if (g.cancelled) { btn.disabled = false; $('#vdMsg', d).textContent = 'This GST No is ' + (g.status || 'not active') + ' — a PO cannot be raised on it.'; return; }
+      Object.assign(val, { address: g.address || '', city: g.city || '', state: g.state || gstState(val.gstin), pin: g.pincode || '', pan: g.pan || gstPan(val.gstin), gst_status: g.status || '', gst_checked_at: nowIso(), gst_checked_by: ME.name });
+    }
+    // email and mobile are kept only when they are reached: a mail with no bounce, a WhatsApp delivered
+    const why = await venVerify(cur, val.email, val.mobile, $('#vdMsg', d)); btn.disabled = false;
     if (why) { $('#vdMsg', d).textContent = 'Not saved — ' + why + '. Enter a working email ID / WhatsApp number.'; return; }
-    Object.assign(cur, val); Store.put('vendors', cur); audit('vendor.edit', cur.name, 'details completed and checked from PO');
+    Object.assign(cur, val); Store.put('vendors', cur); audit('vendor.edit', cur.name, 'details completed from PO (GST portal + checked email / mobile)');
     d.remove(); flash(esc(cur.name) + ' updated.'); if (done) done(cur);
   });
   d.addEventListener('keydown', ev => { if (ev.key === 'Escape') d.remove(); if (ev.key === 'Enter') { ev.preventDefault(); $('[data-vd-save]', d).click(); } });

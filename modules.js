@@ -2313,9 +2313,9 @@ ACTIONS['vnd-nogst'] = () => { VND_UI.nogst = !VND_UI.nogst; VIEWS.vendors.rende
 VIEWS.vendors = {
   mod: 'purchase', render() {
     masterView({
-      col: 'vendors', mod: 'purchase', title: 'Vendors', view: VIEWS.vendors, sort: 'name', paste: true,
+      col: 'vendors', mod: 'purchase', title: 'Vendors', view: VIEWS.vendors, sort: 'name', paste: false, noAdd: true,
       rowCls: d => !String(d.gstin || '').trim() ? 'nogst' : '', rowFilter: d => !VND_UI.nogst || !String(d.gstin || '').trim(),
-      cols: [{ k: 'name', l: 'Vendor Name', ph: 'e.g. ABC Textiles' }, { k: 'address', l: 'Address' }, { k: 'pin', l: 'PIN', w: 80 }, { k: 'gstin', l: 'GST No', w: 160, upper: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'state', l: 'State', w: 150, opts: () => [{ v: '', l: '' }].concat(stateNames().map(n => ({ v: n, l: n }))) }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: '_ver', l: 'Verified', noPaste: true, show: d => (d.email || d.mobile) ? 'Email' + venOkChip(venEmailOk(d)) + '<br>Mobile' + venOkChip(venMobileOk(d)) : '<span class="muted small">—</span>' }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
+      cols: [{ k: 'name', l: 'Vendor Name', lock: true }, { k: 'address', l: 'Address', lock: true }, { k: 'city', l: 'City', w: 110, lock: true }, { k: 'state', l: 'State', w: 130, lock: true }, { k: 'pin', l: 'PIN', w: 80, lock: true }, { k: 'gstin', l: 'GST No', w: 160, lock: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: '_ver', l: 'Verified', noPaste: true, show: d => (d.email || d.mobile) ? 'Email' + venOkChip(venEmailOk(d)) + '<br>Mobile' + venOkChip(venMobileOk(d)) : '<span class="muted small">—</span>' }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
       emailKey: 'email',
       // the state comes from the GST No (first 2 digits)
       normalize: (d, k) => { d.gstin = String(d.gstin || '').trim().toUpperCase(); const st = gstState(d.gstin); if (st && !gstinError(d.gstin) && k !== 'state') d.state = st; d.pan = gstPan(d.gstin); d.pin = String(d.pin || '').replace(/\D/g, '').slice(0, 6); d.mobile = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.email = String(d.email || '').trim().toLowerCase(); },
@@ -2357,6 +2357,7 @@ async function gstVerifyOne(v, debug) {
   v.gst_checked_at = nowIso(); v.gst_checked_by = ME.name; v.gst_error = '';
   if (d.address) v.address = d.address;
   if (d.pincode) v.pin = d.pincode;
+  if (d.city) v.city = d.city;
   if (d.state) v.state = d.state;
   if (!v.pan) v.pan = d.pan || gstPan(v.gstin);
   Store.put('vendors', v);
@@ -2455,13 +2456,15 @@ async function gstNewGo(g, debug) {
   if (d && d.raw) { const t = document.createElement('div'); t.className = 'dlg-back'; t.innerHTML = '<div class="dlg"><div class="dlg-h">Service reply for ' + esc(g) + '</div><div style="padding:10px"><textarea class="mono" rows="18" style="width:100%" readonly>' + esc(JSON.stringify(d.raw, null, 1)) + '</textarea></div><div class="dlg-f"><span class="grow"></span><button class="btn" data-fx-cancel>Close</button></div></div>'; document.body.appendChild(t); t.addEventListener('click', ev => { if (ev.target.closest('[data-fx-cancel]')) t.remove(); }); }
   formDialog('Vendor from ' + g, [
     { k: 'found', l: 'GST record', type: 'static', value: gstLine(d) || 'no details came back' },
-    { k: 'name', l: 'Vendor Name', value: d.name || '', req: true },
-    { k: 'address', l: 'Address', type: 'textarea', value: d.address || '' },
-    { k: 'pin', l: 'PIN Code', value: d.pincode || '' },
-    { k: 'state', l: 'State', type: 'select', options: stateNames(), value: d.state || '' },
+    { k: 'nm', l: 'Vendor Name', type: 'static', value: d.name || '—' },
+    { k: 'ad', l: 'Address', type: 'static', value: d.address || '—' },
+    { k: 'ct', l: 'City', type: 'static', value: d.city || '—' },
+    { k: 'st', l: 'State', type: 'static', value: d.state || '—' },
+    { k: 'pn', l: 'PIN Code', type: 'static', value: d.pincode || '—' },
     { k: 'email', l: 'Email ID', value: '' }, { k: 'mobile', l: 'Mobile No.', value: '' }
   ], 'Save vendor', w => {
-    const doc = { id: uid(), name: String(w.name || '').trim(), address: String(w.address || '').trim(), pin: String(w.pin || '').replace(/\D/g, '').slice(0, 6), gstin: g, pan: gstPan(g), state: w.state || '', email: String(w.email || '').trim().toLowerCase(), mobile: String(w.mobile || '').replace(/\D/g, ''), qc_required: '' };
+    if (!d.name) return 'The GST record has no name — this GST No cannot be added.';
+    const doc = { id: uid(), name: String(d.name || '').trim(), address: String(d.address || '').trim(), city: String(d.city || '').trim(), pin: String(d.pincode || '').replace(/\D/g, '').slice(0, 6), gstin: g, pan: gstPan(g), state: d.state || gstState(g) || '', email: String(w.email || '').trim().toLowerCase(), mobile: String(w.mobile || '').replace(/\D/g, ''), qc_required: '' };
     const e2 = uniq('vendors', 'name', 'Vendor')(doc) || mobileError(doc.mobile) || emailSyntaxError(doc.email);
     if (e2) return e2;
     Store.put('vendors', doc); audit('vendors.create', doc.name, g + ' · from GST lookup' + (d.cancelled ? ' · GST CANCELLED' : ''));
@@ -2481,6 +2484,7 @@ ACTIONS['gst-fill'] = async el => {
   const changed = [];
   if (d.address && norm(d.address) !== norm(v.address || '')) { v.address = d.address; changed.push('address'); }
   if (d.pincode && d.pincode !== v.pin) { v.pin = d.pincode; changed.push('PIN ' + d.pincode); }
+  if (d.city && d.city !== v.city) { v.city = d.city; changed.push('city'); }
   if (d.state && d.state !== v.state) { v.state = d.state; changed.push('state'); }
   if (!v.pan) { v.pan = d.pan || gstPan(v.gstin); changed.push('PAN'); }
   if (changed.length) { Store.put('vendors', v); audit('vendors.edit', v.name, 'From GST lookup: ' + changed.join(', ')); }

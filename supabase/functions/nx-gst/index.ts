@@ -102,14 +102,14 @@ Deno.serve(async (req) => {
     const trade = String(pick(body, ['tradeNam', 'trade_name', 'tradename', 'tradeNameOfBusiness']) || '').trim();
     const status = String(pick(body, ['sts', 'status', 'gstinStatus', 'gstin_status']) || '').trim();
     const stName = STATE[gstin.slice(0, 2)] || String(pick(body, ['stj_state', 'state']) || '');
-    // the PIN code and the city come as fields of their own; the one-line address leaves them out, so they are added to it
+    // the PIN code and the city come as fields of their own
     const pinRaw = String(pick(body, ['pincode', 'pncd', 'pin', 'pin_code', 'postal_code']) || '').replace(/\D/g, '');
     const pincode = /^[1-9][0-9]{5}$/.test(pinRaw) ? pinRaw : '';
     const city = String(pick(body, ['city', 'dst', 'district']) || '').trim();
+    // the street address on its own; city, state and PIN come back as fields of their own (Nexus keeps them in separate columns)
     let addr = addressOf(pick(body, ['pradr', 'principal_address', 'principalAddress', 'address', 'adr']));
-    if (city && !new RegExp('\\b' + city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(addr)) addr = addr ? addr + ', ' + city : city;
-    if (stName && !new RegExp('\\b' + stName + '\\b', 'i').test(addr)) addr = addr ? addr + ', ' + stName : stName;
-    if (pincode && !addr.includes(pincode)) addr = addr ? addr + ' ' + pincode : pincode;
+    if (pincode) addr = addr.replace(new RegExp('[,\\s-]*' + pincode + '\\s*$'), '').trim();
+    if (stName) addr = addr.replace(new RegExp('[,\\s]*' + stName + '\\s*$', 'i'), '').trim();
     const rgdt = String(pick(body, ['rgdt', 'registration_date', 'registrationDate', 'date_of_registration']) || '').trim();
     const type = String(pick(body, ['ctb', 'dty', 'taxpayer_type', 'taxpayerType', 'business_constitution', 'constitution']) || '').trim();
     return out({
