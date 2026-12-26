@@ -7,7 +7,7 @@
    Tally: a Sales voucher (party in Sundry Debtors with GSTIN and address), e-invoice / e-way bill from Tally. */
 'use strict';
 const SI_UI = { st: 'all', q: '', open: null };
-const siCfg = () => Object.assign({ sales_local: 'SALES LOCAL', sales_central: 'SALES CENTRAL', cgst_out: 'CGST OUTPUT', sgst_out: 'SGST OUTPUT', igst_out: 'IGST OUTPUT', debtor_group: 'Sundry Debtors', fw_limit: 2500, fw_low: 5, fw_high: 18 }, (settings().tally || {}).sales || {});
+const siCfg = () => Object.assign({ sales_local: 'SALES LOCAL', sales_central: 'SALES CENTRAL', cgst_out: 'CGST OUTPUT', sgst_out: 'SGST OUTPUT', igst_out: 'IGST OUTPUT', debtor_group: 'Sundry Debtors', vch_type: 'Nexus Sales', fw_limit: 2500, fw_low: 5, fw_high: 18 }, (settings().tally || {}).sales || {});
 const siR2 = n => Math.round(num(n) * 100) / 100;
 // footwear GST by the value of one pair
 const siGstRate = price => num(price) <= num(siCfg().fw_limit) ? num(siCfg().fw_low) : num(siCfg().fw_high);
@@ -94,13 +94,14 @@ function siVoucher(v) {
   const masters = tEnv('All Masters',
     ((tMast().units || []).some(u => tKey(u) === tKey('PRS')) ? '' : msg('<UNIT NAME="PRS" ACTION="Create"><NAME>PRS</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>0</DECIMALPLACES></UNIT>')) +
     msg('<STOCKITEM NAME="' + tx(L.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(L.name) + '</NAME></NAME.LIST><BASEUNITS>PRS</BASEUNITS>' + (L.hsn ? '<GSTDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(L.hsn) + '</HSNCODE></GSTDETAILS.LIST>' : '') + '</STOCKITEM>') +
+    msg('<VOUCHERTYPE NAME="' + tx(c.vch_type) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(c.vch_type) + '</NAME></NAME.LIST><PARENT>Sales</PARENT><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD><PREVENTDUPLICATES>Yes</PREVENTDUPLICATES><ISACTIVE>Yes</ISACTIVE><AFFECTSSTOCK>Yes</AFFECTSSTOCK><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE></VOUCHERTYPE>') +
     led(party.name, c.debtor_group, partyX) + led(sales, 'Sales Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') + led(c.round, 'Indirect Expenses') +
     (v.inter ? led(c.igst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>') : led(c.cgst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
   // sales: the party is debited (deemed positive, minus amount); sales, GST and a plus round off are credits
   const cr = (l, amt) => Math.abs(amt) < 0.005 ? '' : '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(l) + '</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (amt < 0 ? '-' : '') + tAmt(Math.abs(amt)) + '</AMOUNT></LEDGERENTRIES.LIST>';
   const ship = v.ship || party;
-  const vch = tEnv('Vouchers', '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="' + tx('nexus-si-' + v.id) + '" VCHTYPE="Sales" ACTION="Create" OBJVIEW="Invoice Voucher View">' +
-    '<DATE>' + tDate(date) + '</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><VOUCHERNUMBER>' + tx(v.no) + '</VOUCHERNUMBER><REFERENCE>' + tx(v.so || '') + '</REFERENCE>' +
+  const vch = tEnv('Vouchers', '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="' + tx('nexus-si-' + v.id) + '" VCHTYPE="' + tx(c.vch_type) + '" ACTION="Create" OBJVIEW="Invoice Voucher View">' +
+    '<DATE>' + tDate(date) + '</DATE><VOUCHERTYPENAME>' + tx(c.vch_type) + '</VOUCHERTYPENAME><VOUCHERNUMBER>' + tx(v.no) + '</VOUCHERNUMBER><REFERENCE>' + tx(v.so || '') + '</REFERENCE>' +
     '<PARTYLEDGERNAME>' + tx(party.name) + '</PARTYLEDGERNAME><PARTYNAME>' + tx(party.name) + '</PARTYNAME>' + (party.gstin ? '<PARTYGSTIN>' + tx(party.gstin) + '</PARTYGSTIN><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' : '') +
     (party.state ? '<STATENAME>' + tx(party.state) + '</STATENAME><PLACEOFSUPPLY>' + tx(party.state) + '</PLACEOFSUPPLY>' : '') + '<COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>' + adrX + (party.pin ? '<PARTYPINCODE>' + tx(party.pin) + '</PARTYPINCODE>' : '') +
     '<BASICBUYERNAME>' + tx(ship.name) + '</BASICBUYERNAME><CONSIGNEEMAILINGNAME>' + tx(ship.name) + '</CONSIGNEEMAILINGNAME>' + (ship.gstin ? '<CONSIGNEEGSTIN>' + tx(ship.gstin) + '</CONSIGNEEGSTIN>' : '') + (ship.state ? '<CONSIGNEESTATENAME>' + tx(ship.state) + '</CONSIGNEESTATENAME>' : '') + '<CONSIGNEECOUNTRYNAME>India</CONSIGNEECOUNTRYNAME>' +
@@ -154,7 +155,7 @@ ACTIONS['si-again'] = el => {
 ACTIONS['si-tally'] = async el => {
   if (!can('accounts', 'edit')) return flash('Accounts edit access is needed.', 'err');
   const v = Store.get('sales_invoices', el.dataset.id); if (!v || v.status === 'Draft' || v.tally_at) return; el.disabled = true;
-  try { await siSendTally(v); flash('Invoice ' + esc(v.no) + ' sent to Tally — check Day Book (Sales). Make the e-invoice / e-way bill there.'); }
+  try { await siSendTally(v); flash('Invoice ' + esc(v.no) + ' sent to Tally — Day Book, voucher type "' + esc(siCfg().vch_type) + '", number ' + esc(v.no) + '. Make the e-invoice / e-way bill there.'); }
   catch (e) { flash('Could not reach Tally: ' + esc(e.message), 'err'); }
   VIEWS.salesinv.render();
 };
