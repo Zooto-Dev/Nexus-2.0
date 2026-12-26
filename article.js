@@ -46,6 +46,8 @@ function amDetail(r) {
   let h = '<div class="card" style="margin-top:14px;padding:14px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + esc(r.brand) + ' · ' + esc(r.article) + '</h2>' + (b ? '<span class="st Done">BOM v' + b.version + '</span>' : r.bomAny ? '<span class="st Pending">BOM v' + r.bomAny.version + ' ' + esc(r.bomAny.status || '') + '</span>' : '<span class="st Late">No BOM</span>') + (r.ppt ? '<span class="st Done">PPT</span>' : '<span class="st Late">No PPT</span>') + '<span class="grow"></span><button class="btn sm" data-act="am-close">Close</button></div>' +
     '<div class="lp-rep-grid" style="margin-top:10px"><table class="jckv">' + kv('Style', esc(r.style || '—')) + kv('Category', esc(r.category || '—')) + kv('Gender', esc(r.gender || '—')) + kv('Photo', b && b.photo ? photoThumb(b.photo) : '—') + '</table>' +
     '<table class="jckv">' + kv('Selling price / pair', (can('merchant', 'edit') ? '<input type="number" min="0" step="any" id="amSell" value="' + esc(r.sell || '') + '" style="width:120px"> <button class="btn sm" data-act="am-sell" data-k="' + esc(amKey(r.brand, r.article)) + '">Save</button>' : (r.sell ? '₹' + money(r.sell) : '—'))) +
+      kv('HSN (for the invoice)', (can('merchant', 'edit') ? '<input id="amHsn" inputmode="numeric" maxlength="8" value="' + esc((r.item || {}).hsn || '') + '" style="width:120px" placeholder="e.g. 64029990"> <button class="btn sm" data-act="am-sell" data-k="' + esc(amKey(r.brand, r.article)) + '">Save</button>' : esc((r.item || {}).hsn || '—')) +
+        (r.sell && typeof siGstRate === 'function' ? ' <span class="small muted">GST ' + siGstRate(r.sell) + '% (₹' + money(r.sell) + '/pair)</span>' : '')) +
     kv('Margin / pair', r.margin == null ? '<span class="muted">needs a selling price and an approved BOM</span>' : '<b class="' + (r.margin < 0 ? 'late-txt' : 'ok-txt') + '">₹' + money(r.margin) + '</b>' + (r.sell ? ' <span class="muted small">' + (r.margin / r.sell * 100).toFixed(1) + '% of the price</span>' : '')) +
     kv('COGS / pair (BOM)', '<b>₹' + money(r.cogs) + '</b>' + (r.noPrice && r.noPrice.length ? ' <span class="late-txt small">' + r.noPrice.length + ' item(s) without an approved price</span>' : '')) + kv('Orders', r.orders.length + ' · ' + qtyFmt(r.qty || 0) + ' pairs') + kv('Job cards', r.jcs.length + ' · ' + qtyFmt(r.jcQty) + ' pairs') + kv('BOM value of job cards', '₹' + money(r.requiredValue)) + '</table>' +
     '<table class="jckv">' + kv('Issued value', '₹' + money(r.issuedValue)) + kv('Excess issuance', (r.excessQty ? '<b class="late-txt">' + qtyFmt(r.excessQty) + ' units · ₹' + money(r.excessValue) + '</b>' : '<span class="ok-txt">none</span>')) + kv('Issued vs BOM', r.requiredValue ? Math.round(r.issuedValue / r.requiredValue * 100) + '%' : '—') + '</table></div>';
@@ -80,7 +82,10 @@ ACTIONS['am-sell'] = el => {
   const r = (AM_UI.rows || []).find(x => amKey(x.brand, x.article) === el.dataset.k); if (!r) return;
   const v = num(($('#amSell') || {}).value); if (!(v >= 0)) { flash('Type the selling price.', 'err'); return; }
   const it = r.item || Store.put('items', { id: uid(), code: r.article, name: r.style || '', group: r.category || '', gender: r.gender || '', brand: r.brand });
-  const was = num(it.sell_price); it.sell_price = v; Store.put('items', it);
+  const hsnEl = $('#amHsn'); const hsn = hsnEl ? hsnEl.value.replace(/\D/g, '') : (it.hsn || '');
+  if (hsnEl && hsn && !/^\d{4}(\d{2}){0,2}$/.test(hsn)) { flash('HSN should be 4, 6 or 8 digits.', 'err'); return; }
+  const hsnWas = it.hsn || ''; const was = num(it.sell_price); it.sell_price = v; it.hsn = hsn; Store.put('items', it);
+  if (hsnWas !== hsn) audit('article.hsn', r.brand + ' · ' + r.article, (hsnWas || '—') + ' → ' + (hsn || '—'));
   audit('article.price', r.brand + ' · ' + r.article, '₹' + money(was) + ' → ₹' + money(v) + (r.cogs ? ' · COGS ₹' + money(r.cogs) + ' · margin ₹' + money(v - r.cogs) : ''));
   flash('Selling price saved' + (r.cogs ? ' — margin ₹' + money(v - r.cogs) + ' per pair.' : '.')); VIEWS.articlemaster.render();
 };
