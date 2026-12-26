@@ -65,11 +65,29 @@ function pbVoucher(d) {
 
 /* ---------- reading the file and the bill ---------- */
 // photos are made smaller (1600 px, still sharp enough to read); a PDF goes as it is up to 2 MB
+// the bill file is kept exactly as it came (photo or PDF, no compression); it goes to private storage on save,
+// not into the record, so the list stays light for everyone
+const PB_MAX_FILE = 15 * 1024 * 1024;
 function pbReadFile(file, cb) {
   if (!file) return cb('');
-  if (file.type === 'application/pdf') { if (file.size > 2 * 1024 * 1024) { flash('PDF is too large (max 2 MB) — save it smaller or take a photo.', 'err'); return cb(''); } const fr = new FileReader(); fr.onload = () => cb(String(fr.result)); fr.readAsDataURL(file); return; }
-  if (!/^image\//.test(file.type)) { flash('Use a PDF, JPG or PNG.', 'err'); return cb(''); }
-  readImg(file, cb, 1600);   // sharp enough for the AI to read, and still at most 200 KB
+  if (file.type !== 'application/pdf' && !/^image\//.test(file.type)) { flash('Use a PDF or a photo (JPG / PNG).', 'err'); return cb(''); }
+  if (file.size > PB_MAX_FILE) { flash('The file is too large (max 15 MB).', 'err'); return cb(''); }
+  const fr = new FileReader(); fr.onload = () => cb(String(fr.result)); fr.onerror = () => { flash('The file could not be read.', 'err'); cb(''); }; fr.readAsDataURL(file);
+}
+async function pbUploadFile(id, file) {
+  if (!file || !CLOUD || !SB) return null;
+  const ext = (String(file.name || '').split('.').pop() || (file.type === 'application/pdf' ? 'pdf' : 'jpg')).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
+  const path = todayYmd().slice(0, 7) + '/' + id + '-' + Date.now().toString(36) + '.' + ext;
+  const { error } = await SB.storage.from('bill-files').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+  if (error) throw new Error(error.message || 'upload failed');
+  return { path, type: file.type || '', name: String(file.name || '').slice(0, 120), size: file.size };
+}
+async function pbFileUrl(b) {
+  if (b.file) return b.file;
+  if (!b.file_path || !SB) return '';
+  const { data, error } = await SB.storage.from('bill-files').createSignedUrl(b.file_path, 300);
+  if (error) { flash('Could not open the bill file: ' + esc(error.message), 'err'); return ''; }
+  return data.signedUrl;
 }
 // the bill text → the form; the item name follows the Nexus item when the HSN / name match one
 function pbMatchItem(desc, hsn) {
@@ -77,7 +95,9 @@ function pbMatchItem(desc, hsn) {
   return ms.find(m => norm(m.name) === n || norm(m.code) === n) || (hsn ? ms.filter(m => String(m.hsn || '') === String(hsn)).find(m => n.includes(norm(m.name)) || norm(m.name).includes(n)) : null) || null;
 }
 async function pbAiRead(better) {
-  const d = PB_UI.d; const m = /^data:([^;]+);base64,(.*)$/.exec(d.file || ''); if (!m) { flash('Attach the bill first.', 'err'); return; }
+  const d = PB_UI.d; let src = d.file || '';
+  if (/^data:image\//.test(src) && dataUrlBytes(src) > 3.5 * 1024 * 1024) src = await new Promise(ok => { const im = new Image(); im.onload = () => ok(imgShrink(im, 2600, 3.5 * 1024 * 1024, 1600)); im.onerror = () => ok(d.file); im.src = d.file; });   // only the copy sent for reading
+  const m = /^data:([^;]+);base64,(.*)$/.exec(src); if (!m) { flash(d.file_path ? 'Attach the bill again to read it.' : 'Attach the bill first.', 'err'); return; }
   PB_UI.busy = true; VIEWS.pbills.render();
   try {
     const r = await aiCall({ action: 'bill', data: m[2], media_type: m[1] === 'image/jpg' ? 'image/jpeg' : m[1], better: !!better });
@@ -116,7 +136,7 @@ VIEWS.pbills = {
       (rows.length ? rows.slice(0, PB_UI.limit || 200).map(b => { const k = pbCalc(b); const V = { why: pbWhy(b, k) };
         return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
           '<td class="num">' + (k.acct ? '<span class="muted small" title="from GSTR-2B: ledger entry, no items">2B</span>' : k.lines.length) + '</td><td class="num">' + money(k.taxable) + '</td><td class="num">' + money(k.tax) + (k.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(k.total) + '</b></td>' +
-          '<td>' + (b.file ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
+          '<td>' + (b.file || b.file_path ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
           '<td>' + (b.tally_at ? '<span class="ok-txt">Sent</span><div class="small muted">' + fmtDT(b.tally_at) + ' · ' + esc(b.tally_by || '') + '</div>' : V.why.length ? '<span class="late-txt small">' + esc(V.why.join(', ')) + '</span>' : '<span class="pend-txt">Pending</span>') + '</td>' +
           '<td class="nowrap right">' + (ed && pc && !V.why.length ? '<button class="btn sm' + (b.tally_at ? '' : ' primary') + '" data-act="pb-send" data-id="' + esc(b.id) + '"' + (b.tally_at ? ' data-confirm="' + esc(b.no) + ' was already sent to Tally. Send again? Check Tally first so it is not entered twice."' : '') + '>' + (b.tally_at ? 'Send again' : 'Send to Tally') + '</button> ' : '') +
           (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && !b.tally_at && b.mode !== 'acct' ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
@@ -135,8 +155,9 @@ function pbFormHtml() {
   const vens = Store.all('vendors').map(v => v.name).sort();
   let h = '<div class="toolbar"><button class="btn" data-act="pb-cancel">← Back</button><b style="font-size:15px">' + (d.id ? 'Edit bill ' + esc(d.bill_no) : 'New purchase bill') + '</b><span class="grow"></span></div>';
   h += '<div class="pb-grid"><div class="panel pb-file">' +
+    (!d.file && d.file_path ? '<div class="empty" style="padding:30px 10px">Bill file saved — <a data-act="pb-file-saved">open the original</a></div>' : '') +
     (d.file ? (/^data:application\/pdf/.test(d.file) ? '<iframe src="' + esc(d.file) + '" class="pb-prev"></iframe>' : '<img src="' + esc(d.file) + '" class="pb-prev" data-act="pb-file-cur">') : '<div class="empty" style="padding:40px 10px">Attach the bill (PDF, JPG or PNG)</div>') +
-    '<label class="btn" style="margin-top:8px">' + (d.file ? 'Change file' : '📎 Attach bill') + '<input type="file" id="pbFile" accept="application/pdf,image/*" style="display:none"></label>' +
+    '<label class="btn" style="margin-top:8px">' + (d.file || d.file_path ? 'Change file' : '📎 Attach bill') + '<input type="file" id="pbFile" accept="application/pdf,image/*" style="display:none"></label>' +
     (ai ? ' <button class="btn primary" data-act="pb-ai"' + (PB_UI.busy || !d.file ? ' disabled' : '') + '>' + (PB_UI.busy ? 'Reading the bill…' : '✨ Fill from bill (AI)') + '</button>' + (d.ai ? ' <button class="btn" data-act="pb-ai2"' + (PB_UI.busy ? ' disabled' : '') + '>Read again (better)</button>' : '') : '<div class="small muted" style="margin-top:6px">AI reading is on for users the Super Admin ticks (Ask Nexus › 👥). Fill the fields by hand.</div>') +
     (d.ai && (d.ai.unclear || []).length ? '<div class="small late-txt" style="margin-top:6px">Not clear on the bill: ' + esc(d.ai.unclear.join(', ')) + '</div>' : '') + '</div>';
   h += '<div class="panel"><table class="jckv">' +
@@ -186,7 +207,7 @@ function pbBind() {
   const setVal = (sel, v, root) => { const i = $(sel, root || m); if (i) i.value = v == null ? '' : v; };
   m.addEventListener('input', ev => { if (ev.target.dataset.pb || ev.target.dataset.pl || ev.target.dataset.pc) refresh(); });
   m.addEventListener('change', ev => {
-    if (ev.target.id === 'pbFile') { pbReadFile(ev.target.files[0], src => { if (src) { keep(); d.file = src; d.ai = null; VIEWS.pbills.render(); } }); return; }
+    if (ev.target.id === 'pbFile') { const fl = ev.target.files[0]; pbReadFile(fl, src => { if (src) { keep(); d.file = src; d.fileObj = fl; d.ai = null; VIEWS.pbills.render(); } }); return; }
     if (!ev.target.dataset.pb && !ev.target.dataset.pl && !ev.target.dataset.pc) return;
     keep();
     if (ev.target.dataset.pb === 'vendor') { const v = vendorBy(d.vendor); if (v) { d.gstin = pbGstin(v.gstin); d.state = v.state || ''; d.address = v.address || ''; setVal('[data-pb="gstin"]', d.gstin); setVal('[data-pb="state"]', d.state); } }
@@ -203,10 +224,11 @@ ACTIONS['pb-ai'] = () => { if (PB_UI.keep) PB_UI.keep(); pbAiRead(false); };
 ACTIONS['pb-ai2'] = () => { if (PB_UI.keep) PB_UI.keep(); pbAiRead(true); };
 ACTIONS['pb-line-add'] = () => { PB_UI.keep(); PB_UI.d.lines.push({ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }); VIEWS.pbills.render(); };
 ACTIONS['pb-line-del'] = el => { PB_UI.keep(); PB_UI.d.lines.splice(+el.dataset.i, 1); if (!PB_UI.d.lines.length) PB_UI.d.lines.push({ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }); VIEWS.pbills.render(); };
-ACTIONS['pb-file'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (b && b.file) nxView(b.file); };
+ACTIONS['pb-file'] = async el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b) return; const u = await pbFileUrl(b); if (u) nxView(u); };
+ACTIONS['pb-file-saved'] = async () => { const d = PB_UI.d; if (!d) return; const u = await pbFileUrl(d); if (u) nxView(u); };
 ACTIONS['pb-file-cur'] = () => { if (PB_UI.d && PB_UI.d.file) nxView(PB_UI.d.file); };
-ACTIONS['pb-save'] = () => {
-  if (!pbCan()) return; PB_UI.keep(); const d = PB_UI.d; const msg = t => { $('#pbMsg').textContent = t; };
+ACTIONS['pb-save'] = async el => {
+  if (!pbCan()) return; if (el && el.disabled) return; PB_UI.keep(); const d = PB_UI.d; const msg = t => { $('#pbMsg').textContent = t; };
   d.vendor = String(d.vendor || '').trim(); d.bill_no = String(d.bill_no || '').trim(); d.gstin = pbGstin(d.gstin);
   if (!d.vendor) return msg('Enter the vendor.'); if (!d.bill_no) return msg('Enter the bill no.'); if (!d.bill_date) return msg('Enter the bill date.');
   if (d.gstin && gstinError(d.gstin)) return msg('Vendor GSTIN: ' + gstinError(d.gstin));
@@ -215,12 +237,22 @@ ACTIONS['pb-save'] = () => {
   if (!(num(d.total) > 0)) return msg('Enter the bill total as printed on the bill.');
   if (Math.abs(k.round) > 5) return msg('The lines + GST + freight come to ₹' + money(k.calc) + ' but the bill total is ₹' + money(k.total) + ' — check qty, rate and GST %.');
   const dup = pbDup(d); if (dup) return msg('Bill ' + d.bill_no + ': ' + dup + '.');
-  const isNew = !d.id;
-  const rec = Object.assign(isNew ? { id: uid(), at: nowIso(), by: ME.name } : Store.get('purchase_bills', d.id) || {}, {
+  const isNew = !d.id; const rid = d.id || uid();
+  // the original file goes to private storage (not into the record); offline / demo keeps it in the record
+  let fileRec = null;
+  if (d.fileObj && CLOUD && SB) {
+    if (el) el.disabled = true; msg('Saving the original bill file…');
+    try { fileRec = await pbUploadFile(rid, d.fileObj); } catch (e) { if (el) el.disabled = false; return msg('The bill file could not be saved: ' + e.message + ' — try again.'); }
+    if (el) el.disabled = false;
+  }
+  const rec = Object.assign(isNew ? { id: rid, at: nowIso(), by: ME.name } : Store.get('purchase_bills', d.id) || {}, {
     no: d.bill_no,
     vendor: d.vendor, gstin: d.gstin, state: pbVenState(d), address: d.address || '', bill_no: d.bill_no, bill_date: d.bill_date, po_no: String(d.po_no || '').trim(), freight: num(d.freight), total: pbR2(d.total),
     lines: k.lines.map(l => ({ item: String(l.item).trim(), desc: l.desc || '', hsn: String(l.hsn || '').trim(), qty: num(l.qty), uom: String(l.uom || 'NOS').trim().toUpperCase(), rate: num(l.rate), gst: num(l.gst) })),
-    taxable: k.taxable, tax: k.tax, tax_type: d.tax_type || '', bill_tax: d.bill_tax || null, file: d.file || '', ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
+    taxable: k.taxable, tax: k.tax, tax_type: d.tax_type || '', bill_tax: d.bill_tax || null, ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
+  if (fileRec) { rec.file = ''; rec.file_path = fileRec.path; rec.file_type = fileRec.type; rec.file_name = fileRec.name; rec.file_size = fileRec.size; }
+  else if (d.fileObj && !(CLOUD && SB)) rec.file = d.file || '';   // demo / offline only
+  else if (!d.file_path && d.file && !rec.file_path) rec.file = d.file;   // an older bill that kept its file in the record
   Store.put('purchase_bills', rec); audit(isNew ? 'pbill.create' : 'pbill.edit', rec.no, rec.vendor + ' · bill ' + rec.bill_no + ' · ₹' + money(rec.total) + (d.ai ? ' · AI read' : ''));
   PB_UI.d = null; flash('Bill ' + esc(rec.bill_no) + ' saved.' + (tallyCfg().auto ? ' It goes to Tally by itself (auto-sync).' : tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
   if (tallyCfg().auto && tallyPc()) setTimeout(() => tallyAutoRun().catch(e => console.error(e)), 1500);

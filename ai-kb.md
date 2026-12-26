@@ -1593,7 +1593,7 @@ Menu: Accounts > Purchase Bills
 Who: module `accounts`; Edit (or Super Admin) uploads, edits and sends; AI reading only for users ticked in Ask Nexus › 👥.
 Purpose: Enter a vendor bill straight in Accounts (upload the PDF / photo, AI reads it), check it, and send it to TallyPrime as a Purchase voucher — without a GRN.
 How to:
-1. + Upload bill → 📎 Attach bill (PDF up to 2 MB, or a photo).
+1. + Upload bill → 📎 Attach bill (PDF or photo up to 15 MB, kept as it is — no compression). On save the original goes to private storage (bill-files), not into the record; View opens the original.
 2. ✨ Fill from bill (AI): vendor (matched to Vendors by GSTIN / name), GSTIN, bill no. and date, PO no., item lines (item, HSN, qty, UOM, rate, GST %), freight and total. "Read again (better)" uses the stronger model.
 3c. Vendor address is NOT sent from Nexus: Tally uses the address on its own ledger. For a vendor new to Tally, Nexus makes the ledger with name, GSTIN and state only — open that ledger in Tally once and fetch the details by GSTIN (Tally's own GST portal lookup).
 3b. Ship to is fixed: always our company (Settings › company, GSTIN, address). Ledgers: vendor in our state (Haryana) → PURCHASE LOCAL with CGST INPUT + SGST INPUT; vendor in any other state → PURCHASE CENTRAL with IGST INPUT (names in Tally Sync ⚙ Settings; if Tally masters are loaded and a name is not found, the look-alike Tally ledger is used). The vendor address goes on the voucher.
