@@ -89,7 +89,7 @@ function saveLocal() {
     localStorage.setItem(DB_KEY, JSON.stringify(DB));
   } catch (e) { flash('Browser storage full — export a backup from Settings.', 'err'); }
 }
-const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'plan_weekly', 'plan_actual', 'sheet_rules', 'rfd_receipts', 'dispatch_entries', 'dispatch_reports', 'audit', 'rgps', 'forms', 'form_responses', 'purchase_bills', 'tally_masters', 'gst_cache'];
+const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'plan_weekly', 'plan_actual', 'sheet_rules', 'rfd_receipts', 'dispatch_entries', 'dispatch_reports', 'audit', 'rgps', 'forms', 'form_responses', 'purchase_bills', 'tally_masters', 'gst_cache', 'sales_invoices'];
 let DB = null;
 let DB_VER = 0;   // goes up on every write, so lookup indexes (e.g. matBy) know when to rebuild
 const CFG = window.NEXUS_CONFIG || {};
@@ -996,6 +996,7 @@ const NAV = [
     { v: 'prodreport', l: 'Production Report', mod: 'production' },
     { v: 'mrs', l: 'MRS', mod: 'production' }] },
   { menu: 'Accounts', items: [
+    { v: 'salesinv', l: 'Sales Invoices', mod: 'accounts' },
     { v: 'invoices', l: 'Invoices', mod: 'accounts' },
     { v: 'pbills', l: 'Purchase Bills', mod: 'accounts' },
     { v: 'tally', l: 'Tally Sync', mod: 'accounts' }] },

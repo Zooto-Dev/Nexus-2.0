@@ -1628,3 +1628,14 @@ Effects: every rule still applies — a row that fails a rule stays pending and 
 Keywords: select all, approve all, bulk approve, ek saath approve, multiple approve
 
 Tally party details: the vendor's name, address (+ city), state, country (India), PIN and GSTIN go to Tally from the Vendor master (matched by GSTIN, else by name) — never from the bill. A bill whose vendor is not in the Vendor master is not sent; add the vendor with + GST se vendor first. A ledger that already exists in Tally is not changed.
+
+## Accounts > Sales Invoices
+Menu: Accounts › Sales Invoices
+Who: Accounts (send to Tally), Dispatch (submits the dispatch that makes the invoice).
+Purpose: The GST tax invoice is made by itself when a dispatch is submitted (Dispatch › + Dispatch).
+How to:
+1. Before: the customer in CDB needs its GSTIN (Edit › GSTIN › Fetch from GST fills billing name, address, city, state, PIN); the article in Masters › Articles needs its Selling price ₹/pair and HSN.
+2. Submit the dispatch. The invoice gets the next number (ZF/INV/2026-27/0001) and goes on the dispatch report and its rows; the invoice person gets a task to check it, send it to Tally and make the e-invoice.
+3. Accounts › Sales Invoices: Print, Send to Tally (on the Tally PC). A draft (details missing) says what is missing; fill the master and press Make again.
+Effects: rate = article selling price; GST on footwear by price per pair (up to ₹2,500 → 5 %, above → 18 %); CGST+SGST in our state, else IGST; round off to the rupee. Tally gets a Sales voucher (party in Sundry Debtors with GSTIN and address, SALES LOCAL / SALES CENTRAL, CGST/SGST/IGST OUTPUT). E-invoice (IRN) and e-way bill are made in Tally.
+Keywords: sales invoice, tax invoice, bill banana, invoice, dispatch invoice, e-invoice

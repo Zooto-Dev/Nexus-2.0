@@ -137,21 +137,42 @@ VIEWS.customers = {
         '<label>Junior Merchandiser<input id="cdbJunior" list="dlDoersC" value="' + esc(ed ? ed.junior_merchandiser || '' : '') + '"></label>' +
         '<label>Phone<input id="cdbPhone" value="' + esc(ed ? ed.phone || '' : '') + '"></label>' +
         '<label title="Only these numbers can see this brand\'s order status on WhatsApp">WhatsApp numbers (order status)<input id="cdbWa" placeholder="10-digit, comma separated" value="' + esc(ed ? (ed.wa_numbers || []).join(', ') : '') + '" style="min-width:240px"></label>' +
+        '</div><div class="row" style="margin-top:8px;align-items:flex-end">' +
+        '<label>GSTIN (billing)<input id="cdbGstin" maxlength="15" style="text-transform:uppercase;width:170px" value="' + esc(ed ? ed.gstin || '' : '') + '"></label>' +
+        '<button class="btn" data-act="cdb-gst">Fetch from GST</button>' +
+        '<label>Billing name<input id="cdbLegal" readonly value="' + esc(ed ? ed.legal_name || '' : '') + '" style="min-width:220px"></label>' +
+        '<label style="flex:1;min-width:260px">Billing address<input id="cdbAddr" readonly value="' + esc(ed ? ed.address || '' : '') + '"></label>' +
+        '<label>City<input id="cdbCity" readonly value="' + esc(ed ? ed.city || '' : '') + '" style="width:120px"></label>' +
+        '<label>State<input id="cdbState" readonly value="' + esc(ed ? ed.state || '' : '') + '" style="width:120px"></label>' +
+        '<label>PIN<input id="cdbPin" readonly value="' + esc(ed ? ed.pin || '' : '') + '" style="width:80px"></label>' +
+        '<label>Invoice email<input id="cdbEmail" value="' + esc(ed ? ed.email || '' : '') + '"></label>' +
         '<button class="btn primary" data-act="cdb-save">' + (ed ? 'Update' : 'Add Brand') + '</button></div>' +
+        '<div class="small muted" style="margin-top:4px">Billing name, address, city, state and PIN come only from the GST portal (Fetch from GST) — they go on the sales invoice and to Tally.</div>' +
         '<div id="cdbMsg" class="small" style="margin-top:6px"></div></div></div>';
     }
     const rows = Store.all('customers').slice().sort((x, y) => String(x.name).localeCompare(String(y.name)));
-    h += '<div class="tbl-wrap"><table><tr><th>Customer ID</th><th>Brand Name</th><th>Contact Person</th><th>Merchandiser</th><th>Junior Merchandiser</th><th>Phone</th><th>WhatsApp numbers</th><th class="num">Orders</th>' + (edit ? '<th></th>' : '') + '</tr>' +
+    h += '<div class="tbl-wrap"><table><tr><th>Customer ID</th><th>Brand Name</th><th>Contact Person</th><th>Merchandiser</th><th>Junior Merchandiser</th><th>Phone</th><th>WhatsApp numbers</th><th>GSTIN / Billing</th><th class="num">Orders</th>' + (edit ? '<th></th>' : '') + '</tr>' +
       (rows.length ? rows.map(c => {
         const oc = Store.all('orders').filter(o => o.customer_id === c.id).length;
-        return '<tr' + (CDB_UI.edit === c.id ? ' style="background:var(--accent-bg)"' : '') + '><td class="mono">' + esc(c.code || '') + '</td><td><b>' + esc(c.name) + '</b></td><td>' + esc(c.contact_person || '') + '</td><td>' + esc(c.merchandiser || '') + '</td><td>' + esc(c.junior_merchandiser || '') + '</td><td>' + esc(c.phone || '') + '</td><td>' + esc((c.wa_numbers || []).join(', ')) + '</td><td class="num">' + (oc || '—') + '</td>' +
+        return '<tr' + (CDB_UI.edit === c.id ? ' style="background:var(--accent-bg)"' : '') + '><td class="mono">' + esc(c.code || '') + '</td><td><b>' + esc(c.name) + '</b></td><td>' + esc(c.contact_person || '') + '</td><td>' + esc(c.merchandiser || '') + '</td><td>' + esc(c.junior_merchandiser || '') + '</td><td>' + esc(c.phone || '') + '</td><td>' + esc((c.wa_numbers || []).join(', ')) + '</td><td>' + (c.gstin ? '<span class="mono small">' + esc(c.gstin) + '</span><div class="small">' + esc(c.legal_name || '') + '</div><div class="small muted">' + esc([c.city, c.state, c.pin].filter(Boolean).join(', ')) + '</div>' : '<span class="late-txt small">no GSTIN</span>') + '</td><td class="num">' + (oc || '—') + '</td>' +
           (edit ? '<td class="right nowrap"><button class="btn sm" data-act="cdb-edit" data-id="' + esc(c.id) + '">Edit</button> ' + (oc ? '' : '<button class="btn sm ghost danger" data-act="cdb-del" data-id="' + esc(c.id) + '" data-confirm="Delete?">×</button>') + '</td>' : '') + '</tr>';
-      }).join('') : '<tr><td colspan="9" class="empty">No brands yet — add one above</td></tr>') + '</table></div>';
+      }).join('') : '<tr><td colspan="10" class="empty">No brands yet — add one above</td></tr>') + '</table></div>';
     setMain(h);
     if (edit && !ed) { const n = $('#cdbName'); if (n && !rows.length) n.focus(); }
   }
 };
 ACTIONS['cdb-edit'] = el => { CDB_UI.edit = el.dataset.id; VIEWS.customers.render(); $('#cdbName').focus(); };
+// the customer's billing details from the GST portal (the same lookup as vendors)
+ACTIONS['cdb-gst'] = async el => {
+  const g = $('#cdbGstin').value.trim().toUpperCase(); const msg = t => { $('#cdbMsg').innerHTML = t; };
+  if (gstinError(g)) return msg('<span class="late-txt">GSTIN: ' + esc(gstinError(g)) + '</span>');
+  el.disabled = true; msg('Getting the details from the GST portal…');
+  const { err, d } = await gstLookup(g); el.disabled = false;
+  if (err || !d) return msg('<span class="late-txt">GST portal: ' + esc(err || 'no details') + '</span>');
+  if (d.cancelled) msg('<span class="late-txt">This GSTIN is ' + esc(d.status) + '.</span>'); else msg('<span class="ok-txt">Filled from the GST portal — press ' + (CDB_UI.edit ? 'Update' : 'Add Brand') + ' to save.</span>');
+  CDB_UI.gst = { gstin: g, legal_name: d.legal_name || d.name || '', address: d.address || '', city: d.city || '', state: d.state || gstState(g), pin: d.pincode || '', status: d.status || '' };
+  $('#cdbLegal').value = CDB_UI.gst.legal_name; $('#cdbAddr').value = CDB_UI.gst.address; $('#cdbCity').value = CDB_UI.gst.city; $('#cdbState').value = CDB_UI.gst.state; $('#cdbPin').value = CDB_UI.gst.pin;
+};
 ACTIONS['cdb-cancel'] = () => { CDB_UI.edit = null; VIEWS.customers.render(); };
 ACTIONS['cdb-save'] = () => {
   if (!requirePerm('masters', 'edit')) return;
@@ -166,6 +187,13 @@ ACTIONS['cdb-save'] = () => {
   const oldName = d.name; const oldPeople = (d.merchandiser || '') + '|' + (d.junior_merchandiser || '');
   d.name = name; d.contact_person = $('#cdbPerson').value.trim(); d.merchandiser = $('#cdbMerch').value.trim().toUpperCase(); d.junior_merchandiser = $('#cdbJunior').value.trim().toUpperCase(); d.phone = $('#cdbPhone').value.trim();
   const waOld = (d.wa_numbers || []).join(', '); d.wa_numbers = Array.from(new Set(waIn));
+  const g = $('#cdbGstin').value.trim().toUpperCase();
+  if (g && gstinError(g)) { $('#cdbMsg').innerHTML = '<span class="late-txt">GSTIN: ' + esc(gstinError(g)) + '</span>'; return; }
+  const em = $('#cdbEmail').value.trim().toLowerCase(); if (em && emailSyntaxError(em)) { $('#cdbMsg').innerHTML = '<span class="late-txt">Invoice email: ' + esc(emailSyntaxError(em)) + '</span>'; return; }
+  if (g !== String(d.gstin || '').toUpperCase()) { if (CDB_UI.gst && CDB_UI.gst.gstin === g) Object.assign(d, { legal_name: CDB_UI.gst.legal_name, address: CDB_UI.gst.address, city: CDB_UI.gst.city, state: CDB_UI.gst.state, pin: CDB_UI.gst.pin, gst_status: CDB_UI.gst.status, gst_checked_at: nowIso() });
+    else if (g) { $('#cdbMsg').innerHTML = '<span class="late-txt">Press Fetch from GST for the new GSTIN first.</span>'; return; } else Object.assign(d, { legal_name: '', address: '', city: '', state: '', pin: '' }); }
+  else if (CDB_UI.gst && CDB_UI.gst.gstin === g) Object.assign(d, { legal_name: CDB_UI.gst.legal_name, address: CDB_UI.gst.address, city: CDB_UI.gst.city, state: CDB_UI.gst.state, pin: CDB_UI.gst.pin, gst_status: CDB_UI.gst.status, gst_checked_at: nowIso() });
+  d.gstin = g; d.email = em; CDB_UI.gst = null;
   Store.put('customers', d);
   // merchant / junior changed: the brand's open packaging-PPT upload tasks move to the new person
   if (CDB_UI.edit && oldPeople !== (d.merchandiser || '') + '|' + (d.junior_merchandiser || '') && typeof pptDoer === 'function') {
@@ -194,7 +222,7 @@ VIEWS.items = {
         { k: 'group', l: 'Category', opts: () => (fieldOptions('category').length ? fieldOptions('category') : ['Shoes', 'Slider', 'Clogs', 'V Shape', 'Eva Slider']).map(v => ({ v, l: v })) },
         { k: 'gender', l: 'Gender', opts: () => [''].concat(GENDERS_()).map(v => ({ v, l: v || '—' })) },
         { k: 'brand', l: 'Brand', opts: () => [{ v: '', l: '—' }].concat(Store.all('customers').map(c => String(c.name || '').trim().toUpperCase()).filter(Boolean).sort().map(v => ({ v, l: v }))) },
-        { k: 'sell_price', l: 'Selling price ₹/pair', type: 'number', w: 130 }],
+        { k: 'sell_price', l: 'Selling price ₹/pair', type: 'number', w: 130 }, { k: 'hsn', l: 'HSN', w: 100 }, { k: '_gst', l: 'GST %', noPaste: true, show: d => num(d.sell_price) > 0 ? siGstRate(d.sell_price) + '%' : '<span class="muted small">—</span>' }],
       validate: (d, old) => uniq('items', 'code', 'Article')(d),
       inUse: d => Store.all('orders').some(o => (o.lines || []).some(l => norm(l.article) === norm(d.code))) ? 'Article is used in orders — cannot delete.' : ''
     });

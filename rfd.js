@@ -400,7 +400,9 @@ function dtMakeReport(g, qty, v, inv, det, merch, ceo) {
   // the pairs count as dispatched from now; the invoice and transport details are filled on these rows later
   qty.forEach(x => Store.put('dispatch_entries', { id: uid(), date: v.date, brand: g.brand, so: g.so, jc_no: jc, article: g.article, colour: g.colour, size: x.s.size === '—' ? '' : x.s.size, qty: x.q,
     report_id: id, report_no: no, invoice_no: '', doc_type: '', doc_no: '', transporter: '', vehicle: '', destination: '', remarks: v.remarks || '' }));
-  autoTask('Make invoice for Dispatch Report ' + no + ' — ' + g.brand + ' · ' + g.article + ' · ' + g.colour + ' (' + qtyFmt(total) + ' pairs)', inv.name, 0, { kind: 'dsp_invoice', report_id: id, report_no: no, src: 'dispatch' }, 'dispatch');
+  // the sales invoice is made right now; the task asks the invoice person to check it, send it to Tally and make the e-invoice
+  const si = typeof siFromReport === 'function' ? siFromReport(rep) : null;
+  autoTask((si && si.no ? 'Check invoice ' + si.no + ', send it to Tally and make the e-invoice — Dispatch Report ' : si ? 'Invoice is a DRAFT (' + si.why.join('; ') + ') — fix and finish it for Dispatch Report ' : 'Make invoice for Dispatch Report ') + no + ' — ' + g.brand + ' · ' + g.article + ' · ' + g.colour + ' (' + qtyFmt(total) + ' pairs)', inv.name, 0, { kind: 'dsp_invoice', report_id: id, report_no: no, src: 'dispatch' }, 'dispatch');
   audit('dispatch.report', no, g.brand + ' · ' + g.so + ' · ' + g.article + ' · ' + g.colour + ' — ' + sizes.map(s => s.size + ':' + s.qty).join(', ') + ' = ' + total + ' pairs · invoice by ' + inv.name + ' · details by ' + det.name);
   return rep;
 }
