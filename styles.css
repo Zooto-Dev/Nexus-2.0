@@ -1641,3 +1641,6 @@ td.empty { color: #94a3b8; padding: 28px 12px; text-align: center; }
   table.mcards tr:not(.mc-head):not(.mc-one) > td > .mc-v input, table.mcards tr:not(.mc-head):not(.mc-one) > td > .mc-v select { max-width: none; width: 100% !important; }
   table.mcards tr:not(.mc-head):not(.mc-one) > td:first-child:has(+ td.mc-nol > button:only-child), table.mcards tr:has(> td.mc-nol > button:only-child) > td:first-child { padding-right: 40px !important; }
 }
+
+/* long text in a table cell wraps onto more lines instead of stretching the column */
+td.cell-wrap { white-space: normal !important; word-break: break-word; max-width: 340px; line-height: 1.35; }
