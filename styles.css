@@ -1644,3 +1644,7 @@ td.empty { color: #94a3b8; padding: 28px 12px; text-align: center; }
 
 /* long text in a table cell wraps onto more lines instead of stretching the column */
 td.cell-wrap { white-space: normal !important; word-break: break-word; max-width: 340px; line-height: 1.35; }
+
+/* verified contact = green, not verified = red */
+input.v-ok { border-color: #16a34a !important; background: #f0fdf4; color: #166534; }
+input.v-bad { border-color: #dc2626 !important; background: #fef2f2; color: #991b1b; }

@@ -13,7 +13,8 @@ function masterView(cfg) {
     if (!edit || (d && c.lock)) return '<td' + (c.wrap ? ' class="cell-wrap" style="min-width:' + (c.wrap === true ? 220 : c.wrap) + 'px"' : '') + '>' + esc(c.fmt ? c.fmt(v) : v) + '</td>';
     if (c.opts) { const os = c.opts(); if (v && !os.some(o => String(o.v) === String(v))) os.unshift({ v, l: v }); return '<td><select data-c="' + c.k + '">' + os.map(o => '<option value="' + esc(o.v) + '"' + (String(o.v) === String(v == null ? '' : v) ? ' selected' : '') + '>' + esc(o.l) + '</option>').join('') + '</select></td>'; }
     if (c.type === 'check') return '<td><input type="checkbox" data-c="' + c.k + '"' + (v !== false ? ' checked' : '') + '></td>';
-    return '<td><input data-c="' + c.k + '" value="' + esc(v) + '"' + (c.type === 'number' ? ' type="number" step="any" class="right"' : '') + (c.w ? ' style="width:' + c.w + 'px"' : '') + (!d && c.ph ? ' placeholder="' + esc(c.ph) + '"' : '') + '></td>';
+    const okc = d && c.ok && String(v || '').trim() ? (c.ok(d) ? ' v-ok' : ' v-bad') : '';
+    return '<td><input data-c="' + c.k + '" value="' + esc(v) + '"' + (okc ? ' class="' + okc.trim() + '" title="' + (okc === ' v-ok' ? 'Verified' : 'Not verified') + '"' : '') + (c.type === 'number' ? ' type="number" step="any" class="right"' : '') + (c.w ? ' style="width:' + c.w + 'px"' : '') + (!d && c.ph ? ' placeholder="' + esc(c.ph) + '"' : '') + '></td>';
   };
   let h = '<div class="toolbar"><input id="mtQ" placeholder="Search…" value="' + esc(ui.q) + '"><span class="muted small">' + rows.length + ' record(s)' + (edit ? ' · edits save automatically' : '') + '</span><span class="grow"></span>' +
     (edit && cfg.paste ? '<button class="btn" data-act="mt-paste-toggle" data-col="' + cfg.col + '">Paste from Excel</button>' : '') + '<button class="btn" data-act="mt-csv" data-col="' + cfg.col + '">Export CSV</button></div>';

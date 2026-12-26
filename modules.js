@@ -2318,7 +2318,7 @@ VIEWS.vendors = {
     masterView({
       col: 'vendors', mod: 'purchase', title: 'Vendors', view: VIEWS.vendors, sort: 'name', paste: false, noAdd: true,
       rowCls: d => !String(d.gstin || '').trim() ? 'nogst' : '', rowFilter: d => !VND_UI.nogst || !String(d.gstin || '').trim(),
-      cols: [{ k: 'name', l: 'Vendor Name', lock: true }, { k: 'address', l: 'Address', lock: true, wrap: 260 }, { k: 'city', l: 'City', w: 110, lock: true }, { k: 'state', l: 'State', w: 130, lock: true }, { k: 'pin', l: 'PIN', w: 80, lock: true }, { k: 'gstin', l: 'GST No', w: 160, lock: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: '_ver', l: 'Verified', noPaste: true, show: d => (d.email || d.mobile) ? 'Email' + venOkChip(venEmailOk(d)) + '<br>Mobile' + venOkChip(venMobileOk(d)) : '<span class="muted small">—</span>' }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
+      cols: [{ k: 'name', l: 'Vendor Name', lock: true }, { k: 'address', l: 'Address', lock: true, wrap: 260 }, { k: 'city', l: 'City', w: 110, lock: true }, { k: 'state', l: 'State', w: 130, lock: true }, { k: 'pin', l: 'PIN', w: 80, lock: true }, { k: 'gstin', l: 'GST No', w: 160, lock: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'email', l: 'Email ID', w: 180, ok: d => venEmailOk(d) }, { k: 'mobile', l: 'Mobile No.', w: 120, ok: d => venMobileOk(d) }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
       emailKey: 'email',
       // the state comes from the GST No (first 2 digits)
       normalize: (d, k) => { d.gstin = String(d.gstin || '').trim().toUpperCase(); const st = gstState(d.gstin); if (st && !gstinError(d.gstin) && k !== 'state') d.state = st; d.pan = gstPan(d.gstin); d.pin = String(d.pin || '').replace(/\D/g, '').slice(0, 6); d.mobile = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.email = String(d.email || '').trim().toLowerCase(); },
@@ -2334,7 +2334,7 @@ VIEWS.vendors = {
       const tb = $('#main .toolbar');
       const noG = Store.all('vendors').filter(x => !String(x.gstin || '').trim()).length;
       if (tb) tb.insertAdjacentHTML('beforeend', '<button class="btn' + (VND_UI.nogst ? ' primary' : '') + '" data-act="vnd-nogst">No GST No · ' + noG + '</button><span class="muted small">' + gstLeft().length + ' still to verify</span>' +
-        '<button class="btn" data-act="gst-verify">Verify on GST</button>' + (gstNoPin().length ? '<button class="btn" data-act="gst-pin" title="Vendors checked before the PIN code was read">Fill PIN · ' + gstNoPin().length + '</button>' : '') + '<button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
+        '<button class="btn" data-act="gst-verify">Verify on GST</button>' + (venBulkList().length ? '<button class="btn" data-act="ven-verify-all" title="Email + mobile check for every vendor that has both and is not verified yet">✓ Verify email &amp; mobile · ' + venBulkList().length + '</button>' : '') + (gstNoPin().length ? '<button class="btn" data-act="gst-pin" title="Vendors checked before the PIN code was read">Fill PIN · ' + gstNoPin().length + '</button>' : '') + '<button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
     }
   }
 };
@@ -2510,6 +2510,25 @@ ACTIONS['rsv-save'] = el => {
 };
 
 // vendor sheet: check the email and mobile of one vendor (a mail and a WhatsApp), the server marks them verified
+// vendors with both an email and a mobile where either is not verified yet
+function venBulkList() { return Store.all('vendors').filter(v => String(v.email || '').trim() && String(v.mobile || '').trim() && !(venEmailOk(v) && venMobileOk(v))); }
+// all of them together: many checks run at the same time (each one waits up to ~45 s for the mail bounce / WhatsApp delivery)
+ACTIONS['ven-verify-all'] = async el => {
+  if (!requirePerm('purchase', 'edit') || (el && el.disabled)) return;
+  const list = venBulkList(); if (!list.length) return flash('Nothing to verify.');
+  if (!confirm('Check ' + list.length + ' vendor(s)? Each gets one short mail and one WhatsApp. It takes about ' + Math.max(1, Math.ceil(list.length / 15) * 45 / 60 | 0) + '–' + Math.ceil(list.length / 15 * 50 / 60 + 1) + ' min.')) return;
+  if (el) el.disabled = true;
+  let done = 0, ok = 0; const bad = []; const t0 = Date.now();
+  const show = () => emailBusy(true, 'Verifying vendors — ' + done + ' of ' + list.length + ' done · ' + ok + ' verified' + (bad.length ? ' · ' + bad.length + ' failed' : '') + ' (' + Math.round((Date.now() - t0) / 1000) + ' s)…');
+  show(); const tick = setInterval(show, 1000);
+  const queue = list.slice();
+  const worker = async () => { while (queue.length) { const v = queue.shift(); let why = ''; try { why = await venVerify(v, v.email, v.mobile, null); } catch (e) { why = e.message; } done++; if (why) bad.push(v.name + ': ' + why); else ok++; } };
+  await Promise.all(Array.from({ length: Math.min(15, list.length) }, worker));
+  clearInterval(tick); emailBusy(false); if (el) el.disabled = false;
+  audit('vendors.verify_all', 'Vendors', ok + ' verified, ' + bad.length + ' failed');
+  VIEWS.vendors.render();
+  flash(ok + ' vendor(s) verified.' + (bad.length ? ' ' + bad.length + ' not verified (shown in red) — correct the email / mobile: ' + esc(bad.slice(0, 5).join(' · ')) + (bad.length > 5 ? ' …' : '') : ''), bad.length ? 'err' : '');
+};
 ACTIONS['ven-verify'] = async el => {
   const v = Store.get('vendors', el.dataset.id); if (!v || !requirePerm('purchase', 'edit')) return;
   if (!v.email || !v.mobile) { vendorDialog(v); return; }
