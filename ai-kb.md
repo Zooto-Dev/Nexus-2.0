@@ -1149,6 +1149,7 @@ How to:
 Values & status: State is set from the first 2 digits of the GST No. PAN is taken from the GST No (locked). GST check column: the status from the GST record, or "not checked". Real Email / Real Mobile filled means a mock run is on and messages go to a test contact.
 Effects: Vendor details are printed on the PO and used for WhatsApp. Renaming from the GST record also updates BOM / job card supplier and item vendor fields; old POs and GRNs keep the old name.
 Verified column: Email ✓ / Mobile ✓ when checked. A new or changed email gets a short mail (kept only if it does not bounce); a new or changed mobile gets a WhatsApp (kept only if WhatsApp reports delivered, up to 45 s). Verify button re-checks a vendor's existing email and mobile. Only the server can mark them verified.
+PIN code: the GST lookup now brings the PIN code (and the city), kept in the PIN column and added at the end of the address. "Fill PIN · N" looks up again the vendors checked before this (one GST credit each; the name is not changed).
 Problems & fixes:
 - "GST No error" -> must be 15 characters, right format and valid state code -> correct the number.
 - "State does not match the GST No" -> choose the state that matches the first 2 digits.

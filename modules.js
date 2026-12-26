@@ -2270,10 +2270,10 @@ VIEWS.vendors = {
     masterView({
       col: 'vendors', mod: 'purchase', title: 'Vendors', view: VIEWS.vendors, sort: 'name', paste: true,
       rowCls: d => !String(d.gstin || '').trim() ? 'nogst' : '', rowFilter: d => !VND_UI.nogst || !String(d.gstin || '').trim(),
-      cols: [{ k: 'name', l: 'Vendor Name', ph: 'e.g. ABC Textiles' }, { k: 'address', l: 'Address' }, { k: 'gstin', l: 'GST No', w: 160, upper: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'state', l: 'State', w: 150, opts: () => [{ v: '', l: '' }].concat(stateNames().map(n => ({ v: n, l: n }))) }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: '_ver', l: 'Verified', noPaste: true, show: d => (d.email || d.mobile) ? 'Email' + venOkChip(venEmailOk(d)) + '<br>Mobile' + venOkChip(venMobileOk(d)) : '<span class="muted small">—</span>' }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
+      cols: [{ k: 'name', l: 'Vendor Name', ph: 'e.g. ABC Textiles' }, { k: 'address', l: 'Address' }, { k: 'pin', l: 'PIN', w: 80 }, { k: 'gstin', l: 'GST No', w: 160, upper: true }, { k: 'pan', l: 'PAN', w: 110, lock: true, noPaste: true }, { k: 'gst_status', l: 'GST check', w: 120, lock: true, noPaste: true, fmt: v => v || 'not checked' }, { k: 'state', l: 'State', w: 150, opts: () => [{ v: '', l: '' }].concat(stateNames().map(n => ({ v: n, l: n }))) }, { k: 'email', l: 'Email ID', w: 180 }, { k: 'mobile', l: 'Mobile No.', w: 120 }, { k: '_ver', l: 'Verified', noPaste: true, show: d => (d.email || d.mobile) ? 'Email' + venOkChip(venEmailOk(d)) + '<br>Mobile' + venOkChip(venMobileOk(d)) : '<span class="muted small">—</span>' }, { k: 'qc_required', l: 'QC Report', w: 90, opts: () => [{ v: '', l: 'No' }, { v: 'Yes', l: 'Yes' }] }],
       emailKey: 'email',
       // the state comes from the GST No (first 2 digits)
-      normalize: (d, k) => { d.gstin = String(d.gstin || '').trim().toUpperCase(); const st = gstState(d.gstin); if (st && !gstinError(d.gstin) && k !== 'state') d.state = st; d.pan = gstPan(d.gstin); d.mobile = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.email = String(d.email || '').trim().toLowerCase(); },
+      normalize: (d, k) => { d.gstin = String(d.gstin || '').trim().toUpperCase(); const st = gstState(d.gstin); if (st && !gstinError(d.gstin) && k !== 'state') d.state = st; d.pan = gstPan(d.gstin); d.pin = String(d.pin || '').replace(/\D/g, '').slice(0, 6); d.mobile = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); d.email = String(d.email || '').trim().toLowerCase(); },
       validate: d => uniq('vendors', 'name', 'Vendor')(d) || gstinError(d.gstin) || (d.gstin && d.state && gstState(d.gstin) !== d.state ? 'State does not match the GST No (' + d.gstin.slice(0, 2) + ' = ' + gstState(d.gstin) + ').' : '') || mobileError(d.mobile) || emailSyntaxError(d.email),
       inUse: d => Store.all('purchase_orders').some(p => norm(p.vendor) === norm(d.name)) ? 'Vendor has POs — cannot delete.' : '',
       // one lookup per row: it fills the address and flags a cancelled GST, and never renames the
@@ -2286,9 +2286,19 @@ VIEWS.vendors = {
       const tb = $('#main .toolbar');
       const noG = Store.all('vendors').filter(x => !String(x.gstin || '').trim()).length;
       if (tb) tb.insertAdjacentHTML('beforeend', '<button class="btn' + (VND_UI.nogst ? ' primary' : '') + '" data-act="vnd-nogst">No GST No · ' + noG + '</button><span class="muted small">' + gstLeft().length + ' still to verify</span>' +
-        '<button class="btn" data-act="gst-verify">Verify on GST</button><button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
+        '<button class="btn" data-act="gst-verify">Verify on GST</button>' + (gstNoPin().length ? '<button class="btn" data-act="gst-pin" title="Vendors checked before the PIN code was read">Fill PIN · ' + gstNoPin().length + '</button>' : '') + '<button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
     }
   }
+};
+// a vendor checked on GST before the PIN code was read: one more lookup fills the PIN (and the city / PIN at the end of the address)
+function gstNoPin() { return Store.all('vendors').filter(v => v.gstin && !gstinError(v.gstin) && v.gst_checked_at && !/^[1-9][0-9]{5}$/.test(String(v.pin || ''))); }
+ACTIONS['gst-pin'] = () => {
+  if (!requirePerm('purchase', 'edit')) return;
+  const left = gstNoPin(); if (!left.length) { flash('Every checked vendor has its PIN code.'); return; }
+  formDialog('Fill PIN code from GST', [
+    { k: 'n', l: 'How many now', type: 'number', value: Math.min(left.length, 50), req: true },
+    { k: 'note', l: 'Note', type: 'static', value: left.length + ' vendor(s) have no PIN code. Each lookup costs one credit of the GST service (the same as Verify on GST). The vendor name is kept as it is.' }
+  ], 'Start', v => { const n = Math.max(1, Math.min(num(v.n) || 1, left.length)); gstVerifyRun(left.slice(0, n), false); return ''; });
 };
 // a vendor still to be checked: it has a GST No of its own and no answer from the service yet
 function gstLeft() { return Store.all('vendors').filter(v => v.gstin && !gstinError(v.gstin) && !v.gst_checked_at); }
@@ -2301,6 +2311,7 @@ async function gstVerifyOne(v, debug) {
   v.gst_registered_on = d.registered_on || ''; v.gst_type = d.type || '';
   v.gst_checked_at = nowIso(); v.gst_checked_by = ME.name; v.gst_error = '';
   if (d.address) v.address = d.address;
+  if (d.pincode) v.pin = d.pincode;
   if (d.state) v.state = d.state;
   if (!v.pan) v.pan = d.pan || gstPan(v.gstin);
   Store.put('vendors', v);
@@ -2401,10 +2412,11 @@ async function gstNewGo(g, debug) {
     { k: 'found', l: 'GST record', type: 'static', value: gstLine(d) || 'no details came back' },
     { k: 'name', l: 'Vendor Name', value: d.name || '', req: true },
     { k: 'address', l: 'Address', type: 'textarea', value: d.address || '' },
+    { k: 'pin', l: 'PIN Code', value: d.pincode || '' },
     { k: 'state', l: 'State', type: 'select', options: stateNames(), value: d.state || '' },
     { k: 'email', l: 'Email ID', value: '' }, { k: 'mobile', l: 'Mobile No.', value: '' }
   ], 'Save vendor', w => {
-    const doc = { id: uid(), name: String(w.name || '').trim(), address: String(w.address || '').trim(), gstin: g, pan: gstPan(g), state: w.state || '', email: String(w.email || '').trim().toLowerCase(), mobile: String(w.mobile || '').replace(/\D/g, ''), qc_required: '' };
+    const doc = { id: uid(), name: String(w.name || '').trim(), address: String(w.address || '').trim(), pin: String(w.pin || '').replace(/\D/g, '').slice(0, 6), gstin: g, pan: gstPan(g), state: w.state || '', email: String(w.email || '').trim().toLowerCase(), mobile: String(w.mobile || '').replace(/\D/g, ''), qc_required: '' };
     const e2 = uniq('vendors', 'name', 'Vendor')(doc) || mobileError(doc.mobile) || emailSyntaxError(doc.email);
     if (e2) return e2;
     Store.put('vendors', doc); audit('vendors.create', doc.name, g + ' · from GST lookup' + (d.cancelled ? ' · GST CANCELLED' : ''));
@@ -2423,6 +2435,7 @@ ACTIONS['gst-fill'] = async el => {
   audit('vendors.gst_lookup', v.gstin, v.name + ' — ' + (gstLine(d) || 'no details'));
   const changed = [];
   if (d.address && norm(d.address) !== norm(v.address || '')) { v.address = d.address; changed.push('address'); }
+  if (d.pincode && d.pincode !== v.pin) { v.pin = d.pincode; changed.push('PIN ' + d.pincode); }
   if (d.state && d.state !== v.state) { v.state = d.state; changed.push('state'); }
   if (!v.pan) { v.pan = d.pan || gstPan(v.gstin); changed.push('PAN'); }
   if (changed.length) { Store.put('vendors', v); audit('vendors.edit', v.name, 'From GST lookup: ' + changed.join(', ')); }
