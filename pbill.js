@@ -31,12 +31,16 @@ function pbCalc(d) {
     const calc = pbR2(taxable + tax); const total = num(d.total) > 0 ? pbR2(d.total) : calc; return { lines: [], taxable, tax, cgst, sgst, igst, inter, freight: 0, calc, total, round: pbR2(total - calc), cs, vs, acct: true }; }
   const lines = (d.lines || []).filter(l => String(l.item || '').trim() && num(l.qty) > 0);
   lines.forEach(l => { l.amt = pbR2(num(l.qty) * num(l.rate)); l.tax = pbR2(l.amt * num(l.gst) / 100); });
-  const taxable = pbR2(lines.reduce((s, l) => s + l.amt, 0)), tax = pbR2(lines.reduce((s, l) => s + l.tax, 0));
+  const freight = pbR2(d.freight);
+  // freight / cartage on a supply carries GST at the rate of the goods (the highest line rate) unless the bill says otherwise
+  const fgst = d.freight_gst !== undefined && d.freight_gst !== '' && d.freight_gst !== null ? num(d.freight_gst) : lines.reduce((m, l) => Math.max(m, num(l.gst)), 0);
+  const ftax = pbR2(freight * fgst / 100);
+  const taxable = pbR2(lines.reduce((s, l) => s + l.amt, 0) + freight), tax = pbR2(lines.reduce((s, l) => s + l.tax, 0) + ftax);
   const cs = pbConsState(), vs = pbVenState(d); const inter = d.tax_type === 'IGST' ? true : d.tax_type === 'CGST+SGST' ? false : !!(cs && vs && norm(cs) !== norm(vs));
   const cgst = inter ? 0 : pbR2(tax / 2), sgst = inter ? 0 : pbR2(tax - pbR2(tax / 2)), igst = inter ? tax : 0;
-  const freight = pbR2(d.freight); const calc = pbR2(taxable + tax + freight);
+  const calc = pbR2(taxable + tax);
   const billTotal = num(d.total) > 0 ? pbR2(d.total) : calc; const round = pbR2(billTotal - calc);
-  return { lines, taxable, tax, cgst, sgst, igst, inter, freight, calc, total: billTotal, round, cs, vs };
+  return { lines, taxable, tax, cgst, sgst, igst, inter, freight, fgst, ftax, calc, total: billTotal, round, cs, vs };
 }
 // the same bill already in Nexus: a purchase bill, or a GRN for that invoice
 function pbDup(d) {
@@ -186,6 +190,7 @@ function pbFormHtml() {
     '</table></div><datalist id="pbMat">' + Store.all('materials').map(m => '<option value="' + esc(m.name) + '">').join('') + '</datalist>' +
     '<button class="btn sm" data-act="pb-line-add" style="margin-top:6px">+ Line</button>';
   h += '<div class="pb-totwrap"><table class="jckv pb-tot"><tr><td class="k">Freight / other charges</td><td class="v">' + inp('freight', ' type="number" step="any" class="right" style="width:120px"') + '</td></tr>' +
+    '<tr><td class="k">GST % on freight</td><td class="v">' + '<input data-pb="freight_gst" type="number" step="any" class="right" style="width:70px" placeholder="' + esc(k.fgst) + '" value="' + esc(d.freight_gst == null ? '' : d.freight_gst) + '"> <span class="small muted">blank = item rate (' + esc(k.fgst) + '%)</span></td></tr>' +
     '<tr><td class="k">Total as on bill *</td><td class="v">' + inp('total', ' type="number" step="any" class="right" style="width:120px"') + '</td></tr></table><div id="pbTot">' + pbTotHtml(k) + '</div></div>' +
     '<div class="toolbar" style="margin-top:10px"><span id="pbMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-act="pb-cancel">Cancel</button><button class="btn primary" data-act="pb-save">Save bill</button></div></div></div>';
   return h;
@@ -254,7 +259,7 @@ ACTIONS['pb-save'] = async el => {
   }
   const rec = Object.assign(isNew ? { id: rid, at: nowIso(), by: ME.name } : Store.get('purchase_bills', d.id) || {}, {
     no: d.bill_no,
-    vendor: d.vendor, gstin: d.gstin, state: pbVenState(d), address: d.address || '', bill_no: d.bill_no, bill_date: d.bill_date, po_no: String(d.po_no || '').trim(), freight: num(d.freight), total: pbR2(d.total),
+    vendor: d.vendor, gstin: d.gstin, state: pbVenState(d), address: d.address || '', bill_no: d.bill_no, bill_date: d.bill_date, po_no: String(d.po_no || '').trim(), freight: num(d.freight), freight_gst: d.freight_gst === '' || d.freight_gst == null ? '' : num(d.freight_gst), total: pbR2(d.total),
     lines: k.lines.map(l => ({ item: String(l.item).trim(), desc: l.desc || '', hsn: String(l.hsn || '').trim(), qty: num(l.qty), uom: String(l.uom || 'NOS').trim().toUpperCase(), rate: num(l.rate), gst: num(l.gst) })),
     taxable: k.taxable, tax: k.tax, tax_type: d.tax_type || '', bill_tax: d.bill_tax || null, ai: d.ai || null, edited_at: isNew ? '' : nowIso() });
   if (fileRec) { rec.file = ''; rec.file_path = fileRec.path; rec.file_type = fileRec.type; rec.file_name = fileRec.name; rec.file_size = fileRec.size; }
