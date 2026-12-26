@@ -28,12 +28,29 @@ function jcNo() {
   Store.all('orders').forEach(o => (o.lines || []).forEach(l => scan(l.jc_no)));
   return 'ZF-' + String(max + 1).padStart(4, '0');
 }
-// image -> small JPEG dataURL (800px max) to keep localStorage/Supabase light
-function readImg(file, cb) {
+// every photo kept in Nexus is at most 200 KB: a JPEG, made smaller in quality first and then in size until it fits
+const IMG_MAX_BYTES = 200 * 1024;
+const dataUrlBytes = u => Math.floor((String(u).length - String(u).indexOf(',') - 1) * 3 / 4);
+function imgShrink(img, maxDim, maxBytes, minDim) {
+  maxBytes = maxBytes || IMG_MAX_BYTES; let dim = Math.min(maxDim || 800, Math.max(img.width, img.height)); minDim = minDim || 320;
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  for (let round = 0; round < 12; round++) {
+    const k = dim / Math.max(img.width, img.height); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);   // white behind see-through PNGs
+    for (const q of [0.8, 0.7, 0.6, 0.5]) { const u = c.toDataURL('image/jpeg', q); if (dataUrlBytes(u) <= maxBytes) return u; }
+    if (dim <= minDim) return c.toDataURL('image/jpeg', 0.45);
+    dim = Math.max(minDim, Math.round(dim * 0.8));
+  }
+  return c.toDataURL('image/jpeg', 0.45);
+}
+// a picture file (or a data URL) → a JPEG data URL of at most 200 KB
+function readImg(file, cb, maxDim) {
   if (!file) return cb('');
-  const img = new Image(); const fr = new FileReader();
-  fr.onload = () => { img.onload = () => { const c = document.createElement('canvas'); const k = Math.min(1, 800 / Math.max(img.width, img.height)); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); cb(c.toDataURL('image/jpeg', 0.72)); }; img.src = fr.result; };
-  fr.readAsDataURL(file);
+  const img = new Image();
+  img.onload = () => { try { cb(imgShrink(img, maxDim || 800)); } catch (e) { cb(''); } };
+  img.onerror = () => { flash('This picture could not be read — use a JPG or PNG.', 'err'); cb(''); };
+  if (typeof file === 'string') { img.src = file; return; }
+  const fr = new FileReader(); fr.onload = () => { img.src = fr.result; }; fr.readAsDataURL(file);
 }
 function imgField(id, label, req) { return '<label>' + label + (req ? ' *' : '') + '<input type="file" id="' + id + '" accept="image/*"></label>'; }
 function photoThumb(src) { return src ? '<a data-act="img-view" data-src="' + esc(src) + '"><img src="' + esc(src) + '" style="height:26px;border-radius:3px;vertical-align:middle"></a>' : ''; }

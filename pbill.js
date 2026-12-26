@@ -69,7 +69,7 @@ function pbReadFile(file, cb) {
   if (!file) return cb('');
   if (file.type === 'application/pdf') { if (file.size > 2 * 1024 * 1024) { flash('PDF is too large (max 2 MB) — save it smaller or take a photo.', 'err'); return cb(''); } const fr = new FileReader(); fr.onload = () => cb(String(fr.result)); fr.readAsDataURL(file); return; }
   if (!/^image\//.test(file.type)) { flash('Use a PDF, JPG or PNG.', 'err'); return cb(''); }
-  const fr = new FileReader(); fr.onload = () => { const img = new Image(); img.onload = () => { const k = Math.min(1, 1600 / Math.max(img.width, img.height)); const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); cb(cv.toDataURL('image/jpeg', 0.82)); }; img.onerror = () => cb(''); img.src = String(fr.result); }; fr.readAsDataURL(file);
+  readImg(file, cb, 1600);   // sharp enough for the AI to read, and still at most 200 KB
 }
 // the bill text → the form; the item name follows the Nexus item when the HSN / name match one
 function pbMatchItem(desc, hsn) {

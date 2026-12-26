@@ -159,7 +159,7 @@ async function openCrop(file, from) {
     const sx = Math.round((b.x - v.x) * k), sy = Math.round((b.y - v.y) * k), sw = Math.round(b.w * k), sh = Math.round(b.h * k);
     const z = Math.min(1, 1600 / Math.max(sw, sh)); const o = document.createElement('canvas'); o.width = Math.round(sw * z); o.height = Math.round(sh * z);
     o.getContext('2d').drawImage(c, sx, sy, sw, sh, 0, 0, o.width, o.height);
-    $('#crop').classList.add('hidden'); URL.revokeObjectURL(CR.img.src); sendData(o.toDataURL('image/jpeg', 0.85));
+    $('#crop').classList.add('hidden'); URL.revokeObjectURL(CR.img.src); let u = ''; for (let d = 1; d > 0.2; d *= 0.8) { const w = Math.round(o.width * d), h = Math.round(o.height * d); const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').drawImage(o, 0, 0, w, h); for (const q of [0.8, 0.7, 0.6, 0.5]) { u = t.toDataURL('image/jpeg', q); if ((u.length - u.indexOf(',') - 1) * 0.75 <= 200 * 1024) break; } if ((u.length - u.indexOf(',') - 1) * 0.75 <= 200 * 1024) break; } sendData(u);   // at most 200 KB
   };
   window.addEventListener('resize', () => { if (!$('#crop').classList.contains('hidden') && CR.img) drawBase(); });
 })();
