@@ -44,7 +44,17 @@ Deno.serve(async (req) => {
     const { data: vrow } = await db.from('nx_docs').select('data').eq('collection', 'vendors').eq('id', vid).maybeSingle();
     if (!vrow?.data) return out({ error: 'Vendor not found — save the vendor first' }, 404);
     const tpl = String(Deno.env.get('WA_HELLO_TEMPLATE') || 'nexus_hello').replace(/[^a-z0-9_]/g, '').slice(0, 64);
-    // limits: 40 checks a day per user, 150 a day in all
+    // a check sent earlier that was delivered after the 45 s wait (last 30 days): verified now, no new message
+    const ten0 = to.slice(-10);
+    const { data: prev } = await db.from('nx_wa_msgs').select('id').eq('dir', 'out').eq('event', 'vcheck').eq('wa', to).in('status', ['delivered', 'read']).gte('at', new Date(Date.now() - 30 * 864e5).toISOString()).limit(1);
+    if (prev && prev.length) {
+      const now0 = new Date().toISOString();
+      const { data: f0 } = await db.from('nx_docs').select('data').eq('collection', 'vendors').eq('id', vid).maybeSingle();
+      if (f0?.data) await db.from('nx_docs').update({ data: { ...f0.data, mobile_ok: ten0, mobile_ok_at: now0 }, updated_at: now0 }).eq('collection', 'vendors').eq('id', vid);
+      return out({ ok: true, reason: 'WhatsApp delivered earlier', mobile: ten0 });
+    }
+    // limits a day: 40 checks per user (300 for Admin), 400 in all
+    const isAdmin = ['superadmin', 'admin'].includes(String(me.role || ''));
     const since = new Date(Date.now() - 864e5).toISOString();
     const { data: urow } = await db.from('nx_docs').select('data').eq('collection', 'users').ilike('data->>email', me.email).limit(1);
     const byName = String(urow?.[0]?.data?.name || me.email);
@@ -52,7 +62,7 @@ Deno.serve(async (req) => {
       db.from('nx_wa_msgs').select('id', { count: 'exact', head: true }).eq('dir', 'out').eq('event', 'vcheck').gte('at', since),
       db.from('nx_wa_msgs').select('id', { count: 'exact', head: true }).eq('dir', 'out').eq('event', 'vcheck').eq('by_name', byName).gte('at', since)
     ]);
-    if ((all || 0) >= 150 || (mine || 0) >= 40) return out({ error: 'Daily limit of mobile checks reached — try tomorrow' }, 429);
+    if ((all || 0) >= 400 || (mine || 0) >= (isAdmin ? 300 : 40)) return out({ error: 'Daily limit of mobile checks reached — try tomorrow' }, 429);
     const name = safe(vrow.data.name);
     const sendRaw = async (payload: Doc): Promise<[string, string]> => {
       const r = await fetch(GRAPH + phoneId + '/messages', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...payload }) });

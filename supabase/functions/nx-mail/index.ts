@@ -114,7 +114,8 @@ Deno.serve(async (req) => {
       if (!emails.length) return out({ error: 'No email' }, 400);
       const since = new Date(Date.now() - 864e5).toISOString();
       const { count } = await db.from('nx_docs').select('id', { count: 'exact', head: true }).eq('collection', 'mail_queue').eq('data->>kind', 'verify').eq('data->>uid', uid).gte('updated_at', since);
-      if ((count || 0) + emails.length > 60) return out({ error: 'Daily limit of 60 email checks reached — try tomorrow' }, 429);
+      const cap = isAdmin ? 300 : 60;   // a day per user; Admin checks the whole vendor list
+      if ((count || 0) + emails.length > cap) return out({ error: 'Daily limit of ' + cap + ' email checks reached — try tomorrow' }, 429);
       const s = (settingsRow.data?.data || {}) as Doc;
       const company = String(s.company || 'Zooto Fashion Pvt Ltd').replace(/[\r\n<>"]+/g, ' ').slice(0, 80);
       const subject = 'Email ID registered with ' + company;
