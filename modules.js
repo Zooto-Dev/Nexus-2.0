@@ -557,7 +557,7 @@ function poFormSetup() {
   const mode = PO_UI.mode;
   $('#npHead').innerHTML = mode === 'manual'
     ? '<th>Item Name</th><th>Category</th><th>Code</th><th>HSN</th><th>UOM</th><th>Brand *</th><th class="num">Rate</th><th class="num">GST %</th><th>Remark</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Total</th><th></th>'
-    : '<th>Photo</th><th>Item Name</th><th>Category</th><th>Code</th><th>HSN</th><th>UOM</th><th>Job Card</th><th>Brand</th><th class="num" style="width:90px">Rate</th><th class="num" style="width:70px">GST %</th><th style="width:160px">Remark</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Total</th>';
+    : '<th>Photo</th><th>Item Name</th><th>Category</th><th>Code</th><th>HSN</th><th>UOM</th><th>Job Card</th><th>Brand</th><th class="num" style="width:90px">Rate</th><th class="num" style="width:70px">GST %</th><th style="width:160px">Remark</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Total</th><th></th>';
   $('#npAdd').classList.toggle('hidden', mode !== 'manual');
   const ed = PO_UI.editId ? Store.get('purchase_orders', PO_UI.editId) : null;
   $('#npLines').innerHTML = ed ? ed.lines.map(l => poLineRow(l)).join('') : mode === 'manual' ? poLineRow() : '';
@@ -572,7 +572,7 @@ function poFormSetup() {
 // An MOQ override may raise one item's qty above net — it is logged on the PO and mailed to the alert person.
 function poFillJc(vendor) {
   PO_UI.vendor = vendor; PO_UI.net = netReqRows(vendor).filter(r => r.net > 0.0001);
-  PO_UI.moq = {}; PO_UI.ed = {};
+  PO_UI.moq = {}; PO_UI.ed = {}; PO_UI.skip = {};
   poJcDraw();
 }
 /* One PO line per JOB CARD per item: the line carries its JC number, so when the PO is raised that job card's
@@ -586,7 +586,7 @@ function poJcLines() {
     const rest = r3(Math.max(0, r.net - jcLines.reduce((s, x) => s + x.qty, 0)));
     if (rest > 1e-9 || !jcLines.length) jcLines.push({ key: r.material + '|', r, m, jc: '', qty: roundUom(m.uom, jcLines.length ? rest : r.net), brand: Array.from(new Set((r.jcs || []).filter(x => x.req).map(x => x.brand).filter(Boolean))).join(', '), article: '', colour: '', moq: false, req: true });
     if (extra > 1e-9 && jcLines.length) { jcLines[0].qty = r3(jcLines[0].qty + extra); jcLines[0].moq = true; }
-    jcLines.filter(x => x.qty > 1e-9).forEach(x => out.push(x));
+    jcLines.filter(x => x.qty > 1e-9 && !(PO_UI.skip || {})[x.key]).forEach(x => out.push(x));   // ✕ on a line leaves it out of this PO
   });
   return out;
 }
@@ -607,7 +607,7 @@ function poJcDraw() {
       '<td class="num">' + poRateCell(L.r.material) + '</td><td class="num">' + esc(gst) + '</td>' +
       '<td><input data-jrem value="' + esc(rem) + '"></td>' +
       '<td class="num"><b>' + qtyFmt(L.qty) + '</b></td>' +   /* no MOQ: a PO never orders more than the requirement */
-      '<td class="num">' + money(a2) + '</td><td class="num">' + money(g2) + '</td></tr>' +
+      '<td class="num">' + money(a2) + '</td><td class="num">' + money(g2) + '</td><td><button class="btn ghost sm" data-act="po-jc-skip" data-key="' + esc(L.key) + '" title="Remove from this PO">\u00d7</button></td></tr>' +
       (PO_UI.moqOpen === L.r.material ? '<tr class="inline-form"><td colspan="14"><div class="row">' +
         '<span class="small">Net requirement <b>' + qtyFmt(L.r.net) + ' ' + esc(L.m.uom || '') + '</b></span>' +
         '<label>MOQ (min order qty) *<input id="moqQty" type="number" min="0" step="1" value="' + esc((PO_UI.moq[L.r.material] || {}).qty || L.r.moq || '') + '"></label>' +
@@ -615,10 +615,13 @@ function poJcDraw() {
         '<button class="btn primary sm" data-act="po-moq-set" data-m="' + esc(L.r.material) + '">Apply MOQ</button>' +
         (PO_UI.moq[L.r.material] ? '<button class="btn sm" data-act="po-moq-clear" data-m="' + esc(L.r.material) + '">Remove MOQ</button>' : '') + '</div></td></tr>' : '');
   }).join('');
-  $('#npLines').innerHTML = lines.length ? html : '<tr><td colspan="14" class="empty">Nothing to order from this vendor — net requirement is covered by stock and open POs.</td></tr>';
+  const nSkip = Object.keys(PO_UI.skip || {}).length;
+  $('#npLines').innerHTML = lines.length ? html : '<tr><td colspan="15" class="empty">' + (nSkip ? 'All items are removed from this PO.' : 'Nothing to order from this vendor — net requirement is covered by stock and open POs.') + '</td></tr>';
   const f = $('#npFoot'); if (f) f.innerHTML = lines.length ? '<td colspan="11" class="right"><b>Total</b></td><td class="num"><b>' + qtyFmt(q) + '</b></td><td class="num"><b>' + money(amt) + '</b></td><td class="num"><b>' + money(tot) + '</b></td>' : '';
-  $('#npHint').innerHTML = '';
+  $('#npHint').innerHTML = nSkip ? '<span class="pend-txt">' + nSkip + ' item line' + (nSkip > 1 ? 's' : '') + ' removed from this PO (they stay in the requirement for a later PO).</span> <a data-act="po-jc-unskip">Bring back</a>' : '';
 }
+ACTIONS['po-jc-skip'] = el => { (PO_UI.skip || (PO_UI.skip = {}))[el.dataset.key] = 1; poJcDraw(); };
+ACTIONS['po-jc-unskip'] = () => { PO_UI.skip = {}; poJcDraw(); };
 document.addEventListener('input', e => {
   const tr = e.target.closest && e.target.closest('#npLines tr[data-jrow]'); if (!tr) return;
   const k = tr.dataset.key; const ed = PO_UI.ed[k] || (PO_UI.ed[k] = {});

@@ -964,6 +964,7 @@ How to:
 2. Click a tile to open its list: Open PO value (Purchase Order), Waiting for approval (PO Approval), Overdue POs (PO Register), Followups due (Followup list), Items to order (Net Requirement), Received this month (GRN Register).
 Values & status: Open PO value = pending qty x rate incl. GST on approved POs that are Open or Partial. Waiting for approval = POs with approval Pending (cancelled and rejected POs left out), plus the average hours from raise to approval over the last 90 days. Overdue = open POs whose Delivery Date is past. Followups due = open POs with no followup, or whose last "next followup" date is today or earlier. On-time delivery = share of GRNs in the last 90 days dated on or before the PO delivery date. Job cards short of material = job card lines where stock does not cover the balance, and how many of those have no PO.
 Effects: Read only. Nothing is changed from here.
+Remove an item while making a PO: press ✕ on its line — it is left out of this PO only and stays in the net requirement for a later PO; "Bring back" restores all removed lines.
 Problems & fixes:
 - "Waiting for approval count is high but I see nothing in PO Approval" -> the tile counts every Pending PO; PO Approval shows the same list, but the Approve button shows only to people allowed to approve -> ask an approver or Super Admin.
 - "Received this month value looks low" -> it values only accepted GRN qty at the PO rate -> rejected qty is not counted.
