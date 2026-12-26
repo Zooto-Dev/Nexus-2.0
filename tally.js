@@ -10,7 +10,9 @@ const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto:
 const tallyCfg = () => Object.assign({}, TALLY_DEF, settings().tally || {});
 const tallyPc = v => { try { if (v === undefined) return localStorage.getItem('nx_tally_pc') === '1'; localStorage.setItem('nx_tally_pc', v ? '1' : '0'); } catch (e) { } return false; };
 const TL_UI = { st: 'pending', q: '' };
-const tx = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+// Tally reads the text as plain ANSI: · – — ₹ and other special letters become plain ones
+const tPlain = s => String(s).replace(/[\u00b7\u2022]/g, '-').replace(/[\u2013\u2014\u2212]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u20b9/g, 'Rs ').replace(/\u00d7/g, 'x').replace(/\u2192/g, '->').normalize('NFKD').replace(/[^\x00-\x7e]/g, '');
+const tx = s => tPlain(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const tDate = ymd => String(ymd || todayYmd()).slice(0, 10).replace(/-/g, '');
 const tAmt = n => (Math.round(n * 100) / 100).toFixed(2);
 const tUnit = u => String(u || 'NOS').trim().toUpperCase().slice(0, 20) || 'NOS';
@@ -182,7 +184,7 @@ function tallyVoucherXml(V) {
     (V.acct ? '<ISINVOICE>No</ISINVOICE><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>' : '<ISINVOICE>Yes</ISINVOICE><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>') + '<NARRATION>' + tx(narr) + '</NARRATION>' +
     pos(0, V.v.name, V.total, true) + inv +
     (V.igst ? pos(0, c.igst, V.igst) : '') + (V.cgst ? pos(0, c.cgst, V.cgst) : '') + (V.sgst ? pos(0, c.sgst, V.sgst) : '') +
-    (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(x.ledger) + '</LEDGERNAME><ISDEEMEDPOSITIVE>' + (x.amt > 0 ? 'Yes' : 'No') + '</ISDEEMEDPOSITIVE><AMOUNT>' + (x.amt > 0 ? '-' : '') + tAmt(Math.abs(x.amt)) + '</AMOUNT></LEDGERENTRIES.LIST>').join('') +
+    (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => '<LEDGERENTRIES.LIST><LEDGERNAME>' + tx(x.ledger) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>' + (x.amt > 0 ? '-' : '') + tAmt(Math.abs(x.amt)) + '</AMOUNT></LEDGERENTRIES.LIST>').join('') +
     '</VOUCHER></TALLYMESSAGE>');
 }
 // posts to Tally; the answer cannot be read by a web page, so success means "Tally took the request"
