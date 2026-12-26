@@ -1626,3 +1626,5 @@ How to:
 2. Press Approve selected (N) and confirm. Each one is approved with the screen's own Approve, one after another.
 Effects: every rule still applies — a row that fails a rule stays pending and the message says which. Approvals that need something typed (a form or a reason, e.g. Kit approval, Invoice Approval) are done one by one.
 Keywords: select all, approve all, bulk approve, ek saath approve, multiple approve
+
+Tally party details: the vendor's name, address (+ city), state, country (India), PIN and GSTIN go to Tally from the Vendor master (matched by GSTIN, else by name) — never from the bill. A bill whose vendor is not in the Vendor master is not sent; add the vendor with + GST se vendor first. A ledger that already exists in Tally is not changed.

@@ -47,16 +47,23 @@ function pbDup(d) {
   return '';
 }
 // what stops a bill from going to Tally — cheap, used by the list and auto-sync (the full voucher is built only to send)
+// vendor master index by GSTIN and by name (rebuilt when the data changes)
+let PB_VIX = null, PB_VIX_V = -1;
+function pbInMaster(d) {
+  const ver = typeof DB_VER !== 'undefined' ? DB_VER : 0;
+  if (!PB_VIX || PB_VIX_V !== ver) { PB_VIX = new Set(); Store.all('vendors').forEach(v => { if (v.gstin) PB_VIX.add('g:' + String(v.gstin).trim().toUpperCase()); PB_VIX.add('n:' + norm(v.name)); }); PB_VIX_V = ver; }
+  const g = pbGstin(d.gstin); return g ? PB_VIX.has('g:' + g) : PB_VIX.has('n:' + norm(d.vendor));
+}
 function pbWhy(d, k) {
   k = k || pbCalc(d); const why = [];
   if (!k.acct) { if (!k.lines.length) why.push('no item lines'); if (k.lines.some(l => !(num(l.rate) > 0))) why.push('a line has no rate'); } else if (!(k.taxable > 0)) why.push('no taxable value');
-  if (!d.vendor) why.push('no vendor'); if (!d.bill_no) why.push('no bill no.'); if (Math.abs(k.round) > 5) why.push('bill total differs from the lines by ₹' + money(k.round) + ' — check the lines');
+  if (!d.vendor) why.push('no vendor'); else if (!pbInMaster(d)) why.push('vendor ' + (pbGstin(d.gstin) || d.vendor) + ' is not in the Vendor master — add it with + GST se vendor (its name, address, state and PIN go to Tally from there)'); if (!d.bill_no) why.push('no bill no.'); if (Math.abs(k.round) > 5) why.push('bill total differs from the lines by ₹' + money(k.round) + ' — check the lines');
   return why;
 }
 function pbVoucher(d) {
   const c = tallyCfg(); const k = pbCalc(d); let date = d.bill_date || todayYmd(); if (c.edu) date = String(date).slice(0, 8) + '01';
   const why = pbWhy(d, k);
-  return { cons: tallyCompany(), g0: { no: d.bill_no, invoice: d.bill_no, invoice_date: d.bill_date, date: d.bill_date }, parts: [], v: { name: d.vendor, gstin: pbGstin(d.gstin), state: k.vs, address: d.address || '' },
+  return { cons: tallyCompany(), g0: { no: d.bill_no, invoice: d.bill_no, invoice_date: d.bill_date, date: d.bill_date }, parts: [], v: tallyVenFromMaster({ name: d.vendor, gstin: pbGstin(d.gstin), state: k.vs, address: '' }),
     venState: k.vs, compState: k.cs, inter: k.inter, taxable: k.taxable, cgst: k.cgst, sgst: k.sgst, igst: k.igst, total: k.total, date, why, rid: 'nexus-pb-' + d.id,
     acct: !!k.acct, lines: k.lines.map(l => ({ m: { code: l.item }, name: String(l.item).trim().slice(0, 100), unit: tUnit(l.uom), hsn: l.hsn || '', qty: num(l.qty), rate: num(l.rate), gst: num(l.gst), amt: l.amt, tax: l.tax })),
     extra: [{ ledger: c.freight, parent: 'Indirect Expenses', amt: k.freight }, { ledger: c.round, parent: 'Indirect Expenses', amt: k.round }],

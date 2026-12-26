@@ -20,6 +20,17 @@ const tCanEdit = () => isSuperAdmin() || can('accounts', 'edit');
 const tallyCompany = () => { const s = settings(); const g = String(s.gstin || '').toUpperCase(); return { name: s.company || '', gstin: g, address: s.address || '', state: g.length === 15 && typeof gstState === 'function' ? gstState(g) : '' }; };
 const tAddrLines = a => String(a || '').split(/\n|,(?=\s)/).map(x => x.trim()).filter(Boolean).reduce((L, x) => { if (L.length && (L[L.length - 1] + ', ' + x).length <= 90) L[L.length - 1] += ', ' + x; else L.push(x); return L; }, []).slice(0, 5);
 
+// the vendor master is the source of the party details sent to Tally: matched by GSTIN, else by name
+function tallyVenMaster(name, gstin) {
+  const g = String(gstin || '').trim().toUpperCase(); const all = Store.all('vendors');
+  return (g && all.find(x => String(x.gstin || '').trim().toUpperCase() === g)) || all.find(x => norm(x.name) === norm(name)) || null;
+}
+function tallyVenFromMaster(v) {
+  const m = tallyVenMaster(v.name, v.gstin); if (!m) return v;
+  return Object.assign({}, v, { name: m.name || v.name, gstin: String(m.gstin || v.gstin || '').toUpperCase(), state: m.state || v.state || '', address: m.address || '', city: m.city || '', pin: String(m.pin || '').replace(/\D/g, '').slice(0, 6), master: true });
+}
+// address lines for Tally: the street address, then the city when the address does not already say it
+function tallyVenAddr(v) { const a = tAddrLines(v.address || ''); if (v.city && !norm(String(v.address || '')).includes(norm(v.city))) a.push(String(v.city).trim()); return a.slice(0, 5); }
 // the GRN groups that are purchases (not samples / returnable gate passes), released, newest first
 function tallyGroups() {
   const G = new Map();
@@ -28,7 +39,7 @@ function tallyGroups() {
 }
 // the purchase as Tally will see it: one voucher per GRN (invoice), lines = accepted qty (+ approved excess) × PO rate
 function tallyVoucher(parts) {
-  const g0 = parts[0]; const c = tallyCfg(); const v = vendorBy(g0.vendor) || { name: g0.vendor };
+  const g0 = parts[0]; const c = tallyCfg(); const v = tallyVenFromMaster(vendorBy(g0.vendor) || { name: g0.vendor });
   const compState = typeof gstState === 'function' ? gstState(settings().gstin || '') : '';
   const venState = v.state || (v.gstin ? gstState(v.gstin) : '');
   const inter = !!(compState && venState && norm(compState) !== norm(venState));
@@ -89,6 +100,17 @@ function tallyResolve(V) {
   V.lines.forEach(x => { const it = tallyItemFor(x.name); x.itemNew = !it; if (it) { x.name = it.n; if (it.u) x.unit = it.u; } });
   return V;
 }
+// the new party ledger: name, address, state, country, PIN and GSTIN from the vendor master
+function tallyPartyXml(V) {
+  const v = V.v, st = V.venState || v.state || '', ad = tallyVenAddr(v), pin = v.pin || '';
+  const adr = ad.length ? '<ADDRESS.LIST TYPE="String">' + ad.map(a => '<ADDRESS>' + tx(a) + '</ADDRESS>').join('') + '</ADDRESS.LIST>' : '';
+  return '<ISBILLWISEON>Yes</ISBILLWISEON><MAILINGNAME.LIST TYPE="String"><MAILINGNAME>' + tx(v.name) + '</MAILINGNAME></MAILINGNAME.LIST>' + adr +
+    '<COUNTRYNAME>India</COUNTRYNAME>' + (st ? '<LEDSTATENAME>' + tx(st) + '</LEDSTATENAME><STATENAME>' + tx(st) + '</STATENAME>' : '') + (pin ? '<PINCODE>' + tx(pin) + '</PINCODE>' : '') +
+    (v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(v.gstin) + '</PARTYGSTIN>' : '') +
+    // TallyPrime 4+ keeps these under dated lists
+    '<LEDMAILINGDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><MAILINGNAME>' + tx(v.name) + '</MAILINGNAME>' + adr + (st ? '<STATE>' + tx(st) + '</STATE>' : '') + '<COUNTRY>India</COUNTRY>' + (pin ? '<PINCODE>' + tx(pin) + '</PINCODE>' : '') + '</LEDMAILINGDETAILS.LIST>' +
+    (v.gstin ? '<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' + (st ? '<PLACEOFSUPPLY>' + tx(st) + '</PLACEOFSUPPLY>' : '') + '<GSTIN>' + tx(v.gstin) + '</GSTIN></LEDGSTREGDETAILS.LIST>' : '');
+}
 function tallyMastersXml(V) {
   tallyResolve(V);
   const c = Object.assign(tallyCfg(), tLeds(V.inter)); const msg = x => '<TALLYMESSAGE xmlns:UDF="TallyUDF">' + x + '</TALLYMESSAGE>';
@@ -98,8 +120,7 @@ function tallyMastersXml(V) {
   return tEnv('All Masters',
     units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
     newItems.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS></STOCKITEM>')).join('') +
-    (V.partyNew ? led(V.v.name, c.party_group, '<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME>' + (V.venState ? '<LEDSTATENAME>' + tx(V.venState) + '</LEDSTATENAME><STATENAME>' + tx(V.venState) + '</STATENAME>' : '') +
-      (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') ) : '') +
+    (V.partyNew ? led(V.v.name, c.party_group, tallyPartyXml(V)) : '') +
     led(c.purchase, 'Purchase Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +
     (V.inter ? led(c.igst, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>')
@@ -153,7 +174,7 @@ function tallyVoucherXml(V) {
     '<REFERENCE>' + tx(g0.invoice || '') + '</REFERENCE>' + (g0.invoice_date ? '<REFERENCEDATE>' + tDate(c.edu ? V.date : g0.invoice_date) + '</REFERENCEDATE>' : '') +
     '<PARTYLEDGERNAME>' + tx(V.v.name) + '</PARTYLEDGERNAME><PARTYNAME>' + tx(V.v.name) + '</PARTYNAME>' + (V.v.gstin ? '<PARTYGSTIN>' + tx(V.v.gstin) + '</PARTYGSTIN>' : '') +
     (V.venState ? '<STATENAME>' + tx(V.venState) + '</STATENAME>' : '') + (V.compState ? '<PLACEOFSUPPLY>' + tx(V.compState) + '</PLACEOFSUPPLY>' : '') +
-    '<PARTYMAILINGNAME>' + tx(V.nexusParty || V.v.name) + '</PARTYMAILINGNAME><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>' + (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' : '') +
+    '<PARTYMAILINGNAME>' + tx(V.v.name) + '</PARTYMAILINGNAME><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>' + (tallyVenAddr(V.v).length ? '<ADDRESS.LIST TYPE="String">' + tallyVenAddr(V.v).map(a => '<ADDRESS>' + tx(a) + '</ADDRESS>').join('') + '</ADDRESS.LIST>' : '') + (V.v.pin ? '<PARTYPINCODE>' + tx(V.v.pin) + '</PARTYPINCODE>' : '') + (V.v.gstin ? '<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' : '') +
     (V.cons && V.cons.name ? '<BASICBUYERNAME>' + tx(V.cons.name) + '</BASICBUYERNAME><CONSIGNEEMAILINGNAME>' + tx(V.cons.name) + '</CONSIGNEEMAILINGNAME><CONSIGNEECOUNTRYNAME>India</CONSIGNEECOUNTRYNAME>' +
       (V.cons.gstin ? '<CONSIGNEEGSTIN>' + tx(V.cons.gstin) + '</CONSIGNEEGSTIN><CMPGSTIN>' + tx(V.cons.gstin) + '</CMPGSTIN><CMPGSTREGISTRATIONTYPE>Regular</CMPGSTREGISTRATIONTYPE>' : '') +
       (V.cons.state ? '<CONSIGNEESTATENAME>' + tx(V.cons.state) + '</CONSIGNEESTATENAME><CMPGSTSTATE>' + tx(V.cons.state) + '</CMPGSTSTATE>' : '') +
