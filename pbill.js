@@ -46,11 +46,16 @@ function pbDup(d) {
   const gr = Store.all('grns').find(x => !x.sample && !x.rgp && same(x)); if (gr) return 'this invoice has GRN ' + gr.no + ' — send it from Accounts › Tally Sync instead';
   return '';
 }
-function pbVoucher(d) {
-  const c = tallyCfg(); const k = pbCalc(d); let date = d.bill_date || todayYmd(); if (c.edu) date = String(date).slice(0, 8) + '01';
-  const why = [];
+// what stops a bill from going to Tally — cheap, used by the list and auto-sync (the full voucher is built only to send)
+function pbWhy(d, k) {
+  k = k || pbCalc(d); const why = [];
   if (!k.acct) { if (!k.lines.length) why.push('no item lines'); if (k.lines.some(l => !(num(l.rate) > 0))) why.push('a line has no rate'); } else if (!(k.taxable > 0)) why.push('no taxable value');
   if (!d.vendor) why.push('no vendor'); if (!d.bill_no) why.push('no bill no.'); if (Math.abs(k.round) > 5) why.push('bill total differs from the lines by ₹' + money(k.round) + ' — check the lines');
+  return why;
+}
+function pbVoucher(d) {
+  const c = tallyCfg(); const k = pbCalc(d); let date = d.bill_date || todayYmd(); if (c.edu) date = String(date).slice(0, 8) + '01';
+  const why = pbWhy(d, k);
   return { cons: tallyCompany(), g0: { no: d.bill_no, invoice: d.bill_no, invoice_date: d.bill_date, date: d.bill_date }, parts: [], v: { name: d.vendor, gstin: pbGstin(d.gstin), state: k.vs, address: d.address || '' },
     venState: k.vs, compState: k.cs, inter: k.inter, taxable: k.taxable, cgst: k.cgst, sgst: k.sgst, igst: k.igst, total: k.total, date, why, rid: 'nexus-pb-' + d.id,
     acct: !!k.acct, lines: k.lines.map(l => ({ m: { code: l.item }, name: String(l.item).trim().slice(0, 100), unit: tUnit(l.uom), hsn: l.hsn || '', qty: num(l.qty), rate: num(l.rate), gst: num(l.gst), amt: l.amt, tax: l.tax })),
@@ -108,18 +113,19 @@ VIEWS.pbills = {
       (ed && pc && pend ? '<button class="btn primary" data-act="pb-send-all">Send all to Tally (' + pend + ')</button>' : '') + '</div>';
     { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '<br>' + tallyMastLine() + '<br>' + tallyAutoLine() + '</div>'; }
     h += '<div class="tbl-wrap"><table><tr><th>Bill No</th><th>Bill Date</th><th>Vendor</th><th>GSTIN</th><th>Entered</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>File</th><th>Tally</th><th></th></tr>' +
-      (rows.length ? rows.map(b => { const k = pbCalc(b); const V = pbVoucher(b);
+      (rows.length ? rows.slice(0, PB_UI.limit || 200).map(b => { const k = pbCalc(b); const V = { why: pbWhy(b, k) };
         return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
           '<td class="num">' + (k.acct ? '<span class="muted small" title="from GSTR-2B: ledger entry, no items">2B</span>' : k.lines.length) + '</td><td class="num">' + money(k.taxable) + '</td><td class="num">' + money(k.tax) + (k.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(k.total) + '</b></td>' +
           '<td>' + (b.file ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
           '<td>' + (b.tally_at ? '<span class="ok-txt">Sent</span><div class="small muted">' + fmtDT(b.tally_at) + ' · ' + esc(b.tally_by || '') + '</div>' : V.why.length ? '<span class="late-txt small">' + esc(V.why.join(', ')) + '</span>' : '<span class="pend-txt">Pending</span>') + '</td>' +
           '<td class="nowrap right">' + (ed && pc && !V.why.length ? '<button class="btn sm' + (b.tally_at ? '' : ' primary') + '" data-act="pb-send" data-id="' + esc(b.id) + '"' + (b.tally_at ? ' data-confirm="' + esc(b.no) + ' was already sent to Tally. Send again? Check Tally first so it is not entered twice."' : '') + '>' + (b.tally_at ? 'Send again' : 'Send to Tally') + '</button> ' : '') +
           (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && !b.tally_at && b.mode !== 'acct' ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
-        : '<tr><td colspan="12" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>';
+        : '<tr><td colspan="12" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>' +
+      (rows.length > (PB_UI.limit || 200) ? '<div class="toolbar" style="justify-content:center"><span class="muted small">Showing ' + (PB_UI.limit || 200) + ' of ' + rows.length + ' — search to find a bill, or</span><button class="btn" data-act="pb-more">Show 500 more</button></div>' : '');
     if (!pc) h += '<div class="small muted" style="margin-top:8px">Send to Tally works on the computer that runs TallyPrime — open Nexus there and tick "This computer has Tally". XML download works anywhere.</div>';
     setMain(h);
-    onSeg(e => { if (e.target.dataset.seg === 'pbSt') { PB_UI.st = e.detail; VIEWS.pbills.render(); } });
-    const qi = $('#pbQ'); if (qi) qi.addEventListener('input', () => { PB_UI.q = qi.value; clearTimeout(PB_UI.t); PB_UI.t = setTimeout(() => { VIEWS.pbills.render(); const i = $('#pbQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
+    onSeg(e => { if (e.target.dataset.seg === 'pbSt') { PB_UI.st = e.detail; PB_UI.limit = 200; VIEWS.pbills.render(); } });
+    const qi = $('#pbQ'); if (qi) qi.addEventListener('input', () => { PB_UI.q = qi.value; PB_UI.limit = 200; clearTimeout(PB_UI.t); PB_UI.t = setTimeout(() => { VIEWS.pbills.render(); const i = $('#pbQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
     const pcb = $('#pbPc'); if (pcb) pcb.addEventListener('change', () => { tallyPc(pcb.checked); VIEWS.pbills.render(); });
   }
 };
@@ -309,7 +315,7 @@ ACTIONS['pb-g2b'] = () => {
 };
 ACTIONS['pb-send-all'] = async el => {
   if (!pbCan()) return; el.disabled = true;
-  const todo = pbAll().filter(b => !b.tally_at && !pbVoucher(b).why.length); let ok = 0; const bad = [];
+  const todo = pbAll().filter(b => !b.tally_at && !pbWhy(b).length); let ok = 0; const bad = [];
   for (const b of todo) {
     const V = pbVoucher(b);
     try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
@@ -338,7 +344,7 @@ async function tallyAutoRun() {
   try { const l = JSON.parse(localStorage.getItem(lockKey) || 'null'); if (l && l.t > now - 90000 && l.id !== TL_AUTO.id) return; localStorage.setItem(lockKey, JSON.stringify({ id: TL_AUTO.id, t: now })); } catch (e) { }
   TL_AUTO.busy = true; let sent = 0; const bad = [];
   try {
-    for (const b of pbAll().filter(x => !x.tally_at && !pbVoucher(x).why.length)) {
+    for (const b of pbAll().filter(x => !x.tally_at && !pbWhy(x).length)) {
       try { const e = await pbSendOne(b); if (e) bad.push(e); else sent++; } catch (e) { TL_AUTO.lastErr = 'Tally not reachable — is TallyPrime open?'; break; }
       await new Promise(r => setTimeout(r, 400));
     }
@@ -373,3 +379,5 @@ async function pbAddrBeforeSend(b) {
   const pr = await pbPortal(b.gstin); if (!pr || !pr.address) return b;
   const x = Store.get('purchase_bills', b.id); if (!x) return b; x.address = pr.address; if (!x.state && pr.state) x.state = pr.state; x.addr_src = 'GST portal'; Store.put('purchase_bills', x); return x;
 }
+
+ACTIONS['pb-more'] = () => { PB_UI.limit = (PB_UI.limit || 200) + 500; VIEWS.pbills.render(); };

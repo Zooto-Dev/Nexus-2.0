@@ -2,7 +2,17 @@
 'use strict';
 
 /* ---------- shared helpers ---------- */
-function matBy(code) { return Store.all('materials').find(m => norm(m.code) === norm(code) || norm(m.name) === norm(code)); }
+// item by code (or exact name): an index, rebuilt only when the data has changed — this lookup runs thousands of times per screen
+let MAT_IX = null, MAT_IX_ARR = null, MAT_IX_VER = -1;
+function matBy(code) {
+  const all = Store.all('materials');
+  if (!MAT_IX || MAT_IX_ARR !== all || MAT_IX_VER !== DB_VER) {
+    MAT_IX = new Map(); MAT_IX_ARR = all; MAT_IX_VER = DB_VER;
+    for (let i = all.length - 1; i >= 0; i--) { const x = all[i]; if (x && x.name) MAT_IX.set('n:' + norm(x.name), x); }
+    for (let i = all.length - 1; i >= 0; i--) { const x = all[i]; if (x && x.code) MAT_IX.set('c:' + norm(x.code), x); }
+  }
+  const k = norm(code); return MAT_IX.get('c:' + k) || MAT_IX.get('n:' + k);
+}
 const UOMS = ['NOS', 'PAIR', 'PCS', 'PACK', 'BOX', 'ROLL', 'CONE', 'SET', 'DOZ', 'KGS', 'GM', 'MTR', 'CM', 'MM', 'INCH', 'FT', 'YARD', 'DM', 'LTR', 'ML', 'CAN', 'SQFT', 'SQM', 'SHEET'];
 const ITEM_CATS = ['Compound', 'Consumable Item', 'Fabric', 'Grinderies', 'Leather', 'Packaging', 'Silicon', 'Sole', 'Synthetic', 'Upper'];
 const CAT_PREFIX = { 'compound': 'COM', 'consumable item': 'CON', 'fabric': 'FAB', 'grinderies': 'GRI', 'leather': 'LEA', 'packaging': 'PAC', 'silicon': 'SIL', 'sole': 'SOL', 'synthetic': 'SYN' };
@@ -87,9 +97,27 @@ async function matPhotoLoad(ids) {
 }
 const matHasPhoto = m => !!(m && (m.photo || m.has_photo));
 // thumbnail if the photo is here, a camera icon that fetches it if not, nothing if the item has no photo
+const MT_THUMB = new Map();
+let MT_IO = null;
+function mtMake(img) {
+  const code = img.dataset.mtc; if (MT_THUMB.has(code)) { img.src = MT_THUMB.get(code); return; }
+  const m = matBy(code); if (!m || !m.photo) return;
+  const big = new Image(); big.onload = () => { try { const c = document.createElement('canvas'); const k = 52 / Math.max(big.width, big.height); c.width = Math.max(1, Math.round(big.width * Math.min(1, k))); c.height = Math.max(1, Math.round(big.height * Math.min(1, k))); c.getContext('2d').drawImage(big, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', 0.75); MT_THUMB.set(code, u); document.querySelectorAll('img.mthumb[data-mtc="' + CSS.escape(code) + '"]').forEach(x => { x.src = u; }); } catch (e) { img.src = m.photo; } };
+  big.src = m.photo;
+}
+function mtFill(root) {
+  const imgs = (root || document).querySelectorAll('img.mthumb:not([src])'); if (!imgs.length) return;
+  if (!('IntersectionObserver' in window)) { imgs.forEach(mtMake); return; }
+  if (!MT_IO) MT_IO = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { MT_IO.unobserve(e.target); mtMake(e.target); } }), { rootMargin: '200px' });
+  imgs.forEach(i => MT_IO.observe(i));
+}
+// popups and parts drawn outside a screen redraw get their small pictures too
+new MutationObserver(ms => { if (ms.some(x => Array.from(x.addedNodes).some(n => n.nodeType === 1 && (n.matches && n.matches('img.mthumb') || n.querySelector && n.querySelector('img.mthumb:not([src])'))))) { clearTimeout(mtFill.t); mtFill.t = setTimeout(() => mtFill(document), 30); } }).observe(document.documentElement, { childList: true, subtree: true });
+ACTIONS['mat-pv'] = el => { const m = matBy(el.dataset.c); if (m && m.photo) nxView(m.photo); };
 function matThumb(m) {
   if (!m) return '';
-  if (m.photo) return photoThumb(m.photo);
+  // a small picture made from the photo when it comes into view (the full photo is not put into the page); click opens it full size
+  if (m.photo) return '<a data-act="mat-pv" data-c="' + esc(m.code) + '"><img class="mthumb" data-mtc="' + esc(m.code) + '" alt=""' + (MT_THUMB.has(m.code) ? ' src="' + MT_THUMB.get(m.code) + '"' : '') + ' style="height:26px;width:26px;border-radius:3px;vertical-align:middle;object-fit:cover;background:#eef2f7"></a>';
   if (!m.has_photo) return '';
   return '<a class="phico" data-act="mat-photo" data-id="' + esc(m.id) + '" title="Show photo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></a>';
 }

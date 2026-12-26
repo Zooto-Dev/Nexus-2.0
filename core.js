@@ -91,6 +91,7 @@ function saveLocal() {
 }
 const COLS = ['users', 'roles', 'customers', 'items', 'materials', 'processes', 'orders', 'samples', 'dispatches', 'purchase_orders', 'sourcing', 'grns', 'inwards', 'vendors', 'issues', 'rsjw', 'rtvs', 'boms', 'job_cards', 'requisitions', 'tickets', 'checklist', 'checklist_log', 'escalations', 'attributes', 'item_types', 'mail_queue', 'requirements', 'prod_reports', 'prod_plans', 'wa_log', 'opening_stock', 'stock_adj', 'kits', 'feedback', 'order_drafts', 'price_requests', 'moms', 'decisions', 'meetings', 'followups', 'travels', 'contacts', 'leads', 'vendor_requests', 'task_proof', 'art_ppt', 'todos', 'bom_sections', 'org_chart', 'prod_lines', 'line_plans', 'line_actuals', 'line_days', 'borrows', 'plan_master', 'plan_weekly', 'plan_actual', 'sheet_rules', 'rfd_receipts', 'dispatch_entries', 'dispatch_reports', 'audit', 'rgps', 'forms', 'form_responses', 'purchase_bills', 'tally_masters', 'gst_cache'];
 let DB = null;
+let DB_VER = 0;   // goes up on every write, so lookup indexes (e.g. matBy) know when to rebuild
 const CFG = window.NEXUS_CONFIG || {};
 // demo shares one demo table (nx_demo) between all demo users; it can never reach the real table
 const DEMO_SHARED = DEMO && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
@@ -171,6 +172,7 @@ const Store = {
   all(col) { return DB[col] || []; },
   get(col, id) { return (DB[col] || []).find(d => d.id === id) || null; },
   put(col, doc) {
+    DB_VER++;
     if (!doc.id) doc.id = uid();
     const now = nowIso(); const who = ME ? ME.name : 'System';
     if (!doc.created_at) doc.created_at = now;
@@ -185,6 +187,7 @@ const Store = {
     return doc;
   },
   del(col, id) {
+    DB_VER++;
     const gone = this.get(col, id); if (gone) changeLog(col, gone, true);
     DB[col] = (DB[col] || []).filter(d => d.id !== id);
     this.persist(col, { id }, true); RES_CACHE.clear();
@@ -314,6 +317,7 @@ window.addEventListener('beforeunload', ev => { if (CLOUD && (pendingWrites > 0 
 // what this browser holds from the cloud: collection|id -> updated_at
 const CL_VER = new Map();
 function cloudApply(col, id, data, ver, del) {
+  DB_VER++;
   const k = col + '|' + id;
   if (RETRY_Q.has(k)) return false;                 // my own unsaved change wins until it is saved
   if (del) { CL_VER.delete(k); if (col === 'settings') return false; const list = DB[col]; if (!list) return false; const i = list.findIndex(d => d && d.id === id); if (i < 0) return false; list.splice(i, 1); SNAP.delete(k); return true; }
@@ -545,7 +549,8 @@ function brandScope() {
 }
 function brandOk(name, scope) { const s = scope === undefined ? brandScope() : scope; return !s || s.has(norm(name || '')); }
 function isAdminRole() { const r = myRole(); return !!(r && (r.system || r.admin)); }
-function accessOf() { const a = settings().access; return a && a.dept ? a : defaultAccess(); }
+let ACCESS_DEF = null;   // the built-in starting access, made once
+function accessOf() { const a = settings().access; return a && a.dept ? a : (ACCESS_DEF || (ACCESS_DEF = defaultAccess())); }
 // Access for a User: designation setting wins over the department setting.
 function accessLevel(dept, desig, mod) {
   const a = accessOf(); const d = (a.desig || {})[(dept || '') + '|' + (desig || '')];
@@ -1400,7 +1405,7 @@ function setMain(html) {
   const old = $('#main'); const m = old.cloneNode(false); m.innerHTML = (typeof navGroupTabs === 'function' && typeof NAV !== 'undefined' && ME ? navGroupTabs(curView().v) : '') + html;
   try { old.replaceWith(m); }
   catch (e) { const cur = document.getElementById('main'); if (cur && cur !== m) cur.replaceWith(m); }
-  SEG_HANDLER = null; applyPagination(m); selSearch(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;
+  SEG_HANDLER = null; applyPagination(m); selSearch(m); if (typeof mtFill === 'function') mtFill(m); try { fmsAutoRun(); } catch (e) { console.error(e); } return m;
 }
 
 /* ---- table pagination: applied to every .tbl-wrap table after render ---- */
