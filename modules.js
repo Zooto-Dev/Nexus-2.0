@@ -2334,7 +2334,7 @@ VIEWS.vendors = {
       const tb = $('#main .toolbar');
       const noG = Store.all('vendors').filter(x => !String(x.gstin || '').trim()).length;
       if (tb) tb.insertAdjacentHTML('beforeend', '<button class="btn' + (VND_UI.nogst ? ' primary' : '') + '" data-act="vnd-nogst">No GST No · ' + noG + '</button><span class="muted small">' + gstLeft().length + ' still to verify</span>' +
-        '<button class="btn" data-act="gst-verify">Verify on GST</button>' + (venBulkList().length ? '<button class="btn" data-act="ven-verify-all" title="Email + mobile check for every vendor that has both and is not verified yet">✓ Verify email &amp; mobile · ' + venBulkList().length + '</button>' : '') + (gstNoPin().length ? '<button class="btn" data-act="gst-pin" title="Vendors checked before the PIN code was read">Fill PIN · ' + gstNoPin().length + '</button>' : '') + '<button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
+        '<button class="btn" data-act="gst-verify" title="Name, address, city, state, PIN and PAN of every vendor from the GST portal">⟳ Update all from GST · ' + gstAll().length + '</button>' + (venBulkList().length ? '<button class="btn" data-act="ven-verify-all" title="Email + mobile check for every vendor that has both and is not verified yet">✓ Verify email &amp; mobile · ' + venBulkList().length + '</button>' : '') + '<button class="btn primary" data-act="gst-new">+ GST se vendor</button>');
     }
   }
 };
@@ -2349,6 +2349,7 @@ ACTIONS['gst-pin'] = () => {
   ], 'Start', v => { const n = Math.max(1, Math.min(num(v.n) || 1, left.length)); gstVerifyRun(left.slice(0, n), false); return ''; });
 };
 // a vendor still to be checked: it has a GST No of its own and no answer from the service yet
+function gstAll() { return Store.all('vendors').filter(v => v.gstin && !gstinError(v.gstin)); }
 function gstLeft() { return Store.all('vendors').filter(v => v.gstin && !gstinError(v.gstin) && !v.gst_checked_at); }
 // one vendor against the GST record: the address, state and status come back, the name never changes by itself
 async function gstVerifyOne(v, debug) {
@@ -2362,7 +2363,7 @@ async function gstVerifyOne(v, debug) {
   if (d.pincode) v.pin = d.pincode;
   if (d.city) v.city = d.city;
   if (d.state) v.state = d.state;
-  if (!v.pan) v.pan = d.pan || gstPan(v.gstin);
+  v.pan = d.pan || gstPan(v.gstin);
   Store.put('vendors', v);
   const changed = [];
   if (norm(was.address) !== norm(v.address)) changed.push('address');
@@ -2374,16 +2375,16 @@ async function gstVerifyOne(v, debug) {
 // every vendor, as many at a time as you say — one credit per number, so it asks first
 ACTIONS['gst-verify'] = () => {
   if (!requirePerm('purchase', 'edit')) return;
-  const left = gstLeft(); const bad = Store.all('vendors').filter(v => v.gstin_raw && !v.gstin);
-  if (!left.length) { flash('Every vendor with a GST No has been checked.' + (bad.length ? ' ' + bad.length + ' still have no usable GST No — fix those numbers first.' : '')); return; }
-  formDialog('Verify vendors on GST', [
-    { k: 'n', l: 'How many now', type: 'number', value: left.length, req: true },
+  const all = gstAll(), left = gstLeft(); const bad = Store.all('vendors').filter(v => v.gstin_raw && !v.gstin);
+  if (!all.length) { flash('No vendor has a usable GST No.', 'err'); return; }
+  const optAll = 'All vendors with a GST No (' + all.length + ')', optLeft = 'Only not checked yet (' + left.length + ')';
+  formDialog('Update vendors from the GST portal', [
+    { k: 'which', l: 'Which vendors', type: 'select', options: left.length ? [optAll, optLeft] : [optAll], value: optAll },
     { k: 'rename', l: 'Vendor name', type: 'select', options: ['Use the name on the GST record', 'Keep our name'], value: 'Use the name on the GST record' },
-    { k: 'note', l: 'Waiting', type: 'static', value: left.length + ' vendor(s) still to check. Each one costs a credit.' +
-      (bad.length ? ' ' + bad.length + ' more have a GST No that is not usable — they are left out.' : '') }
+    { k: 'note', l: 'What happens', type: 'static', value: 'Name, address, city, state, PIN and PAN come from the GST record. Each vendor costs one credit of the GST service; about 1 vendor a second (' + all.length + ' ≈ ' + Math.ceil(all.length * 1.15 / 60) + ' min) — keep this tab open.' +
+      (bad.length ? ' ' + bad.length + ' vendor(s) have a GST No that is not usable — they are left out.' : '') }
   ], 'Start', v => {
-    const n = Math.max(1, Math.min(num(v.n) || 1, left.length));
-    gstVerifyRun(left.slice(0, n), v.rename !== 'Keep our name');
+    gstVerifyRun(v.which === optLeft ? left : all, v.rename !== 'Keep our name');
     return '';
   });
 };
@@ -2391,12 +2392,12 @@ async function gstVerifyRun(list, useGstName) {
   let ok = 0, fail = 0; const cancelled = [], renamed = [], errs = [], kept = [];
   for (let i = 0; i < list.length; i++) {
     const v = list[i];
-    flash('Verifying ' + (i + 1) + ' of ' + list.length + ' — ' + esc(v.name) + '…');
+    emailBusy(true, 'Updating from the GST portal — ' + (i + 1) + ' of ' + list.length + ' · ' + ok + ' done' + (fail ? ' · ' + fail + ' failed' : '') + ' — now: ' + v.name + '. Keep this tab open.');
     let r = await gstVerifyOne(v);
     // the provider allows 60 checks a minute: on its rate limit, wait the seconds it asks for and try the same vendor again
     for (let tries = 0; r.err && /rate limit/i.test(r.err) && tries < 4; tries++) {
       const secs = (num((String(r.err).match(/retry after (\d+)/i) || [])[1]) || 10) + 2;
-      flash('GST service asked to slow down — waiting ' + secs + ' s, then ' + esc(v.name) + ' again (' + (i + 1) + ' of ' + list.length + ')…');
+      emailBusy(true, 'GST service asked to slow down — waiting ' + secs + ' s, then ' + v.name + ' again (' + (i + 1) + ' of ' + list.length + ')…');
       await new Promise(res => setTimeout(res, secs * 1000)); r = await gstVerifyOne(v);
     }
     if (r.err) { fail++; errs.push(v.name + ': ' + r.err); if (fail >= 3 && ok === 0) break; }
@@ -2404,6 +2405,7 @@ async function gstVerifyRun(list, useGstName) {
       if (r.nameDiff) { if (useGstName) { const rn = vendorRename(v, v.gst_name); if (rn) renamed.push(rn); else kept.push(v.name + ' (' + v.gst_name + ' is already another vendor)'); } else renamed.push(v.name + ' → ' + v.gst_name); } }
     await new Promise(res => setTimeout(res, 1100));   // stays under 60 a minute
   }
+  emailBusy(false);
   audit('vendors.gst_verify_run', '', list.length + ' asked · ' + ok + ' verified · ' + fail + ' failed');
   const left = gstLeft().length;
   flash('<b>' + ok + ' verified</b>' + (fail ? ', ' + fail + ' failed' : '') + '. ' + left + ' still to go.' +

@@ -1153,6 +1153,7 @@ Verified column: Email ✓ / Mobile ✓ when checked. A new or changed email get
 PIN code: the GST lookup now brings the PIN code (and the city), kept in the PIN column and added at the end of the address. "Fill PIN · N" looks up again the vendors checked before this (one GST credit each; the name is not changed).
 From the GST portal only: a vendor is added only with "+ GST se vendor" (type the GST No; name, address, city, state and PIN come from the GST record and cannot be typed; only email and mobile are entered). In the sheet those columns are read-only; there is no Add row and no Paste. Address, City, State and PIN are separate columns. The vendor popup on a PO also fills them from the portal by the GST No.
 Verify email & mobile · N (toolbar): checks every vendor that has both an email and a mobile and is not verified yet — 15 at a time, about a minute per 15. Verified email / mobile show green, not verified red (no separate Verified column).
+⟳ Update all from GST · N (toolbar): name (optional), address, city, state, PIN and PAN of every vendor with a GST No from the GST portal; about 1 vendor a second, one GST credit each; keep the tab open. "Only not checked yet" does just the new ones.
 Problems & fixes:
 - "GST No error" -> must be 15 characters, right format and valid state code -> correct the number.
 - "State does not match the GST No" -> choose the state that matches the first 2 digits.
