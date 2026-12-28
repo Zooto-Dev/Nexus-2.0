@@ -1077,8 +1077,10 @@ function grnRelease(grp, interactive) {
   const sum = f => r3(ls.reduce((a, l) => a + num(f(l)), 0));
   const totRej = sum(l => l.rejected), totShort = sum(l => l.short), totOver = sum(l => l.over_inv);
   const ven = g0.vendor, inv = g0.invoice || '';
-  if (totRej > 0 || totShort > 0) autoTask('Debit Note — ' + inv + ' (' + ven + '): reject ' + qtyFmt(totRej) + ', short ' + qtyFmt(totShort), autoDoer('debit_note', 'ACCOUNTS'), 0,
-    { kind: 'debit_note', auto_from: 'GRN', vendor: ven, invoice: inv, items: ls.filter(l => num(l.rejected) || num(l.short)).map(l => ((matBy(l.material) || {}).name || l.material)).join(', ').slice(0, 300), party: ven, ref: inv });
+  // the debit note is made here (short / rejected / rejected excess); Accounts checks it, sends it to Tally and mails the vendor
+  const dn = typeof dnFromGrn === 'function' ? dnFromGrn(g0.group || g0.id) : null;
+  if (dn || totRej > 0 || totShort > 0) autoTask((dn ? 'Debit Note ' + dn.no + ' — ' + inv + ' (' + ven + '): ₹' + money(dn.total) + ' — check, send to Tally and mail the vendor (Accounts › Debit Notes)' : 'Debit Note — ' + inv + ' (' + ven + '): reject ' + qtyFmt(totRej) + ', short ' + qtyFmt(totShort)), autoDoer('debit_note', 'ACCOUNTS'), 0,
+    { kind: 'debit_note', dn_id: dn ? dn.id : '', auto_from: 'GRN', vendor: ven, invoice: inv, items: ls.filter(l => num(l.rejected) || num(l.short)).map(l => ((matBy(l.material) || {}).name || l.material)).join(', ').slice(0, 300), party: ven, ref: inv });
   if (totOver > 0) autoTask('RTV without invoice — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.over_inv)).map(l => l.material + ' × ' + qtyFmt(l.over_inv)).join(', ') + ' (received above the invoice)', autoDoer('rtv', 'STORE'), 1, { kind: 'rtv' }, 'GRN');
   if (totRej > 0) autoTask('RTV — ' + ven + ' inv ' + inv + ': ' + ls.filter(l => num(l.rejected)).map(l => l.material + ' × ' + qtyFmt(l.rejected)).join(', '), autoDoer('rtv', 'STORE'), 1, { kind: 'rtv' }, 'GRN');
   autoTask('Tally Entry — GRN ' + g0.no + ' (' + ven + ', inv ' + inv + ')', autoDoer('tally_entry', 'ACCOUNTS'), 1, { kind: 'tally_entry' }, 'GRN');

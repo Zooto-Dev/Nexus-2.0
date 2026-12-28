@@ -183,7 +183,7 @@ ACTIONS['cl-done'] = el => {
   if (t.form_id && typeof fbForTask === 'function') { fbForTask(t, ymd); return; }
   // a dispatch 'fill the pending details' task is finished by filling them: the form opens, and saving it closes the task
   if (t.kind === 'dsp_details' && typeof dspDetailsFromTask === 'function') { dspDetailsFromTask(t, ymd); return; }
-  const isDN = t.kind === 'debit_note' || /^Debit Note/i.test(t.title || ''); let dnPdf = '';
+  const isDN = !t.dn_id && (t.kind === 'debit_note' || /^Debit Note/i.test(t.title || ''));   // a Nexus-made debit note needs no PDF upload let dnPdf = '';
   // a task asks for exactly what was set on it and nothing else. Attachment and remark boxes are
   // always there to use, but only what the task actually requires is insisted on.
   const need = t.need && needAny(t.need) ? t.need : null;

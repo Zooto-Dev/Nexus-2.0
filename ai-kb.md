@@ -1643,3 +1643,13 @@ Keywords: sales invoice, tax invoice, bill banana, invoice, dispatch invoice, e-
 PO to the vendor: when a PO is approved it goes on WhatsApp and by mail (PDF with item photos) to the vendor's email; Purchase Orders › open PO › Mail to vendor sends it again. Every mail to a vendor has the purchase mailbox (Settings email) in CC — added by the server.
 
 PO number links: in Material Tracking, the job card material rows and the item's Purchase orders list, a PO number opens the PO itself (with item photos, Print button) in a popup.
+
+## Accounts > Debit Notes
+Menu: Accounts › Debit Notes
+Who: Accounts.
+Purpose: Debit note to the vendor for short supply, rejected material and rejected excess — made by itself when a GRN is complete.
+How to:
+1. A completed GRN with short / rejected / rejected-excess qty makes debit note ZF/DN/2026-27/0001 (qty × PO rate + GST); Accounts gets a task.
+2. Accounts › Debit Notes: Print, Mail vendor (PDF, purchase in CC), Send to Tally (on the Tally PC; voucher type "Nexus Debit Note").
+3. "Make debit notes" makes them for completed GRNs that have none.
+Keywords: debit note, short, reject, excess, RTV, vendor deduction
