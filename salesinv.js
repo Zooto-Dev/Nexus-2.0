@@ -131,12 +131,13 @@ VIEWS.salesinv = {
     let h = subTitle('Sales Invoices', 'Made by themselves when a dispatch is submitted') +
       '<div class="toolbar">' + seg('siSt', [{ v: 'all', l: 'All · ' + all.length }, { v: 'draft', l: 'Draft (details missing) · ' + n('draft') }, { v: 'ready', l: 'To send to Tally · ' + n('ready') }, { v: 'tally', l: 'In Tally · ' + n('tally') }], SI_UI.st) +
       '<input id="siQ" placeholder="Search…" value="' + esc(SI_UI.q) + '"><span class="grow"></span><span class="small muted">Tally PC: ' + (tallyPc() ? 'this computer' : 'no — tick it in Purchase Bills / Tally Sync') + '</span></div>' +
+      '<div class="small muted" style="margin:4px 0 8px">Nexus works out the invoice and sends it to Tally. The invoice itself is printed (and the e-invoice / e-way bill made) in Tally — voucher type "Nexus Sales", same number.</div>' +
       '<div class="tbl-wrap"><table><tr><th>Invoice No.</th><th>Date</th><th>Customer</th><th>Article</th><th class="num">Pairs</th><th class="num">Rate</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th><th>Status</th><th></th></tr>' +
       (rows.length ? rows.map(x => { const L = (x.lines || [])[0] || {};
         return '<tr><td><b>' + esc(x.no || '—') + '</b><div class="small muted">' + esc(x.report_no || '') + '</div></td><td>' + fmtD(x.date) + '</td><td>' + esc((x.bill || {}).name || x.brand) + (x.bill && x.bill.gstin ? '<div class="small muted mono">' + esc(x.bill.gstin) + '</div>' : '') + '</td>' +
           '<td>' + esc(L.name || '') + '<div class="small muted">' + esc(L.sizes || '') + '</div></td><td class="num">' + qtyFmt(L.qty) + '</td><td class="num">' + money(L.rate) + '</td><td class="num">' + money(x.taxable) + '</td><td class="num">' + money(x.tax) + '<div class="small muted">' + L.gst + '% ' + (x.inter ? 'IGST' : 'C+S') + '</div></td><td class="num"><b>' + money(x.total) + '</b></td>' +
           '<td>' + (x.status === 'Draft' ? '<span class="late-txt small">Draft — ' + esc((x.why || []).join('; ')) + '</span>' : x.tally_at ? '<span class="ok-txt small">In Tally · ' + fmtDT(x.tally_at) + '</span>' : '<span class="pend-txt small">Ready</span>') + '</td>' +
-          '<td class="nowrap right"><button class="btn sm" data-act="si-print" data-id="' + esc(x.id) + '">Print</button> ' +
+          '<td class="nowrap right">' +
           (x.status === 'Draft' || !x.tally_at ? '<button class="btn sm" data-act="si-again" data-id="' + esc(x.id) + '" title="Build again from the dispatch and the masters">Make again</button> ' : '') +
           (x.status !== 'Draft' && !x.tally_at && tallyPc() ? '<button class="btn sm primary" data-act="si-tally" data-id="' + esc(x.id) + '">Send to Tally</button>' : '') + '</td></tr>'; }).join('')
         : '<tr><td colspan="11" class="empty">No sales invoices yet — they are made when a dispatch is submitted (Dispatch › + Dispatch).</td></tr>') + '</table></div>';

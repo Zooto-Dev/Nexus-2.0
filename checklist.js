@@ -183,7 +183,7 @@ ACTIONS['cl-done'] = el => {
   if (t.form_id && typeof fbForTask === 'function') { fbForTask(t, ymd); return; }
   // a dispatch 'fill the pending details' task is finished by filling them: the form opens, and saving it closes the task
   if (t.kind === 'dsp_details' && typeof dspDetailsFromTask === 'function') { dspDetailsFromTask(t, ymd); return; }
-  const isDN = !t.dn_id && (t.kind === 'debit_note' || /^Debit Note/i.test(t.title || ''));   // a Nexus-made debit note needs no PDF upload let dnPdf = '';
+  const isDN = t.kind === 'debit_note' || /^Debit Note/i.test(t.title || '');   // the debit note PDF printed from Tally is attached here and mailed to the vendor let dnPdf = '';
   // a task asks for exactly what was set on it and nothing else. Attachment and remark boxes are
   // always there to use, but only what the task actually requires is insisted on.
   const need = t.need && needAny(t.need) ? t.need : null;
@@ -221,7 +221,7 @@ ACTIONS['cl-done'] = el => {
     t.done = t.done || {}; t.done[clDoneKey(t, ymd)] = { at, by: ME.name, remark: rem, photos: bag.photos.length, files: bag.files.length, date: bag.date, log };
     t.done_at = at; clPin(t); Store.put('checklist', t);
     audit('checklist.done', t.title, t.doer + ' · ' + ymd + (bag.date ? ' · ' + ((need && need.date_label) || 'date') + ' ' + fmtD(bag.date) : '') + (rem ? ' — ' + rem : '')); d.remove(); renderNav(); route();
-    if (isDN) { waSend('debit_note', t.id + '|' + ymd, false, { pdf: dnPdf }); clDnMail(t, dnPdf); }
+    if (isDN) { waSend('debit_note', t.id + '|' + ymd, false, { pdf: dnPdf }); clDnMail(t, dnPdf); const dn = t.dn_id && Store.get('debit_notes', t.dn_id); if (dn) { dn.mailed_at = nowIso(); dn.tally_pdf = true; Store.put('debit_notes', dn); } }
     if (t.kind === 'dsp_invoice' && typeof dspInvoiceDone === 'function') dspInvoiceDone(t);   // invoice made: the dispatch person is asked for the details   // the debit note goes to the vendor on WhatsApp and email
   });
 };

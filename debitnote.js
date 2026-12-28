@@ -139,14 +139,14 @@ VIEWS.debitnotes = {
     let h = subTitle('Debit Notes', 'Made by themselves when a GRN is complete with short, rejected or rejected-excess material') +
       '<div class="toolbar">' + seg('dnSt', [{ v: 'all', l: 'All · ' + all.length }, { v: 'ready', l: 'To send to Tally · ' + all.filter(x => !x.tally_at).length }, { v: 'tally', l: 'In Tally · ' + all.filter(x => x.tally_at).length }], DN_UI.st) +
       '<span class="grow"></span>' + (miss.length && can('accounts', 'edit') ? '<button class="btn" data-act="dn-make" title="Completed GRNs with short / reject / rejected excess and no debit note">Make debit notes · ' + miss.length + '</button>' : '') + '</div>' +
+      '<div class="small muted" style="margin:4px 0 8px">Nexus works out the debit note and sends it to Tally (voucher type "Nexus Debit Note", same number). Print / export the PDF from Tally and attach it to the Debit Note task — Nexus mails that PDF to the vendor with purchase in CC.</div>' +
       '<div class="tbl-wrap"><table><tr><th>Debit Note</th><th>Date</th><th>Vendor</th><th>Invoice / GRN</th><th>Lines</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th><th>Status</th><th></th></tr>' +
       (rows.length ? rows.map(d => '<tr><td><b>' + esc(d.no) + '</b>' + (d.test ? ' <span class="late-txt small">TEST</span>' : '') + '</td><td>' + fmtD(d.date) + '</td><td>' + esc(d.vendor) + '<div class="small muted mono">' + esc((d.party || {}).gstin || '') + '</div></td>' +
         '<td>' + esc(d.invoice || '') + '<div class="small muted">' + esc(d.grn_no || '') + '</div></td>' +
         '<td class="small">' + (d.lines || []).map(l => '<div><b>' + esc(DN_REASON[l.why] || l.why) + '</b> · ' + esc(l.material) + ' × ' + qtyFmt(l.qty) + ' @ ' + money(l.rate) + '</div>').join('') + '</td>' +
         '<td class="num">' + money(d.taxable) + '</td><td class="num">' + money(d.tax) + '<div class="small muted">' + (d.inter ? 'IGST' : 'C+S') + '</div></td><td class="num"><b>' + money(d.total) + '</b></td>' +
         '<td class="small">' + (d.tally_at ? '<span class="ok-txt">In Tally</span>' : '<span class="pend-txt">Ready</span>') + (d.mailed_at ? '<div class="ok-txt">Mailed</div>' : '') + '</td>' +
-        '<td class="nowrap right"><button class="btn sm" data-act="dn-print" data-id="' + esc(d.id) + '">Print</button> ' +
-        (can('accounts', 'edit') && !d.mailed_at ? '<button class="btn sm" data-act="dn-mail" data-id="' + esc(d.id) + '">Mail vendor</button> ' : '') +
+        '<td class="nowrap right">' +
         (can('accounts', 'edit') && !d.tally_at && tallyPc() ? '<button class="btn sm primary" data-act="dn-tally" data-id="' + esc(d.id) + '">Send to Tally</button>' : '') + '</td></tr>').join('')
         : '<tr><td colspan="10" class="empty">No debit notes yet.</td></tr>') + '</table></div>' +
       (!tallyPc() ? '<div class="small muted" style="margin-top:6px">Send to Tally shows on the Tally computer (tick "This is the Tally PC" in Purchase Bills / Tally Sync).</div>' : '');
