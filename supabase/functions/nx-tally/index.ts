@@ -81,7 +81,8 @@ Deno.serve(async (req) => {
       if (!me || me.role !== 'superadmin') return out({ error: 'Only the Super Admin can make the helper key' }, 403);
       const raw = new Uint8Array(32); crypto.getRandomValues(raw);
       const key = 'nxth_' + Array.from(raw).map((x) => x.toString(16).padStart(2, '0')).join('');
-      await db.from('nx_tally_helper').upsert({ id: 1, key_hash: await sha(key), created_at: now(), created_by: me.email, last_seen: null });
+      const { error: kErr } = await db.from('nx_tally_helper').upsert({ id: 1, key_hash: await sha(key), created_at: now(), created_by: me.email, last_seen: null });
+      if (kErr) return out({ error: 'The key could not be saved: ' + kErr.message }, 500);   // never hand out a key that is not stored
       await audit('tally.helper_key', 'Tally Helper', 'new helper key made by ' + me.email + ' (the old key stops working)');
       return out({ ok: true, key });
     }
