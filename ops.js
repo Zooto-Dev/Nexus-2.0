@@ -181,7 +181,7 @@ VIEWS.home = {
 
     // Super Admin looking at their own Home: approvals, 2nd escalations, MIS score, bottlenecks
     if (sa && self) {
-      h += tktHomeCard() + saHomeHtml(names);
+      h += saHomeHtml(names);
       setMain(h);
       onSeg(e => { const k = e.target.dataset.seg;
         if (k === 'sxTab') { if (e.detail !== 'score') SX_UI.open = null; SX_UI.tab = e.detail; VIEWS.home.render(); window.scrollTo(0, 0); return; }
@@ -999,10 +999,10 @@ function ordHoldLog(o, old, nv, why) {
 /* Open tickets on the Super Admin's own Home: every ticket not yet closed, oldest first, with who raised it and how long ago */
 function tktHomeCard() {
   const open = Store.all('tickets').filter(t => !['Closed', 'Rejected'].includes(t.status)).sort((a, b) => (a.at || '') < (b.at || '') ? -1 : 1);
-  if (!open.length) return '';
+  if (!open.length) return '<div class="card tkt-home"><div class="empty">No open ticket</div></div>';
   const ago = at => { const m = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000)); return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
   const late = t => t.due && new Date(t.due) < new Date();
-  return '<div class="card tkt-home" style="border-left:4px solid var(--late);margin-bottom:12px"><div class="row" style="align-items:center;gap:8px"><h3 style="margin:0">🎫 Open tickets · ' + open.length + '</h3><span class="grow"></span><a class="btn sm" href="#/tickets">Open Raise Ticket ›</a></div>' +
+  return '<div class="card tkt-home" style="margin-bottom:12px"><div class="row" style="align-items:center;gap:8px"><h3 style="margin:0">Open tickets · ' + open.length + '</h3><span class="grow"></span><a class="btn sm" href="#/tickets">Open Raise Ticket ›</a></div>' +
     '<div class="tbl-wrap"><table class="bomflat"><tr><th>No</th><th>Raised by</th><th>Regarding</th><th>Subject</th><th>Ref</th><th>Priority</th><th>Status</th><th>With</th><th class="num">Age</th></tr>' +
     open.map(t => '<tr><td><a href="#/tickets"><b>' + esc(t.no || '') + '</b></a></td><td>' + esc(t.by || '') + (t.dept ? '<div class="muted small">' + esc(t.dept) + '</div>' : '') + '</td><td>' + esc(tktType(t)) + '</td>' +
       '<td>' + esc(t.subject || '') + (t.detail ? '<div class="muted small">' + esc(String(t.detail).slice(0, 120)) + '</div>' : '') + '</td><td>' + esc(t.ref || '') + '</td>' +

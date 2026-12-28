@@ -723,7 +723,7 @@ function escL1Card(who) {
    Every section lives in exactly one tab, so nothing mixes. SX_UI.tab says which tab is open;
    a doer row elsewhere can deep-link into the Score tab by setting it to 'score'. */
 const SA_TABS = [{ v: 'apr', l: 'Approvals' }, { v: 'esc', l: 'Escalations' }, { v: 'mny', l: 'COGS' },
-  { v: 'exc', l: 'Excess' }, { v: 'dly', l: 'Delay' }, { v: 'score', l: 'Score' }, { v: 'req', l: 'My requests' }];
+  { v: 'exc', l: 'Excess' }, { v: 'dly', l: 'Delay' }, { v: 'score', l: 'Score' }, { v: 'tkt', l: 'Tickets' }, { v: 'req', l: 'My requests' }];
 function saTabBar(tab, n) {
   return '<div class="sa-lbl">Section</div><div class="sa-tabbar">' + SA_TABS.map(t => '<button type="button" class="sa-tb-b' + (t.v === tab ? ' on' : '') +
     '" data-act="sx-tab" data-v="' + t.v + '">' + esc(t.l) + (n[t.v] ? '<span class="sa-tb-n">' + qtyFmt(n[t.v]) + '</span>' : '') + '</button>').join('') + '</div>';
@@ -752,11 +752,14 @@ function saHomeHtml(names) {
   const delayed = tasks.filter(t => !t.done && !t.demo && !t.dup && t.status === 'Delayed' && t.doer !== 'SYSTEM');
   const tab = SA_TABS.some(t => t.v === SX_UI.tab) ? SX_UI.tab : 'apr';
   let exN = 0; try { exN = excessPurchaseRows().length + excessIssueRows().length; } catch (e) { }
-  const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length, exc: exN, dly: delayed.length });
+  const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length, exc: exN, dly: delayed.length, tkt: Store.all('tickets').filter(t => !['Closed', 'Rejected'].includes(t.status)).length });
   let h = h0;
 
   const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="' + (pg === 'sa_proc' ? '' : 'nofilter ') + 'nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
   const dl = m => m ? '<span class="late-txt">' + fmtDelay(m) + '</span>' : '';
+
+  // ---- Tickets: every ticket not yet closed ----
+  if (tab === 'tkt') return h + '<div class="sa-lbl">Open tickets</div>' + tktHomeCard();
 
   // ---- Approvals: only the ones the Super Admin gives ----
   if (tab === 'apr') {
