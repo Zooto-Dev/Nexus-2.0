@@ -42,14 +42,29 @@ function inWords(n) {
   const r = Math.floor(num(n)), p = Math.round((num(n) - r) * 100);
   return (w(r) || 'Zero') + ' Rupees' + (p ? ' and ' + two(p) + ' Paise' : '') + ' Only';
 }
+/* item photos are not in the bulk load: a PO drawn on screen asks for its missing photos and puts them in
+   when they arrive (before this, they showed only after Print, which fetched them) */
+const PO_PH_Q = new Set(); let PO_PH_T = null;
+function poPhotoKick(m) {
+  PO_PH_Q.add(m.id); clearTimeout(PO_PH_T);
+  PO_PH_T = setTimeout(async () => {
+    const ids = Array.from(PO_PH_Q); PO_PH_Q.clear(); await matPhotoLoad(ids);
+    document.querySelectorAll('img[data-pph]').forEach(im => { const x = matBy(im.dataset.pph); if (x && x.photo) { im.src = x.photo; im.removeAttribute('data-pph'); } });
+    document.querySelectorAll('#nxDoc iframe').forEach(fr => { try { fr.contentDocument.querySelectorAll('img[data-pph]').forEach(im => { const x = matBy(im.dataset.pph); if (x && x.photo) im.src = x.photo; }); } catch (e) { } });
+  }, 30);
+}
+// a PO number anywhere opens the PO itself (with photos) in a popup
+const poLink = no => { const p = no && Store.all('purchase_orders').find(x => x.no === no); return p ? '<a data-act="po-pv" data-id="' + esc(p.id) + '" title="Open the PO">' + esc(no) + '</a>' : esc(no || ''); };
+const poLinks = nos => (nos || []).map(poLink).join(', ');
+ACTIONS['po-pv'] = el => ACTIONS['po-print'](el);
 function poDocHtml(p) {
   const v = vendorBy(p.vendor) || {}; const s = settings(); const e = x => esc(x == null ? '' : String(x));
   let amt = 0, gst = 0, tot = 0;
   const rows = poItemGroups(p, true).map((grp, i) => {
     const l = Object.assign({}, grp.lines[0], { qty: grp.qty, remark: Array.from(new Set(grp.lines.map(x => String(x.remark || '').trim()).filter(Boolean))).join('; ') });
     const m = matBy(l.material) || {}; const a = num(l.qty) * num(l.rate); const g = a * num(l.gst) / 100; amt += a; gst += g; tot += a + g;
-    const ph = m.photo || '';
-    return '<tr><td class="c">' + (i + 1) + '</td><td class="c">' + (ph ? '<img src="' + e(ph) + '" onerror="this.remove()">' : '') + '</td><td>' + e(l.material) + '</td><td class="c">' + e(m.hsn || '') + '</td><td>' + e(m.name || l.material) + '</td><td class="c">' + e(l.remark || 'NA') + '</td>' +
+    const ph = m.photo || ''; if (!ph && m.has_photo) poPhotoKick(m);
+    return '<tr><td class="c">' + (i + 1) + '</td><td class="c">' + (ph ? '<img src="' + e(ph) + '" onerror="this.remove()">' : m.has_photo ? '<img data-pph="' + e(m.code) + '" alt="">' : '') + '</td><td>' + e(l.material) + '</td><td class="c">' + e(m.hsn || '') + '</td><td>' + e(m.name || l.material) + '</td><td class="c">' + e(l.remark || 'NA') + '</td>' +
       '<td class="r">' + amt2(l.qty) + '</td><td class="c">' + e(l.uom || m.uom || '') + '</td><td class="r">' + amt2(l.rate) + '</td><td class="r">' + amt2(a) + '</td><td class="r">' + num(l.gst) + '% | ' + amt2(g) + '</td><td class="r">' + amt2(a + g) + '</td></tr>';
   }).join('');
   const terms = String(s.po_terms || PO_TERMS_DEFAULT).split('\n').map(x => x.trim()).filter(Boolean);

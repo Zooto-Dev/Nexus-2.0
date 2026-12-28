@@ -269,7 +269,7 @@ function mtJcTable(c) {
     (rows.length ? rows.map(r => { const m = matBy(r.material) || {};
       return '<tr><td><b>' + esc(r.material) + '</b></td><td>' + esc(m.name || '') + '</td><td>' + esc(r.uom) + '</td><td class="num">' + qtyFmt(r.required) + '</td>' +
         '<td class="num">' + qtyFmt(r.resEff) + (r.borrowed > 1e-9 ? '<div class="small late-txt">' + qtyFmt(r.borrowed) + ' went to another job card</div>' : '') + '</td><td class="num">' + (r.kit > 1e-9 ? qtyFmt(r.kit) : '') + '</td>' +
-        '<td>' + (r.poOrdered > 0 ? qtyFmt(r.poOrdered) + ' <span class="muted small">' + esc(r.poNos.join(', ')) + '</span>' : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + (r.poOrdered > 0 ? qtyFmt(r.poOrdered) + ' <span class="muted small">' + poLinks(r.poNos) + '</span>' : '<span class="muted">—</span>') + '</td>' +
         '<td class="num">' + (r.poOrdered > 0 ? qtyFmt(r.poReceived) : '') + '</td><td class="num">' + qtyFmt(r.issued) + '</td>' +
         '<td class="num' + (r.short > 1e-9 ? ' late-txt' : '') + '">' + (r.short > 1e-9 ? qtyFmt(r.short) : '') + '</td><td class="num">' + (r.transit > 1e-9 ? qtyFmt(r.transit) : '') + '</td><td class="num' + (r.toOrder > 1e-9 ? ' late-txt' : '') + '">' + (r.toOrder > 1e-9 ? qtyFmt(r.toOrder) : '') + '</td>' +
         '<td>' + mtChip(r) + '</td></tr>'; }).join('') : '<tr><td colspan="13" class="empty">No material lines</td></tr>') + '</table></div>';
@@ -305,7 +305,7 @@ VIEWS.mattrack = {
             '<td><b>' + esc(r.material) + '</b> ' + esc(m.name || '') + '<div class="small muted">' + esc(jl.category || m.group || '') + ' · ' + esc(r.uom) + '</div></td><td class="num">' + (jl.norms != null ? esc(jl.norms) : '') + '</td>' +
             '<td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + qtyFmt(r.resEff) + (r.kit > 1e-9 ? '<div class="small muted">kit ' + qtyFmt(r.kit) + '</div>' : '') + '</td>' +
             '<td class="nowrap' + (r.needDate && r.needDate < todayYmd() && r.resEff < r.needRest - 1e-9 ? ' late-txt' : '') + '">' + (r.needDate ? fmtD(r.needDate) : '<span class="muted">—</span>') + '<div class="small muted">' + esc((r.procs || []).join(', ')) + (r.procDate ? ' · runs ' + fmtD(r.procDate) : '') + '</div></td>' +
-            '<td>' + esc(jl.supplier || '') + ((r.poNos || []).length ? '<div class="small muted">' + esc(r.poNos.join(', ')) + (r.poReceived > 0 ? ' · recd ' + qtyFmt(r.poReceived) : '') + '</div>' : '') + '</td>' +
+            '<td>' + esc(jl.supplier || '') + ((r.poNos || []).length ? '<div class="small muted">' + poLinks(r.poNos) + (r.poReceived > 0 ? ' · recd ' + qtyFmt(r.poReceived) : '') + '</div>' : '') + '</td>' +
             (() => { const tbo = Math.max(0, r3(r.required - r.resEff)); const pob = Math.max(0, r3(tbo - r.poOrdered)); const ib = Math.max(0, r3(r.required - r.issued));
               return '<td class="num">' + qtyFmt(tbo) + '</td>' +
                 '<td class="num">' + qtyFmt(r.poOrdered) + '</td>' +

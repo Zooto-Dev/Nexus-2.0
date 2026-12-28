@@ -1641,3 +1641,5 @@ Effects: rate = article selling price; GST on footwear by price per pair (up to 
 Keywords: sales invoice, tax invoice, bill banana, invoice, dispatch invoice, e-invoice
 
 PO to the vendor: when a PO is approved it goes on WhatsApp and by mail (PDF with item photos) to the vendor's email; Purchase Orders › open PO › Mail to vendor sends it again. Every mail to a vendor has the purchase mailbox (Settings email) in CC — added by the server.
+
+PO number links: in Material Tracking, the job card material rows and the item's Purchase orders list, a PO number opens the PO itself (with item photos, Print button) in a popup.
