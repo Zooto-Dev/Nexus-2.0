@@ -7,7 +7,7 @@
 # It only talks OUT (to Nexus over HTTPS, and to Tally on this computer). No port is opened, no database key is kept here:
 # only the helper key, in config.json next to this file, made once by the Super Admin in Nexus › Accounts › Tally Sync.
 $ErrorActionPreference = 'Stop'
-$Version = '1.6'
+$Version = '1.7'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CfgFile = Join-Path $Here 'config.json'
 $LogFile = Join-Path $Here 'helper.log'
@@ -75,6 +75,20 @@ function TryAutoPdf($j) {
       $pa = Plain (Decode $pr.RawContentStream.ToArray()); $diag += ("PING {0}: {1}" -f $id, $pa.Substring(0, [Math]::Min(200, $pa.Length)))
       if ($pa -match 'NX-PONG') { if ($id -like '$$*') { $fn = '$$NxPrintVch' }; break }
     } catch { $diag += ("PING {0}: error {1}" -f $id, $_.Exception.Message) }
+  }
+  # inline TDL: the definitions travel inside the request itself (no add-on needed in Tally)
+  if (-not ($diag -match 'NX-PONG')) {
+    $inl = @(
+      @{ n = 'inline-fn-action'; x = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Function</TYPE><ID>NxPing2</ID></HEADER><BODY><DESC><TDL><TDLMESSAGE><FUNCTION NAME="NxPing2"><RETURNS>String</RETURNS><ACTION>10 : RETURN : "NX-PONG"</ACTION></FUNCTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>' },
+      @{ n = 'inline-fn-$$'; x = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Function</TYPE><ID>$$NxPing2</ID></HEADER><BODY><DESC><TDL><TDLMESSAGE><FUNCTION NAME="NxPing2"><RETURNS>String</RETURNS><ACTION>10 : RETURN : "NX-PONG"</ACTION></FUNCTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>' },
+      @{ n = 'inline-collection'; x = ('<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>NxOneVch</ID></HEADER><BODY><DESC><TDL><TDLMESSAGE><COLLECTION NAME="NxOneVch"><TYPE>Voucher</TYPE><FETCH>MasterID, VoucherNumber, VoucherTypeName</FETCH><FILTER>NxIsVch</FILTER></COLLECTION><SYSTEM TYPE="Formulae" NAME="NxIsVch">$MasterID = ' + [string]$j.vchid + '</SYSTEM></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>') }
+    )
+    foreach ($t in $inl) {
+      try {
+        $ir = Invoke-WebRequest -Uri $Tally -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($t.x)) -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 30
+        $ia = Plain (Decode $ir.RawContentStream.ToArray()); $diag += ("INLINE {0}: {1}" -f $t.n, $ia.Substring(0, [Math]::Min(250, $ia.Length)))
+      } catch { $diag += ("INLINE {0}: error {1}" -f $t.n, $_.Exception.Message) }
+    }
   }
   if (-not ($diag -match 'NX-PONG')) {
     # Tally writes add-on errors to tdlerr.log in its program folder
