@@ -7,7 +7,7 @@
 # It only talks OUT (to Nexus over HTTPS, and to Tally on this computer). No port is opened, no database key is kept here:
 # only the helper key, in config.json next to this file, made once by the Super Admin in Nexus › Accounts › Tally Sync.
 $ErrorActionPreference = 'Stop'
-$Version = '1.2'
+$Version = '1.3'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CfgFile = Join-Path $Here 'config.json'
 $LogFile = Join-Path $Here 'helper.log'
@@ -55,28 +55,45 @@ function Verdict([string]$resp) {
 $Edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 $Tried = @{}
 function Esc([string]$x) { return [Security.SecurityElement]::Escape($x) }
+# Tally answers exports in UTF-16; read the raw bytes and decode them the right way
+function Decode([byte[]]$raw) {
+  if ($raw.Length -ge 2 -and $raw[0] -eq 0xFF -and $raw[1] -eq 0xFE) { return [Text.Encoding]::Unicode.GetString($raw, 2, $raw.Length - 2) }
+  if ($raw.Length -ge 4 -and $raw[1] -eq 0 -and $raw[3] -eq 0) { return [Text.Encoding]::Unicode.GetString($raw) }
+  return [Text.Encoding]::UTF8.GetString($raw)
+}
+function Plain([string]$t) { return ((($t -replace '<[^>]+>', ' ') -replace '&nbsp;|&#160;', ' ') -replace '\s+', ' ').Trim() }
 function TryAutoPdf($j) {
   $diag = @(); $no = Esc ([string]$j.ref_no); $vt = Esc ([string]$j.vch_type); $d = ([string]$j.date) -replace '-', ''
-  $reports = @('Voucher', 'Printed Invoice', 'Invoice', 'Voucher Print')
+  $tag = ([string]$j.ref_no) -replace '[^A-Za-z0-9]', '_'
+  $digits = ([string]$j.ref_no) -replace '.*?(\d+)$', '$1'
+  $reports = @('Printed Invoice', 'Voucher Print', 'Voucher')
   foreach ($fmt in @('PDF', 'HTML')) {
     foreach ($rep in $reports) {
+      $target = Join-Path $PdfDir ($tag + '.pdf')
+      if (Test-Path $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
       $xml = '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>' + (Esc $rep) + '</REPORTNAME><STATICVARIABLES>' +
         '<SVEXPORTFORMAT>$$SysName:' + $fmt + '</SVEXPORTFORMAT>' + $(if ($d) { '<SVFROMDATE>' + $d + '</SVFROMDATE><SVTODATE>' + $d + '</SVTODATE>' } else { '' }) +
         '<VOUCHERTYPENAME>' + $vt + '</VOUCHERTYPENAME><SVVOUCHERTYPE>' + $vt + '</SVVOUCHERTYPE><VOUCHERNUMBER>' + $no + '</VOUCHERNUMBER><SVVOUCHERNUMBER>' + $no + '</SVVOUCHERNUMBER>' +
+        $(if ($fmt -eq 'PDF') { '<SVEXPORTLOCATION>' + (Esc $PdfDir) + '</SVEXPORTLOCATION><SVPRINTFILENAME>' + (Esc $target) + '</SVPRINTFILENAME><SVOPENFILEAFTEREXPORT>No</SVOPENFILEAFTEREXPORT>' } else { '' }) +
         '</STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>'
       try {
-        $bytes = [Text.Encoding]::UTF8.GetBytes($xml)
-        $r = Invoke-WebRequest -Uri $Tally -Method Post -Body $bytes -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 60
-        $raw = if ($r.Content -is [byte[]]) { $r.Content } else { [Text.Encoding]::UTF8.GetBytes([string]$r.Content) }
+        $t0 = Get-Date
+        $r = Invoke-WebRequest -Uri $Tally -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($xml)) -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 90
+        $raw = $r.RawContentStream.ToArray()
         $head = [Text.Encoding]::ASCII.GetString($raw, 0, [Math]::Min(5, $raw.Length))
-        $txt = [Text.Encoding]::UTF8.GetString($raw)
-        $diag += ("{0}/{1}: {2} bytes, starts {3}: {4}" -f $fmt, $rep, $raw.Length, $head, (($txt.Substring(0, [Math]::Min(160, $txt.Length))) -replace '\s+', ' '))
-        if ($head -eq '%PDF-') { return @{ pdf = $raw; diag = $diag } }
-        if ($fmt -eq 'HTML' -and $Edge -and $txt -match '<(html|table|body)' -and $txt -match [regex]::Escape([string]$j.ref_no)) {
+        if ($head -eq '%PDF-') { $diag += "$fmt/${rep}: PDF in the answer"; return @{ pdf = $raw; diag = $diag } }
+        $txt = Decode $raw; $pl = Plain $txt
+        $hasNo = ($pl -match [regex]::Escape([string]$j.ref_no)) -or ($digits -and $pl -match ('\b0*' + $digits + '\b') -and $pl -match 'Debit|Invoice|Note')
+        # a PDF Tally wrote to the folder (named by us, or any new PDF since the request)
+        Start-Sleep -Seconds 2
+        $f = if (Test-Path $target) { Get-Item $target } else { Get-ChildItem -Path $PdfDir -Filter *.pdf -File | Where-Object { $_.LastWriteTime -ge $t0.AddSeconds(-2) } | Sort-Object LastWriteTime | Select-Object -Last 1 }
+        $diag += ("{0}/{1}: {2} bytes; number in it: {3}; file: {4}; text: {5}" -f $fmt, $rep, $raw.Length, $hasNo, $(if ($f) { $f.Name } else { 'none' }), $pl.Substring(0, [Math]::Min(300, $pl.Length)))
+        if ($f) { $pb = [IO.File]::ReadAllBytes($f.FullName); Move-Item $f.FullName (Join-Path $DoneDir $f.Name) -Force; if ([Text.Encoding]::ASCII.GetString($pb, 0, 5) -eq '%PDF-') { $diag += "PDF file written by Tally"; return @{ pdf = $pb; diag = $diag } } }
+        if ($fmt -eq 'HTML' -and $Edge -and $hasNo -and $txt -match '<(html|table|body)') {
           $tmpH = Join-Path $env:TEMP ('nx_' + $j.id + '.html'); $tmpP = Join-Path $env:TEMP ('nx_' + $j.id + '.pdf')
-          [IO.File]::WriteAllText($tmpH, $txt, [Text.Encoding]::UTF8)
-          & $Edge --headless --disable-gpu --no-pdf-header-footer "--print-to-pdf=$tmpP" $tmpH 2>$null | Out-Null; Start-Sleep -Seconds 4
-          if (Test-Path $tmpP) { $pb = [IO.File]::ReadAllBytes($tmpP); Remove-Item $tmpH, $tmpP -Force -ErrorAction SilentlyContinue; $diag += "HTML/$rep → PDF by Edge"; return @{ pdf = $pb; diag = $diag } }
+          [IO.File]::WriteAllText($tmpH, ($txt -replace 'charset="?utf-16"?', 'charset="utf-8"'), (New-Object Text.UTF8Encoding $true))
+          & $Edge --headless --disable-gpu --no-pdf-header-footer "--print-to-pdf=$tmpP" $tmpH 2>$null | Out-Null; Start-Sleep -Seconds 5
+          if (Test-Path $tmpP) { $pb = [IO.File]::ReadAllBytes($tmpP); Remove-Item $tmpH, $tmpP -Force -ErrorAction SilentlyContinue; $diag += "HTML/$rep turned into a PDF by Edge"; return @{ pdf = $pb; diag = $diag } }
         }
       } catch { $diag += ("{0}/{1}: error {2}" -f $fmt, $rep, $_.Exception.Message) }
     }
