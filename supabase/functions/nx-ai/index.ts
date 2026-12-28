@@ -167,6 +167,39 @@ Deno.serve(async (req) => {
       return out({ ok: true, answer: 'This needs too many lookups — please ask a narrower question.', usage: used });
     }
 
+    // BOM check before approval: the BOM, its items, the other colours' BOMs of the same article and the ordered sizes
+    // are read here; the model only reviews them and writes suggestions (it changes nothing)
+    if (b.action === 'bomcheck') {
+      COL_CACHE.clear();
+      const { data: br } = await db.from('nx_docs').select('data').eq('collection', 'boms').eq('id', String(b.id || '')).maybeSingle();
+      const bom = br?.data as Doc | undefined; if (!bom) return out({ error: 'BOM not found' }, 404);
+      const [mats, boms, orders] = await Promise.all([rowsOf('materials'), rowsOf('boms'), rowsOf('orders')]);
+      const mBy = new Map(mats.map((m) => [String(m.code || '').toUpperCase(), m]));
+      const U = (x: unknown) => String(x ?? '').trim().toUpperCase();
+      const lineTxt = (l: Doc) => { const m = mBy.get(U(l.material)) || {}; const pr = Number(l.price) || Number(m.price) || 0;
+        return [l.process, l.section, l.category, l.material, m.name || '?', Number(l.qty) || 0, l.uom || m.uom || '', pr, l.supplier || ''].join(' | '); };
+      const cost = (bm: Doc) => (bm.lines || []).reduce((t: number, l: Doc) => { const m = mBy.get(U(l.material)) || {}; return t + (Number(l.qty) || 0) * (Number(l.price) || Number(m.price) || 0); }, 0);
+      const sibs = boms.filter((x) => x.id !== bom.id && U(x.article) === U(bom.article) && U(x.brand) === U(bom.brand) && x.status !== 'Rejected')
+        .sort((x, y) => (x.status === 'Final' ? 0 : 1) - (y.status === 'Final' ? 0 : 1)).slice(0, 4);
+      const sizes: string[] = [];
+      orders.forEach((o) => (o.lines || []).forEach((l: Doc) => { if (U(o.customer_name) === U(bom.brand) && U(l.article) === U(bom.article) && (!bom.colour || U(l.colour) === U(bom.colour)))
+        (l.sizes || []).forEach((z: Doc) => { if (Number(z.qty) > 0 && !sizes.includes(String(z.size))) sizes.push(String(z.size)); }); }));
+      const head = 'Columns: process | section | category | code | item name | norms per pair | uom | price Rs | supplier';
+      const txt = 'BOM TO CHECK: ' + [bom.brand, bom.article, bom.style, bom.colour].filter(Boolean).join(' / ') + ' (status ' + bom.status + ', v' + (bom.version || 1) + ')\n' + head + '\n' + (bom.lines || []).map(lineTxt).join('\n') +
+        '\nRaw material cost per pair from these prices: Rs ' + cost(bom).toFixed(2) + '\nSizes ordered for this article' + (bom.colour ? ' and colour' : '') + ': ' + (sizes.join(', ') || 'none found') +
+        sibs.map((x) => '\n\nOTHER BOM OF THE SAME ARTICLE: colour ' + (x.colour || 'all') + ' (status ' + x.status + ')\n' + (x.lines || []).map(lineTxt).join('\n') + '\nCost per pair: Rs ' + cost(x).toFixed(2)).join('');
+      const system = 'You check footwear BOMs (bill of materials) at Zooto Fashion before the Development Head approves them. You only review; you change nothing. ' +
+        'Look for: items whose colour in the name does not suit the BOM colour (compare with the other colours\' BOMs of the same article: the same item type usually changes colour with the article), ' +
+        'size-wise items (names ending SIZE-n) missing for an ordered size, items present in the other BOMs but missing here or extra here, norms that differ a lot from the other BOMs for the same item type, ' +
+        'items with price 0, wrong uom, and duplicate items. Then give the cost: raw material cost per pair, the main cost items, and the difference from the other colours. ' +
+        'Write in simple English. Format: a short line "Looks fine" or "N things to check", then numbered points (item code + what is wrong + what it should probably be), then "Cost" with 2-3 lines. At most 12 points. Do not invent items or prices that are not in the data.';
+      const r: any = await ai.messages.create({ model: FAST, max_tokens: 4000, system, messages: [{ role: 'user', content: txt.slice(0, 60000) }], output_config: { effort: 'low' } } as any);
+      const text = (r.content || []).filter((c: Doc) => c.type === 'text').map((c: Doc) => c.text).join('\n').trim();
+      const used = { input: r.usage?.input_tokens || 0, output: r.usage?.output_tokens || 0 };
+      await db.from('nx_docs').insert({ collection: 'audit', id: 'aic' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), user: meUser.name || me.email, user_id: meUser.id || '', action: 'ai.bomcheck', ref: String(bom.article || '') + ' ' + String(bom.colour || ''), detail: 'tokens in ' + used.input + ' / out ' + used.output } });
+      return out({ ok: true, answer: text || (r.stop_reason === 'refusal' ? 'The AI declined this check.' : 'No answer.'), cost_rs: Number(cost(bom).toFixed(2)), usage: used });
+    }
+
     if (b.action === 'bill') {
       const data = String(b.data || ''), mt = String(b.media_type || '');
       if (!data || data.length > 14_000_000) return out({ error: 'File missing or too large (max ~10 MB)' }, 400);

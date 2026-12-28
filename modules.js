@@ -1969,6 +1969,88 @@ ACTIONS['bom-reject'] = el => {
   if (!canApproveBom()) { flash('Only the Development Head can reject a BOM.', 'err'); return; }
   reasonDialog('Reject BOM ' + b.article + ' v' + b.version, 'Reject', why => { b.status = 'Rejected'; b.reject_why = why; b.rejected_by = ME.name; b.rejected_at = nowIso(); Store.put('boms', b); audit('bom.reject', b.article + ' v' + b.version, why); flash('BOM rejected.'); VIEWS.boms.render(); return ''; }, true);
 };
+/* ---- Amend a pending BOM at approval: the approver (or Development) corrects the lines in place; it stays Pending ---- */
+function bomAmRow(l) {
+  const m = matBy(l.material) || {};
+  return '<tr data-bam><td><input data-f="process" value="' + esc(l.process || '') + '" list="dlBamProc" style="width:90px"></td><td><input data-f="section" value="' + esc(l.section || '') + '" style="width:110px"></td>' +
+    '<td><input data-f="material" value="' + esc(l.material || '') + '" list="dlBamMat" style="width:95px"><div class="small muted" data-nm>' + esc(m.name || '') + '</div></td>' +
+    '<td><input data-f="qty" type="number" step="any" value="' + esc(l.qty == null ? '' : l.qty) + '" style="width:80px"></td><td data-uom>' + esc(m.uom || l.uom || '') + '</td>' +
+    '<td><input data-f="price" type="number" step="any" value="' + esc(l.price == null ? '' : l.price) + '" style="width:70px"></td>' +
+    '<td><input data-f="supplier" value="' + esc(l.supplier || '') + '" list="dlVen" style="width:140px"></td><td><input data-f="remark" value="' + esc(l.remark || '') + '" style="width:90px"></td>' +
+    '<td><button type="button" class="btn sm ghost" data-bam-del title="Take this line out">✕</button></td></tr>';
+}
+function bomDlgClose(id) { const x = document.getElementById(id); if (x && x.parentNode) x.parentNode.removeChild(x); }
+ACTIONS['bom-amend'] = el => {
+  const b = Store.get('boms', el.dataset.id); if (!b) return;
+  if (b.status !== 'Pending') { flash('Only a pending BOM can be amended.', 'err'); return; }
+  if (!(canApproveBom() || can('development', 'edit'))) { flash('You cannot amend a BOM.', 'err'); return; }
+  bomDlgClose('bamDlg');
+  const procs = Array.from(new Set(Store.all('boms').flatMap(x => (x.lines || []).map(l => l.process)).filter(Boolean)));
+  const d = document.createElement('div'); d.id = 'bamDlg'; d.className = 'dlg-back';
+  d.innerHTML = '<div class="dlg" style="width:min(1100px,97vw)"><div class="dlg-h">Amend BOM — ' + esc([b.brand, b.article, b.colour].filter(Boolean).join(' · ')) + ' v' + esc(b.version || 1) + '</div>' +
+    '<div class="small muted" style="margin-bottom:6px">Correct the items here. The BOM stays <b>Pending</b>; approve it after the correction. Item = item code (pick from the list).</div>' +
+    dlMat('dlBamMat') + dlVendor() + '<datalist id="dlBamProc">' + procs.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
+    '<div class="tbl-wrap" style="max-height:60vh"><table class="bomflat"><thead><tr><th>Process</th><th>Section</th><th>Item</th><th class="num">Norms</th><th>UOM</th><th class="num">Price</th><th>Supplier</th><th>Remark</th><th></th></tr></thead><tbody id="bamBody">' +
+    (b.lines || []).map(bomAmRow).join('') + '</tbody></table></div>' +
+    '<div class="toolbar" style="margin-top:6px"><button type="button" class="btn sm" data-bam-add>+ Add line</button><span class="grow"></span><label class="small">Why amended <input id="bamWhy" placeholder="e.g. wrong colour patta" style="width:260px"></label></div>' +
+    '<div class="dlg-f"><span id="bamMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-bam-cancel>Cancel</button><button class="btn primary" data-bam-ok>Save amendment</button></div></div>';
+  document.body.appendChild(d);
+  d.addEventListener('keydown', ev => { if (ev.key === 'Escape') bomDlgClose('bamDlg'); });
+  d.addEventListener('input', ev => {
+    const i = ev.target; if (i.dataset.f !== 'material') return; const tr = i.closest('tr'); const m = matBy(i.value.trim());
+    tr.querySelector('[data-nm]').textContent = m ? m.name : (i.value.trim() ? 'not in item master' : ''); tr.querySelector('[data-uom]').textContent = m ? m.uom || '' : '';
+    const pr = tr.querySelector('[data-f=price]'); if (m && !num(pr.value)) pr.value = m.price || '';
+  });
+  d.addEventListener('click', ev => {
+    if (ev.target.closest('[data-bam-cancel]')) { bomDlgClose('bamDlg'); return; }
+    if (ev.target.closest('[data-bam-del]')) { const tr = ev.target.closest('tr'); tr.parentNode.removeChild(tr); return; }
+    if (ev.target.closest('[data-bam-add]')) { const last = (b.lines || []).slice(-1)[0] || {}; d.querySelector('#bamBody').insertAdjacentHTML('beforeend', bomAmRow({ process: last.process || '', section: '' })); return; }
+    if (!ev.target.closest('[data-bam-ok]')) return;
+    const bad = t => { d.querySelector('#bamMsg').textContent = t; };
+    const lines = []; let err = '';
+    Array.from(d.querySelectorAll('tr[data-bam]')).forEach((tr, i) => {
+      const v = k => (tr.querySelector('[data-f=' + k + ']').value || '').trim();
+      if (!v('material') && !v('qty')) return;
+      const m = matBy(v('material'));
+      if (!m) { err = err || 'Row ' + (i + 1) + ': item "' + v('material') + '" is not in the item master.'; return; }
+      if (!(num(v('qty')) > 0)) { err = err || 'Row ' + (i + 1) + ': norms must be more than 0.'; return; }
+      if (!v('process') || !v('section')) { err = err || 'Row ' + (i + 1) + ': process and section are required.'; return; }
+      const prev = (b.lines || []).find(l => norm(l.material) === norm(m.code) && norm(l.section || '') === norm(v('section'))) || {};
+      lines.push(Object.assign({}, prev, { process: v('process').toUpperCase(), section: v('section').toUpperCase(), category: m.group || prev.category || '', material: m.code, qty: num(v('qty')), uom: m.uom || prev.uom || '', price: num(v('price')), supplier: v('supplier'), remark: v('remark').toUpperCase() }));
+    });
+    if (err) return bad(err);
+    if (!lines.length) return bad('A BOM needs at least one line.');
+    const bs = badSuppliers(lines); if (bs.length) return bad('Supplier not in Vendors master: ' + bs.join(', '));
+    const key = l => norm(l.section + '|' + l.material);
+    const dup = lines.map(key).filter((x, i, a) => a.indexOf(x) !== i); if (dup.length) return bad('Same item twice in the same section — take one out.');
+    const was = new Map((b.lines || []).map(l => [key(l), l])), now = new Map(lines.map(l => [key(l), l]));
+    const ch = [];
+    lines.forEach(l => { const o = was.get(key(l)); if (!o) ch.push('+ ' + l.material + ' ' + l.qty + ' ' + l.uom); else ['qty', 'price', 'supplier', 'process', 'remark'].forEach(f => { if (String(o[f] == null ? '' : o[f]) !== String(l[f] == null ? '' : l[f])) ch.push(l.material + ' ' + f + ': ' + (o[f] == null ? '' : o[f]) + ' → ' + (l[f] == null ? '' : l[f])); }); });
+    (b.lines || []).forEach(l => { if (!now.has(key(l))) ch.push('− ' + l.material); });
+    if (!ch.length) return bad('Nothing changed.');
+    const why = (d.querySelector('#bamWhy').value || '').trim();
+    b.lines = lines; b.amend_log = (b.amend_log || []).concat([{ by: ME.name, at: nowIso(), why, changes: ch.slice(0, 60) }]); Store.put('boms', b);
+    audit('bom.amend', b.article + ' v' + b.version, (b.colour ? b.colour + ' · ' : '') + ch.length + ' change(s)' + (why ? ' · ' + why : '') + ': ' + ch.slice(0, 12).join('; '));
+    bomDlgClose('bamDlg'); flash('BOM amended — ' + ch.length + ' change(s). It is still Pending: approve it when it is right.'); VIEWS.boms.render();
+  });
+};
+/* ---- AI check of a pending BOM: mistakes to look at, and the cost per pair (the AI only reads) ---- */
+ACTIONS['bom-ai'] = async el => {
+  const b = Store.get('boms', el.dataset.id); if (!b) return;
+  if (typeof aiCall !== 'function' || !CLOUD || DEMO) { flash('AI check works in the live app only.', 'err'); return; }
+  bomDlgClose('baiDlg');
+  const d = document.createElement('div'); d.id = 'baiDlg'; d.className = 'dlg-back';
+  const shell = inner => '<div class="dlg" style="width:min(760px,96vw)"><div class="dlg-h">✨ AI check — ' + esc([b.brand, b.article, b.colour].filter(Boolean).join(' · ')) + '</div><div style="max-height:65vh;overflow:auto">' + inner + '</div>' +
+    '<div class="dlg-f"><span class="small muted">AI can make mistakes — check before you approve.</span><span class="grow"></span>' + ((canApproveBom() || can('development', 'edit')) ? '<button class="btn" data-bai-amend>Amend</button>' : '') + '<button class="btn primary" data-bai-close>Close</button></div></div>';
+  d.innerHTML = shell('<div class="muted" style="padding:16px">Checking the BOM against the other colours and the ordered sizes…</div>');
+  document.body.appendChild(d);
+  d.addEventListener('click', ev => { if (ev.target.closest('[data-bai-close]')) bomDlgClose('baiDlg'); if (ev.target.closest('[data-bai-amend]')) { bomDlgClose('baiDlg'); ACTIONS['bom-amend']({ dataset: { id: b.id } }); } });
+  try {
+    const r = await aiCall({ action: 'bomcheck', id: b.id });
+    const u = r.usage || {}; const usd = ((u.input || 0) * 0.10 + (u.output || 0) * 0.50) / 1e6;
+    d.innerHTML = shell('<div class="anx-card" style="max-width:none">' + aiMd(r.answer || '') + '</div><div class="small muted" style="margin-top:8px">Raw material cost per pair (from item prices): <b>₹' + money(r.cost_rs || 0) + '</b> · this check used ' + qtyFmt((u.input || 0) + (u.output || 0)) + ' tokens ≈ ₹' + (usd * 90).toFixed(2) + '</div>');
+  } catch (e) { d.innerHTML = shell('<div class="late-txt" style="padding:16px">' + esc(e.message) + '</div>'); }
+};
 /* ---- Suppliers on a BOM can change later; every open job card made from it follows ---- */
 ACTIONS['bom-suppliers'] = el => {
   const b = Store.get('boms', el.dataset.id); if (!b || !requirePerm('development', 'edit')) return;
@@ -1997,7 +2079,7 @@ VIEWS.boms = {
     setMain(subTitle('Created BOMs', 'latest version per article+brand+style+colour') + '<div class="toolbar"><span class="grow"></span>' + (can('development', 'edit') ? '<a class="btn primary" href="#/bom">+ Make BOM</a>' : '') + '</div>' +
       '<div class="tbl-wrap"><table class="bomflat"><tr><th>Brand</th><th>Article</th><th>Style</th><th>Colour</th><th>Gender</th><th>Ver</th><th class="num">Sr</th><th>Process</th><th>Section</th><th>Category</th><th>Item Name</th><th>Item Code</th><th>UOM</th><th class="num">Norms</th><th class="num">Price</th><th class="num">Cost</th><th class="num">COGS/pair</th><th>Supplier</th><th>Remark</th><th>Date</th><th>Status</th><th class="noprint"></th></tr>' +
       (rows.length ? rows.map(b2 => b2.lines.map((l, i) => '<tr' + (i === 0 ? ' class="bomfirst"' : '') + (b2.status === 'Pending' ? ' style="background:#fffbe6"' : b2.status === 'Rejected' ? ' class="muted"' : '') + '><td>' + esc(b2.brand || '') + '</td><td><b>' + esc(b2.article) + '</b></td><td>' + esc(b2.style || '') + '</td><td>' + esc(b2.colour || '') + '</td><td>' + esc(b2.gender || '') + '</td><td>v' + b2.version + '</td><td class="num">' + (i + 1) + '</td><td>' + esc(l.process || '') + '</td><td>' + esc(l.section || '') + '</td><td>' + esc(l.category || '') + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.material) + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + l.qty + '</td><td class="num">' + (l.price ? money(l.price) : '') + '</td><td class="num">' + (l.price ? money(num(l.qty) * num(l.price)) : '') + '</td><td class="num">' + (i === 0 ? '<b>' + money(bomCogsOf(b2)) + '</b>' + (bomNoPrice(b2).length ? '<div class="small late-txt">' + bomNoPrice(b2).length + ' no price</div>' : '') : '') + '</td><td>' + esc(l.supplier || '') + '</td><td>' + esc(l.remark || '') + '</td><td>' + fmtD(b2.at) + '</td><td>' + (i === 0 ? '<span class="st ' + (b2.status === 'Pending' ? 'Pending' : b2.status === 'Rejected' ? 'Late' : 'Done') + '">' + esc(b2.status || 'Final') + '</span>' + (b2.approved_by ? '<div class="small muted">' + esc(b2.approved_by) + ' · ' + fmtD(b2.approved_at) + '</div>' : b2.reject_why ? '<div class="small late-txt">' + esc(b2.reject_why) + '</div>' : '') : '') + '</td>' +
-          '<td class="noprint nowrap right">' + (i === 0 ? ((b2.status === 'Pending' && canApproveBom() ? '<button class="btn sm primary" data-act="bom-approve" data-id="' + esc(b2.id) + '">Approve</button> <button class="btn sm" data-act="bom-reject" data-id="' + esc(b2.id) + '">Reject</button> ' : '') + (can('development', 'edit') && b2.status !== 'Rejected' ? '<button class="btn sm ghost" data-act="bom-suppliers" data-id="' + esc(b2.id) + '">Suppliers</button> ' : '') + '<button class="btn sm ghost" data-act="print-bom" data-id="' + esc(b2.id) + '">Print</button>') : '') + '</td></tr>').join('')).join('') : '<tr><td colspan="22" class="empty">No BOMs yet</td></tr>') + '</table></div>');
+          '<td class="noprint nowrap right">' + (i === 0 ? ((b2.status === 'Pending' && canApproveBom() ? '<button class="btn sm primary" data-act="bom-approve" data-id="' + esc(b2.id) + '">Approve</button> <button class="btn sm" data-act="bom-reject" data-id="' + esc(b2.id) + '">Reject</button> ' : '') + (b2.status === 'Pending' && (canApproveBom() || can('development', 'edit')) ? '<button class="btn sm" data-act="bom-amend" data-id="' + esc(b2.id) + '">Amend</button> ' : '') + (b2.status === 'Pending' && typeof aiOk === 'function' && aiOk() ? '<button class="btn sm ghost" data-act="bom-ai" data-id="' + esc(b2.id) + '" title="AI checks this BOM for mistakes and shows the cost">✨ AI check</button> ' : '') + (can('development', 'edit') && b2.status !== 'Rejected' ? '<button class="btn sm ghost" data-act="bom-suppliers" data-id="' + esc(b2.id) + '">Suppliers</button> ' : '') + '<button class="btn sm ghost" data-act="print-bom" data-id="' + esc(b2.id) + '">Print</button>') : '') + '</td></tr>').join('')).join('') : '<tr><td colspan="22" class="empty">No BOMs yet</td></tr>') + '</table></div>');
   }
 };
 

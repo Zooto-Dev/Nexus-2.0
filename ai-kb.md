@@ -931,6 +931,8 @@ How to:
 1. The list shows the latest version per brand + article + style + colour. Pending rows are yellow, Rejected rows are grey.
 2. Development Head: press "Approve", or "Reject" (a reason is required), on the first row of the BOM.
 3. "Suppliers" changes the supplier per item. "Print" prints the BOM.
+4. "Amend" (Pending BOMs; the BOM approver or `development` edit): correct items, norms, price, supplier, add or take out lines in a popup, with a reason. The BOM stays Pending and every change is kept in its amend log and the audit. Then approve it.
+5. "✨ AI check" (Pending BOMs; users with AI access): the AI compares the BOM with the other colours of the same article and the ordered sizes, lists what looks wrong (wrong colour item, missing size, odd norms, price 0) and shows the raw material cost per pair. It only reads; it changes nothing. One check costs well under ₹1.
 Values & status: Pending (on save) -> Final (Approve: approved_by, approved_at are recorded) or Rejected (Reject: reason, rejected_by, rejected_at). Old BOMs with no status count as Final. Versions: a new BOM for the same brand + article + style + colour gets the next version number. A job card always takes the highest Final version of the matching BOM (brand, then colour, then style match).
 Effects: Approve -> job cards load this BOM from now on. Suppliers -> the change also goes to every open job card of that article (same brand, and same colour if the BOM names one). Items changed on a job card are written back to the Final BOM (change log).
 Problems & fixes:
@@ -938,7 +940,7 @@ Problems & fixes:
 - "Only the Development Head can approve a BOM" -> same cause.
 - Job card still loads the old version -> the new version is Pending or Rejected. Only Final BOMs load -> get it approved.
 - A BOM was Rejected, how to remake it -> the article does not come back in the BOM form list (any saved BOM counts as made) and the code has no edit button for a rejected BOM -> ask the Super Admin.
-Keywords: bom approve kaise kare, bom approval, bom reject, bom final, bom pending, bom version, development head approval, supplier change bom
+Keywords: bom approve kaise kare, bom approval, bom amend, bom galat hai sahi kaise kare, ai check bom, bom cost, bom reject, bom final, bom pending, bom version, development head approval, supplier change bom
 
 ## Development > IC Configuration (categories, attributes, item types)
 Menu: Operations > IC CONFIGURATION
