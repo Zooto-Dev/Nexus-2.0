@@ -932,7 +932,7 @@ How to:
 2. Development Head: press "Approve", or "Reject" (a reason is required), on the first row of the BOM.
 3. "Suppliers" changes the supplier per item. "Print" prints the BOM.
 4. "Amend" (Pending BOMs; the BOM approver or `development` edit): correct items, norms, price, supplier, add or take out lines in a popup, with a reason. The BOM stays Pending and every change is kept in its amend log and the audit. Then approve it.
-5. "✨ AI check" (Pending BOMs; users with AI access): the AI compares the BOM with the other colours of the same article and the ordered sizes, lists what looks wrong (wrong colour item, missing size, odd norms, price 0) and shows the raw material cost per pair. It only reads; it changes nothing. One check costs well under ₹1.
+5. "Approve" opens a box: "Confirm approve" approves at once; "✨ AI check" (users with AI access) has the AI compare the items and norms (not prices) with another colour of the same article and the ordered sizes, and list what looks wrong; then "Confirm approve" or "Amend". The AI only reads. A check costs a few paise.
 Values & status: Pending (on save) -> Final (Approve: approved_by, approved_at are recorded) or Rejected (Reject: reason, rejected_by, rejected_at). Old BOMs with no status count as Final. Versions: a new BOM for the same brand + article + style + colour gets the next version number. A job card always takes the highest Final version of the matching BOM (brand, then colour, then style match).
 Effects: Approve -> job cards load this BOM from now on. Suppliers -> the change also goes to every open job card of that article (same brand, and same colour if the BOM names one). Items changed on a job card are written back to the Final BOM (change log).
 Problems & fixes:

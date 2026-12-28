@@ -1960,6 +1960,7 @@ ACTIONS['bom-save'] = () => {
 ACTIONS['bom-approve'] = el => {
   const b = Store.get('boms', el.dataset.id); if (!b) return;
   if (!canApproveBom()) { flash('Only the Development Head can approve a BOM.', 'err'); return; }
+  if (!window.NX_BULK && !el.direct) { bomApproveAsk(b); return; }
   b.status = 'Final'; b.approved_by = ME.name; b.approved_at = nowIso(); Store.put('boms', b);
   audit('bom.approve', b.article + ' v' + b.version, (b.brand || '') + (b.colour ? ' · ' + b.colour : '') + ' · ' + b.lines.length + ' items');
   flash(esc(b.article) + ' v' + b.version + ' approved — job cards will take this BOM now.'); VIEWS.boms.render();
@@ -2034,23 +2035,34 @@ ACTIONS['bom-amend'] = el => {
     bomDlgClose('bamDlg'); flash('BOM amended — ' + ch.length + ' change(s). It is still Pending: approve it when it is right.'); VIEWS.boms.render();
   });
 };
-/* ---- AI check of a pending BOM: mistakes to look at, and the cost per pair (the AI only reads) ---- */
-ACTIONS['bom-ai'] = async el => {
-  const b = Store.get('boms', el.dataset.id); if (!b) return;
-  if (typeof aiCall !== 'function' || !CLOUD || DEMO) { flash('AI check works in the live app only.', 'err'); return; }
+/* ---- Approve asks first: "Confirm approve" approves at once; "AI check" has the AI look at items and norms
+   (not prices) against another colour of the same article, then the approver approves or amends ---- */
+function bomApproveAsk(b) {
   bomDlgClose('baiDlg');
   const d = document.createElement('div'); d.id = 'baiDlg'; d.className = 'dlg-back';
-  const shell = inner => '<div class="dlg" style="width:min(760px,96vw)"><div class="dlg-h">✨ AI check — ' + esc([b.brand, b.article, b.colour].filter(Boolean).join(' · ')) + '</div><div style="max-height:65vh;overflow:auto">' + inner + '</div>' +
-    '<div class="dlg-f"><span class="small muted">AI can make mistakes — check before you approve.</span><span class="grow"></span>' + ((canApproveBom() || can('development', 'edit')) ? '<button class="btn" data-bai-amend>Amend</button>' : '') + '<button class="btn primary" data-bai-close>Close</button></div></div>';
-  d.innerHTML = shell('<div class="muted" style="padding:16px">Checking the BOM against the other colours and the ordered sizes…</div>');
+  const title = esc([b.brand, b.article, b.colour].filter(Boolean).join(' · ')) + ' v' + esc(b.version || 1);
+  const ai = typeof aiOk === 'function' && aiOk() && CLOUD && !DEMO;
+  const shell = (inner, checked) => '<div class="dlg" style="width:min(620px,95vw)"><div class="dlg-h">Approve BOM — ' + title + '</div><div style="max-height:60vh;overflow:auto">' + inner + '</div>' +
+    '<div class="dlg-f"><span class="grow"></span><button class="btn" data-bai-close>Cancel</button>' +
+    (checked && (canApproveBom() || can('development', 'edit')) ? '<button class="btn" data-bai-amend>Amend</button>' : '') +
+    (!checked && ai ? '<button class="btn" data-bai-check>✨ AI check</button>' : '') +
+    '<button class="btn primary" data-bai-ok>Confirm approve</button></div></div>';
+  d.innerHTML = shell('<p>' + (b.lines || []).length + ' items. Approve now, or let the AI check the items and norms first' + (ai ? '' : ' (AI is not available for you)') + '.</p>', false);
   document.body.appendChild(d);
-  d.addEventListener('click', ev => { if (ev.target.closest('[data-bai-close]')) bomDlgClose('baiDlg'); if (ev.target.closest('[data-bai-amend]')) { bomDlgClose('baiDlg'); ACTIONS['bom-amend']({ dataset: { id: b.id } }); } });
-  try {
-    const r = await aiCall({ action: 'bomcheck', id: b.id });
-    const u = r.usage || {}; const usd = ((u.input || 0) * 0.10 + (u.output || 0) * 0.50) / 1e6;
-    d.innerHTML = shell('<div class="anx-card" style="max-width:none">' + aiMd(r.answer || '') + '</div><div class="small muted" style="margin-top:8px">Raw material cost per pair (from item prices): <b>₹' + money(r.cost_rs || 0) + '</b> · this check used ' + qtyFmt((u.input || 0) + (u.output || 0)) + ' tokens ≈ ₹' + (usd * 90).toFixed(2) + '</div>');
-  } catch (e) { d.innerHTML = shell('<div class="late-txt" style="padding:16px">' + esc(e.message) + '</div>'); }
-};
+  d.addEventListener('keydown', ev => { if (ev.key === 'Escape') bomDlgClose('baiDlg'); });
+  d.addEventListener('click', async ev => {
+    if (ev.target.closest('[data-bai-close]')) { bomDlgClose('baiDlg'); return; }
+    if (ev.target.closest('[data-bai-ok]')) { bomDlgClose('baiDlg'); ACTIONS['bom-approve']({ dataset: { id: b.id }, direct: true }); return; }
+    if (ev.target.closest('[data-bai-amend]')) { bomDlgClose('baiDlg'); ACTIONS['bom-amend']({ dataset: { id: b.id } }); return; }
+    if (!ev.target.closest('[data-bai-check]')) return;
+    d.innerHTML = shell('<div class="muted" style="padding:12px">AI is checking the items and norms…</div>', true);
+    try {
+      const r = await aiCall({ action: 'bomcheck', id: b.id });
+      const u = r.usage || {}; const inr = ((u.input || 0) * 0.10 + (u.output || 0) * 0.50) / 1e6 * 90;
+      d.innerHTML = shell('<div class="anx-card" style="max-width:none">' + aiMd(r.answer || '') + '</div><div class="small muted" style="margin-top:6px">AI checked items and norms only (not prices) · ≈ ₹' + inr.toFixed(3) + ' · AI can make mistakes.</div>', true);
+    } catch (e) { d.innerHTML = shell('<div class="late-txt" style="padding:12px">' + esc(e.message) + '</div>', true); }
+  });
+}
 /* ---- Suppliers on a BOM can change later; every open job card made from it follows ---- */
 ACTIONS['bom-suppliers'] = el => {
   const b = Store.get('boms', el.dataset.id); if (!b || !requirePerm('development', 'edit')) return;
@@ -2079,7 +2091,7 @@ VIEWS.boms = {
     setMain(subTitle('Created BOMs', 'latest version per article+brand+style+colour') + '<div class="toolbar"><span class="grow"></span>' + (can('development', 'edit') ? '<a class="btn primary" href="#/bom">+ Make BOM</a>' : '') + '</div>' +
       '<div class="tbl-wrap"><table class="bomflat"><tr><th>Brand</th><th>Article</th><th>Style</th><th>Colour</th><th>Gender</th><th>Ver</th><th class="num">Sr</th><th>Process</th><th>Section</th><th>Category</th><th>Item Name</th><th>Item Code</th><th>UOM</th><th class="num">Norms</th><th class="num">Price</th><th class="num">Cost</th><th class="num">COGS/pair</th><th>Supplier</th><th>Remark</th><th>Date</th><th>Status</th><th class="noprint"></th></tr>' +
       (rows.length ? rows.map(b2 => b2.lines.map((l, i) => '<tr' + (i === 0 ? ' class="bomfirst"' : '') + (b2.status === 'Pending' ? ' style="background:#fffbe6"' : b2.status === 'Rejected' ? ' class="muted"' : '') + '><td>' + esc(b2.brand || '') + '</td><td><b>' + esc(b2.article) + '</b></td><td>' + esc(b2.style || '') + '</td><td>' + esc(b2.colour || '') + '</td><td>' + esc(b2.gender || '') + '</td><td>v' + b2.version + '</td><td class="num">' + (i + 1) + '</td><td>' + esc(l.process || '') + '</td><td>' + esc(l.section || '') + '</td><td>' + esc(l.category || '') + '</td><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.material) + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + l.qty + '</td><td class="num">' + (l.price ? money(l.price) : '') + '</td><td class="num">' + (l.price ? money(num(l.qty) * num(l.price)) : '') + '</td><td class="num">' + (i === 0 ? '<b>' + money(bomCogsOf(b2)) + '</b>' + (bomNoPrice(b2).length ? '<div class="small late-txt">' + bomNoPrice(b2).length + ' no price</div>' : '') : '') + '</td><td>' + esc(l.supplier || '') + '</td><td>' + esc(l.remark || '') + '</td><td>' + fmtD(b2.at) + '</td><td>' + (i === 0 ? '<span class="st ' + (b2.status === 'Pending' ? 'Pending' : b2.status === 'Rejected' ? 'Late' : 'Done') + '">' + esc(b2.status || 'Final') + '</span>' + (b2.approved_by ? '<div class="small muted">' + esc(b2.approved_by) + ' · ' + fmtD(b2.approved_at) + '</div>' : b2.reject_why ? '<div class="small late-txt">' + esc(b2.reject_why) + '</div>' : '') : '') + '</td>' +
-          '<td class="noprint nowrap right">' + (i === 0 ? ((b2.status === 'Pending' && canApproveBom() ? '<button class="btn sm primary" data-act="bom-approve" data-id="' + esc(b2.id) + '">Approve</button> <button class="btn sm" data-act="bom-reject" data-id="' + esc(b2.id) + '">Reject</button> ' : '') + (b2.status === 'Pending' && (canApproveBom() || can('development', 'edit')) ? '<button class="btn sm" data-act="bom-amend" data-id="' + esc(b2.id) + '">Amend</button> ' : '') + (b2.status === 'Pending' && typeof aiOk === 'function' && aiOk() ? '<button class="btn sm ghost" data-act="bom-ai" data-id="' + esc(b2.id) + '" title="AI checks this BOM for mistakes and shows the cost">✨ AI check</button> ' : '') + (can('development', 'edit') && b2.status !== 'Rejected' ? '<button class="btn sm ghost" data-act="bom-suppliers" data-id="' + esc(b2.id) + '">Suppliers</button> ' : '') + '<button class="btn sm ghost" data-act="print-bom" data-id="' + esc(b2.id) + '">Print</button>') : '') + '</td></tr>').join('')).join('') : '<tr><td colspan="22" class="empty">No BOMs yet</td></tr>') + '</table></div>');
+          '<td class="noprint nowrap right">' + (i === 0 ? ((b2.status === 'Pending' && canApproveBom() ? '<button class="btn sm primary" data-act="bom-approve" data-id="' + esc(b2.id) + '">Approve</button> <button class="btn sm" data-act="bom-reject" data-id="' + esc(b2.id) + '">Reject</button> ' : '') + (b2.status === 'Pending' && (canApproveBom() || can('development', 'edit')) ? '<button class="btn sm" data-act="bom-amend" data-id="' + esc(b2.id) + '">Amend</button> ' : '') + (can('development', 'edit') && b2.status !== 'Rejected' ? '<button class="btn sm ghost" data-act="bom-suppliers" data-id="' + esc(b2.id) + '">Suppliers</button> ' : '') + '<button class="btn sm ghost" data-act="print-bom" data-id="' + esc(b2.id) + '">Print</button>') : '') + '</td></tr>').join('')).join('') : '<tr><td colspan="22" class="empty">No BOMs yet</td></tr>') + '</table></div>');
   }
 };
 

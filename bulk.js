@@ -37,7 +37,7 @@ function bulkInject(root) {
     bar.querySelector('.bulk-go').addEventListener('click', async ev => {
       const go = ev.currentTarget; const sel = Array.from(t.querySelectorAll('.bulk-ck:checked')).map(c => c.closest('tr')._bulk).filter(Boolean);
       if (!sel.length || !confirm('Approve ' + sel.length + ' ' + kind + (sel.length > 1 ? 's' : '') + ' together?')) return;
-      go.disabled = true; let ok = 0; const left = []; const dlgBefore = document.querySelectorAll('.dlg-back').length;
+      go.disabled = true; window.NX_BULK = true; let ok = 0; const left = []; const dlgBefore = document.querySelectorAll('.dlg-back').length;
       for (let i = 0; i < sel.length; i++) {
         const s = sel[i]; go.textContent = 'Approving ' + (i + 1) + ' of ' + sel.length + '…';
         const fn = ACTIONS[s.act]; if (!fn) continue;
@@ -46,6 +46,7 @@ function bulkInject(root) {
         if (s.virt ? s.virt.done(s.id) : true) ok++; else left.push(s.id ? (Store.get('purchase_orders', s.id) || {}).no || s.id : '');
         await new Promise(r => setTimeout(r, 60));
       }
+      window.NX_BULK = false;
       audit('approve.bulk', kind, ok + ' approved together' + (left.length ? ' · not approved: ' + left.filter(Boolean).join(', ') : ''));
       if (typeof route === 'function') route();
       flash(ok + ' ' + kind + (ok === 1 ? '' : 's') + ' approved.' + (left.filter(Boolean).length ? ' Not approved: ' + esc(left.filter(Boolean).join(', ')) + ' (see the message on each).' : ''), left.length ? 'err' : '');
