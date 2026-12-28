@@ -7,7 +7,7 @@
 # It only talks OUT (to Nexus over HTTPS, and to Tally on this computer). No port is opened, no database key is kept here:
 # only the helper key, in config.json next to this file, made once by the Super Admin in Nexus › Accounts › Tally Sync.
 $ErrorActionPreference = 'Stop'
-$Version = '1.4'
+$Version = '1.5'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CfgFile = Join-Path $Here 'config.json'
 $LogFile = Join-Path $Here 'helper.log'
@@ -67,9 +67,24 @@ function TryAutoPdf($j) {
   $tag = ([string]$j.ref_no) -replace '[^A-Za-z0-9]', '_'
   $digits = ([string]$j.ref_no) -replace '.*?(\d+)$', '$1'
   # 1) the Nexus add-on in Tally (NexusPrint.tdl): print exactly this voucher (by the id Tally gave when it was made) to a PDF
+  $fn = 'NxPrintVch'
+  foreach ($id in @('NxPing', '$$NxPing')) {
+    try {
+      $px = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Function</TYPE><ID>' + $id + '</ID></HEADER><BODY><DESC></DESC></BODY></ENVELOPE>'
+      $pr = Invoke-WebRequest -Uri $Tally -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($px)) -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 30
+      $pa = Plain (Decode $pr.RawContentStream.ToArray()); $diag += ("PING {0}: {1}" -f $id, $pa.Substring(0, [Math]::Min(200, $pa.Length)))
+      if ($pa -match 'NX-PONG') { if ($id -like '$$*') { $fn = '$$NxPrintVch' }; break }
+    } catch { $diag += ("PING {0}: error {1}" -f $id, $_.Exception.Message) }
+  }
+  if (-not ($diag -match 'NX-PONG')) {
+    # Tally writes add-on errors to tdlerr.log in its program folder
+    $logs = @("$env:ProgramFiles\TallyPrime\tdlerr.log", "${env:ProgramFiles(x86)}\TallyPrime\tdlerr.log", "$env:ProgramFiles\TallyPrimeEdu\tdlerr.log", 'C:\TallyPrime\tdlerr.log') + (Get-ChildItem -Path "$env:ProgramFiles", 'C:\' -Filter tdlerr.log -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $lf = $logs | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($lf) { $lt = (Get-Content $lf -Raw -ErrorAction SilentlyContinue); $diag += ('TDLERR ' + $lf + ': ' + ($lt -replace '\s+', ' ').Substring(0, [Math]::Min(1200, ($lt -replace '\s+', ' ').Length))) } else { $diag += 'TDLERR: no tdlerr.log found' }
+  }
   if ($j.vchid) {
     $target = Join-Path $PdfDir ($tag + '.pdf'); if (Test-Path $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
-    $fx = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Function</TYPE><ID>NxPrintVch</ID></HEADER><BODY><DESC><FUNCPARAMLIST>' +
+    $fx = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Function</TYPE><ID>' + $fn + '</ID></HEADER><BODY><DESC><FUNCPARAMLIST>' +
       '<PARAM>' + (Esc ([string]$j.vchid)) + '</PARAM><PARAM>' + (Esc $target) + '</PARAM></FUNCPARAMLIST></DESC></BODY></ENVELOPE>'
     try {
       $r = Invoke-WebRequest -Uri $Tally -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($fx)) -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 90
@@ -77,7 +92,7 @@ function TryAutoPdf($j) {
       for ($i = 0; $i -lt 10 -and -not (Test-Path $target); $i++) { Start-Sleep -Seconds 1 }
       $diag += ("ADDON/NxPrintVch id {0}: {1}; file: {2}" -f $j.vchid, $ans.Substring(0, [Math]::Min(300, $ans.Length)), $(if (Test-Path $target) { 'yes' } else { 'none' }))
       if (Test-Path $target) { $pb = [IO.File]::ReadAllBytes($target); Move-Item $target (Join-Path $DoneDir (Split-Path $target -Leaf)) -Force; if ([Text.Encoding]::ASCII.GetString($pb, 0, 5) -eq '%PDF-') { return @{ pdf = $pb; diag = $diag } } }
-      if ($ans -match 'NX-OK|NX-NOT-FOUND') { return @{ pdf = $null; diag = $diag } }   # the add-on is there: no need for the slow guesses below
+      if ($ans -match 'NX-OK|NX-NOT-FOUND|NX-DONE') { return @{ pdf = $null; diag = $diag } }   # the add-on is there: no need for the slow guesses below
     } catch { $diag += ('ADDON/NxPrintVch: error ' + $_.Exception.Message) }
   }
   # 2) without the add-on: guesses at Tally's own reports (kept to learn what this Tally answers)

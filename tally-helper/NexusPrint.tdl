@@ -1,17 +1,10 @@
-;; Nexus 2.0 — Tally add-on for the Nexus Tally Helper.
+;; Nexus 2.0 — Tally add-on for the Nexus Tally Helper (version 2).
 ;; Load once in TallyPrime: F1 (Help) > TDLs & Add-Ons > F4 Manage Local TDLs > Load TDL files on startup: Yes >
-;; add the path of this file (e.g. C:\NexusTally\NexusPrint.tdl).
-;; What it adds: a function the helper can call over Tally's own XML port (localhost only):
-;;   NxPrintVch (master id of the voucher, full path of the PDF to write)
-;; It finds that one voucher and exports its normal print ("Printed Invoice") as a PDF to the given path.
+;; add the path of this file (e.g. C:\NexusTally\NexusPrint.tdl). After replacing the file, restart Tally.
+;; It adds two functions the helper calls over Tally's own XML port (localhost only):
+;;   NxPing                       -> "NX-PONG"  (shows the add-on is there)
+;;   NxPrintVch (master id, file) -> prints that one voucher ("Printed Invoice") to a PDF file
 ;; It only prints / exports; it never creates, alters or deletes anything.
-
-[Collection: NxOneVoucher]
-    Type   : Voucher
-    Filter : NxIsThisVoucher
-
-[System: Formula]
-    NxIsThisVoucher : $MasterID = $$Number:##NxMasterID
 
 [Variable: NxMasterID]
     Type       : String
@@ -20,18 +13,26 @@
 [System: Variable]
     NxMasterID : ""
 
+[Collection: NxOneVoucher]
+    Type   : Voucher
+    Fetch  : MasterID
+    Filter : NxIsThisVoucher
+
+[System: Formula]
+    NxIsThisVoucher : $MasterID = $$Number:##NxMasterID
+
+[Function: NxPing]
+    Returns : String
+    10 : RETURN : "NX-PONG"
+
 [Function: NxPrintVch]
     Parameter : pMasterID : String
     Parameter : pFile     : String
     Returns   : String
-    Variable  : NxFound   : Logical : No
-
-    00 : SET : NxMasterID           : ##pMasterID
-    10 : SET : SVExportFormat       : $$SysName:PDF
-    20 : SET : SVPrintFileName      : ##pFile
-    30 : SET : SVOpenFileAfterExport : No
+    10 : SET : NxMasterID : ##pMasterID
+    20 : SET : SVExportFormat : $$SysName:PDF
+    30 : SET : SVPrintFileName : ##pFile
     40 : WALK COLLECTION : NxOneVoucher
-    50 :   SET : NxFound : Yes
-    60 :   EXPORT REPORT : Printed Invoice : TRUE
-    70 : END WALK
-    80 : RETURN : If ##NxFound Then "NX-OK " + ##pFile Else "NX-NOT-FOUND " + ##pMasterID
+    50 :   EXPORT REPORT : Printed Invoice : TRUE
+    60 : END WALK
+    70 : RETURN : "NX-DONE " + ##pMasterID
