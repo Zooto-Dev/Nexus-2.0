@@ -17,9 +17,9 @@ const tallyHelperUp = () => { const t = tallyHelperSeen(); return !!t && Date.no
 // the record's helper job, and Tally's own PDF when it is back
 function tallyJobChip(kind, rec) {
   const j = Store.all('tally_jobs').filter(x => x.kind === kind && x.ref_id === rec.id).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0];
-  const pdf = rec.tally_pdf ? '<div><a data-act="tl-pdf" data-p="' + esc(rec.tally_pdf) + '">📄 Tally PDF</a>' + (rec.mailed_at ? ' <span class="ok-txt">· mailed</span>' : '') + '</div>' : '';
+  const pdf = '';
   if (!j) return pdf;
-  const st = j.status === 'queued' ? '<span class="pend-txt">Waiting for the helper</span>' : j.status === 'sent' ? '<span class="pend-txt">In Tally · PDF awaited</span>' : j.status === 'error' ? '<span class="late-txt" title="' + esc(j.error || '') + '">Tally error: ' + esc(String(j.error || '').slice(0, 80)) + '</span> <a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '';
+  const st = j.status === 'queued' ? '<span class="pend-txt">Waiting for the helper</span>' : j.status === 'error' ? '<span class="late-txt" title="' + esc(j.error || '') + '">Tally error: ' + esc(String(j.error || '').slice(0, 80)) + '</span> <a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '';
   return (st ? '<div>' + st + '</div>' : '') + pdf;
 }
 ACTIONS['tl-pdf'] = async el => { if (!SB) return; const { data, error } = await SB.storage.from('tally-docs').createSignedUrl(el.dataset.p, 300); if (error) return flash('Could not open: ' + esc(error.message), 'err'); nxView(data.signedUrl); };
@@ -28,14 +28,14 @@ ACTIONS['tl-retry'] = el => { const j = Store.get('tally_jobs', el.dataset.id); 
 function tallyHelperPanel() {
   const on = tallyHelperOn(), up = tallyHelperUp(), seen = tallyHelperSeen(), h = Store.get('tally_helper', 'main') || {};
   const jobs = Store.all('tally_jobs').sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 15);
-  const st = j => j.status === 'queued' ? '<span class="pend-txt">Waiting</span>' : j.status === 'sent' ? '<span class="pend-txt">In Tally · PDF awaited</span>' : j.status === 'done' ? '<span class="ok-txt">Done</span>' : '<span class="late-txt">Error</span>';
+  const st = j => j.status === 'queued' ? '<span class="pend-txt">Waiting</span>' : j.status === 'done' ? '<span class="ok-txt">Done</span>' : '<span class="late-txt">Error</span>';
   const K = { si: 'Sales invoice', dn: 'Debit note', pb: 'Purchase bill', grn: 'GRN' };
   return '<div class="panel" style="margin:0 0 12px"><div class="row" style="align-items:center;gap:10px"><b>Tally Helper</b>' +
     (seen ? (up ? '<span class="cf-chip cf-green">Online</span>' : '<span class="cf-chip cf-red">Offline</span>') + '<span class="small muted">last seen ' + fmtDT(seen) + (h.host ? ' · ' + esc(h.host) : '') + (h.tally ? ' · ' + esc(h.tally) : '') + '</span>' : '<span class="small muted">not set up yet</span>') +
     '<span class="grow"></span>' +
     (isSuperAdmin() ? '<label class="chip"><input type="checkbox" id="tlHelper"' + (on ? ' checked' : '') + '> Send through the helper</label><button class="btn sm" data-act="tl-hkey">🔑 Make helper key</button>' : '') +
-    '<a class="btn sm" href="tally-helper/NexusTallyHelper.ps1" download>⬇ Helper</a><a class="btn sm" href="tally-helper/Setup.ps1" download>⬇ Setup</a><a class="btn sm" href="tally-helper/Install.cmd" download>⬇ Install</a><a class="btn sm" href="tally-helper/NexusPrint.tdl" download title="Tally add-on: lets the helper print a voucher to PDF (load once in Tally: F1 › TDLs & Add-Ons)">⬇ Tally add-on</a></div>' +
-    '<div class="small muted" style="margin-top:4px">' + (on ? 'On: "Send to Tally" works from any computer — the helper on the Tally PC sends it, reports Tally\'s answer and brings Tally\'s PDF back (export it from Tally into the helper\'s pdf folder with the voucher number in the file name).' : 'Off: only the browser on the Tally computer sends to Tally.') + '</div>' +
+    '<a class="btn sm" href="tally-helper/NexusTallyHelper.ps1" download>⬇ Helper</a><a class="btn sm" href="tally-helper/Setup.ps1" download>⬇ Setup</a><a class="btn sm" href="tally-helper/Install.cmd" download>⬇ Install</a></div>' +
+    '<div class="small muted" style="margin-top:4px">' + (on ? 'On: "Send to Tally" works from any computer — the helper on the Tally PC sends it and reports Tally\'s answer.' : 'Off: only the browser on the Tally computer sends to Tally.') + '</div>' +
     (jobs.length ? '<div class="tbl-wrap" style="margin-top:8px"><table class="nopage"><tr><th>When</th><th>What</th><th>No.</th><th>Status</th><th>Tally / mail</th><th></th></tr>' + jobs.map(j => '<tr><td class="nowrap">' + fmtDT(j.at) + '</td><td>' + esc(K[j.kind] || j.kind) + '</td><td><b>' + esc(j.ref_no || '') + '</b></td><td>' + st(j) + '</td><td class="small">' + esc(j.error || j.mail_result || '') + (j.pdf ? ' <a data-act="tl-pdf" data-p="' + esc(j.pdf) + '">📄 PDF</a>' : '') + '</td><td>' + (j.status === 'error' && tCanEdit() ? '<a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '') + '</td></tr>').join('') + '</table></div>' : '') + '</div>';
 }
 document.addEventListener('change', e => {

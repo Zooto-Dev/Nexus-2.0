@@ -3,7 +3,6 @@
 // Super Admin in Nexus (action "newkey") and shown once in their browser. The helper never gets a database key.
 //   helper:  poll   → queued Tally jobs (voucher XML built by Nexus) + heartbeat
 //            result → what Tally answered (created / errors); marks the invoice / debit note / bill as in Tally
-//            pdf    → Tally's own PDF of the voucher; stored privately, linked to the record, and mailed to the party
 //   Nexus:   newkey (Super Admin only)
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -29,42 +28,12 @@ const db = createClient(Deno.env.get('SUPABASE_URL')!, adminKey(), { auth: { per
 const sha = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, '0')).join('');
 const now = () => new Date().toISOString();
 const COL: Record<string, string> = { si: 'sales_invoices', dn: 'debit_notes', pb: 'purchase_bills', grn: 'grns' };
-const EMAIL = /^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+$/;
 
 async function getDoc(col: string, id: string): Promise<Doc | null> { const { data } = await db.from('nx_docs').select('data').eq('collection', col).eq('id', id).maybeSingle(); return (data?.data as Doc) || null; }
 async function putDoc(col: string, id: string, data: Doc) { await db.from('nx_docs').update({ data: { ...data, updated_at: now(), updated_by: 'Tally Helper' }, updated_at: now() }).eq('collection', col).eq('id', id); }
 async function audit(action: string, ref: string, detail: string) {
   const id = 'aud_th_' + crypto.randomUUID().slice(0, 12);
   await db.from('nx_docs').insert({ collection: 'audit', id, data: { id, at: now(), user: 'Tally Helper', user_id: 'tally_helper', action, ref, detail: detail.slice(0, 500) }, updated_at: now() });
-}
-
-// Tally's PDF to the party: debit note → vendor, sales invoice → customer; purchase mailbox in CC (same mailer as nx-mail)
-async function mailPdf(job: Doc, rec: Doc, b64: string, name: string): Promise<string> {
-  const url = Deno.env.get('GAS_MAIL_URL') || '', secret = Deno.env.get('GAS_MAIL_SECRET') || '';
-  if (!url || !secret) return 'mail not set up';
-  const { data: sRow } = await db.from('nx_docs').select('data').eq('collection', 'settings').eq('id', 'main').maybeSingle();
-  const s = (sRow?.data || {}) as Doc; const co = String(s.company || 'Zooto Fashion Pvt Ltd');
-  const cc = String(s.purchase_cc || s.email || '').split(/[,;\s]+/).find((x) => EMAIL.test(x)) || '';
-  let to = '', subject = '', body = '';
-  if (job.kind === 'dn') {
-    const { data: vs } = await db.from('nx_docs').select('data').eq('collection', 'vendors');
-    const v = (vs || []).map((r: { data: Doc }) => r.data).find((x) => String(x.name || '').toLowerCase() === String(rec.vendor || '').toLowerCase());
-    to = String(v?.email || '').toLowerCase();
-    subject = 'Debit Note ' + rec.no + ' against Invoice ' + (rec.invoice || '-') + ' — ' + co;
-    body = 'Dear ' + (rec.vendor || 'Sir / Madam') + ',\n\nPlease find attached our Debit Note ' + rec.no + ' against your Invoice No. ' + (rec.invoice || '-') + ' for short / rejected material.\n\nDebit Note value: Rs ' + Number(rec.total || 0).toLocaleString('en-IN') + ' (incl. GST)\n\nKindly adjust this amount in your ledger and acknowledge by replying to this email.\n\nRegards,\nAccounts / Purchase Department\n' + co;
-  } else if (job.kind === 'si') {
-    to = String(rec.bill?.email || '').toLowerCase();
-    if (!to) { const { data: cs } = await db.from('nx_docs').select('data').eq('collection', 'customers'); const c = (cs || []).map((r: { data: Doc }) => r.data).find((x) => x.id === rec.customer_id); to = String(c?.email || '').toLowerCase(); }
-    subject = 'Tax Invoice ' + rec.no + ' — ' + co;
-    body = 'Dear Sir / Madam,\n\nPlease find attached our Tax Invoice ' + rec.no + ' dated ' + (rec.date || '') + (rec.so ? ' against your order ' + rec.so : '') + '.\n\nInvoice value: Rs ' + Number(rec.total || 0).toLocaleString('en-IN') + '\n\nRegards,\nAccounts\n' + co;
-  } else return 'no mail for this kind';
-  if (!EMAIL.test(to)) return 'no email for the party';
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'follow',
-    body: JSON.stringify({ secret, to, cc, subject, body, name: co + ' — Accounts', replyTo: cc || undefined, from: cc || undefined, ref: String(rec.no || ''), attachments: [{ name, mime: 'application/pdf', data: b64 }] }) });
-  const j = await r.json().catch(() => ({}));
-  const mid = 'mq_th_' + crypto.randomUUID().slice(0, 12);
-  await db.from('nx_docs').insert({ collection: 'mail_queue', id: mid, data: { id: mid, to, cc, subject, body, ref: String(rec.no || ''), name: co + ' — Accounts', status: j.ok ? 'sent' : 'failed', error: j.ok ? '' : String(j.error || r.status), at: now(), sent_at: j.ok ? now() : '', by: 'Tally Helper', attach_pdf: true }, updated_at: now() });
-  return j.ok ? 'mailed to ' + to : 'mail failed: ' + String(j.error || r.status).slice(0, 150);
 }
 
 Deno.serve(async (req) => {
@@ -102,9 +71,7 @@ Deno.serve(async (req) => {
       const safeXml = (x: string) => !x || (/<TALLYREQUEST>Import Data<\/TALLYREQUEST>/.test(x) && !/ACTION="(Delete|Alter|Cancel|Remove)"/i.test(x) && !/<TALLYREQUEST>(?!Import Data)/.test(x));
       const bad = (data || []).filter((r: { id: string; data: Doc }) => r.data.status === 'queued' && !(safeXml(String(r.data.masters || '')) && safeXml(String(r.data.vch || ''))));
       for (const r of bad) { await putDoc('tally_jobs', r.id, { ...r.data, status: 'error', error: 'Refused: only new entries may be sent to Tally' }); await audit('tally.helper_refused', String(r.data.ref_no || r.id), 'job refused (not a plain create)'); }
-      // helpers before 1.8 tried to make Tally print by itself, which crashed Tally: they get no PDF jobs
-      const oldHelper = /^1\.[0-7]$/.test(String(b.version || ''));
-      const jobs = (data || []).filter((r: { id: string; data: Doc }) => !bad.includes(r) && !(oldHelper && r.data.status === 'sent')).map((r: { id: string; data: Doc }) => ({ id: r.id, kind: r.data.kind, ref_no: r.data.ref_no, status: r.data.status, masters: r.data.status === 'queued' ? r.data.masters || '' : '', vch: r.data.status === 'queued' ? r.data.vch || '' : '', vch_type: r.data.vch_type || '', date: r.data.date || '', want_pdf: !!r.data.want_pdf, sent_at: r.data.sent_at || '', vchid: (String(r.data.response || '').match(/<LASTVCHID>\s*(\d+)/) || [])[1] || '' }));
+      const jobs = (data || []).filter((r: { id: string; data: Doc }) => !bad.includes(r) && r.data.status === 'queued').map((r: { id: string; data: Doc }) => ({ id: r.id, kind: r.data.kind, ref_no: r.data.ref_no, status: r.data.status, masters: r.data.status === 'queued' ? r.data.masters || '' : '', vch: r.data.status === 'queued' ? r.data.vch || '' : '', vch_type: r.data.vch_type || '', date: r.data.date || '', want_pdf: !!r.data.want_pdf, sent_at: r.data.sent_at || '' }));
       return out({ ok: true, jobs });
     }
     const jid = String(b.id || '');
@@ -115,26 +82,11 @@ Deno.serve(async (req) => {
 
     if (b.action === 'result') {
       const ok = b.ok === true; const resp = String(b.response || '').slice(0, 4000);
-      const upd = { ...job, status: ok ? (job.want_pdf ? 'sent' : 'done') : 'error', error: ok ? '' : String(b.error || 'Tally did not create it').slice(0, 1000), response: resp, sent_at: ok ? now() : (job.sent_at || ''), tries: Number(job.tries || 0) + 1 };
+      const upd = { ...job, status: ok ? 'done' : 'error', error: ok ? '' : String(b.error || 'Tally did not create it').slice(0, 1000), response: resp, sent_at: ok ? now() : (job.sent_at || ''), tries: Number(job.tries || 0) + 1 };
       await putDoc('tally_jobs', jid, upd);
       if (ok && rec && col) await putDoc(col, job.ref_id, { ...rec, tally_at: now(), tally_by: 'Tally Helper' });
       await audit(ok ? 'tally.helper_sent' : 'tally.helper_error', String(job.ref_no || ''), ok ? 'created in Tally' : upd.error);
       return out({ ok: true });
-    }
-    // what the helper tried to get Tally's PDF automatically (kept on the job so the method can be found / fixed)
-    if (b.action === 'diag') { await putDoc('tally_jobs', jid, { ...job, diag: String(b.diag || '').slice(0, 6000), diag_at: now() }); return out({ ok: true }); }
-    if (b.action === 'pdf') {
-      const b64 = String(b.pdf || ''); if (atob(b64.slice(0, 8)).slice(0, 5) !== '%PDF-' || b64.length > 14e6) return out({ error: 'Not a PDF' }, 400);
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const path = new Date().toISOString().slice(0, 7) + '/' + job.kind + '-' + String(job.ref_no || jid).replace(/[^A-Za-z0-9_-]/g, '_') + '-' + Date.now().toString(36) + '.pdf';
-      const { error } = await db.storage.from('tally-docs').upload(path, bytes, { contentType: 'application/pdf' });
-      if (error) return out({ error: 'Upload failed: ' + error.message }, 500);
-      let mail = '';
-      if (rec && col) { await putDoc(col, job.ref_id, { ...rec, tally_pdf: path, tally_pdf_at: now() }); if (job.mail) mail = await mailPdf(job, rec, b64, String(job.ref_no || 'Document').replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf'); }
-      await putDoc('tally_jobs', jid, { ...job, status: 'done', pdf: path, mail_result: mail });
-      if (rec && col && mail.startsWith('mailed')) { const r2 = await getDoc(col, job.ref_id); if (r2) await putDoc(col, job.ref_id, { ...r2, mailed_at: now() }); }
-      await audit('tally.helper_pdf', String(job.ref_no || ''), 'Tally PDF saved' + (mail ? ' · ' + mail : ''));
-      return out({ ok: true, path, mail });
     }
     return out({ error: 'Unknown action' }, 400);
   } catch (e) {

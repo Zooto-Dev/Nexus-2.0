@@ -117,7 +117,7 @@ function siVoucher(v) {
 }
 async function siSendTally(v) {
   const X = siVoucher(v);
-  if (tallyHelperOn()) { tallyQueue('si', v.id, v.no, X.masters, X.vch, { want_pdf: true, mail: true, vch_type: siCfg().vch_type, date: tallyCfg().edu ? String(v.date).slice(0, 8) + '01' : v.date }); v.tally_queued_at = nowIso(); Store.put('sales_invoices', v); return 'queued'; }
+  if (tallyHelperOn()) { tallyQueue('si', v.id, v.no, X.masters, X.vch, { vch_type: siCfg().vch_type, date: tallyCfg().edu ? String(v.date).slice(0, 8) + '01' : v.date }); v.tally_queued_at = nowIso(); Store.put('sales_invoices', v); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch);
   v.tally_at = nowIso(); v.tally_by = ME.name; Store.put('sales_invoices', v); audit('salesinv.tally', v.no, v.brand + ' · ₹' + money(v.total));
 }
@@ -157,7 +157,7 @@ ACTIONS['si-again'] = el => {
 ACTIONS['si-tally'] = async el => {
   if (!can('accounts', 'edit')) return flash('Accounts edit access is needed.', 'err');
   const v = Store.get('sales_invoices', el.dataset.id); if (!v || v.status === 'Draft' || v.tally_at) return; el.disabled = true;
-  try { if (await siSendTally(v) === 'queued') flash('Invoice ' + esc(v.no) + ' is in the Tally Helper line — Tally makes it, and its PDF comes back here and is mailed to the customer.'); else flash('Invoice ' + esc(v.no) + ' sent to Tally — Day Book, voucher type "' + esc(siCfg().vch_type) + '", number ' + esc(v.no) + '. Make the e-invoice / e-way bill there.'); }
+  try { if (await siSendTally(v) === 'queued') flash('Invoice ' + esc(v.no) + ' is in the Tally Helper line — it goes into Tally within a minute.'); else flash('Invoice ' + esc(v.no) + ' sent to Tally — Day Book, voucher type "' + esc(siCfg().vch_type) + '", number ' + esc(v.no) + '. Make the e-invoice / e-way bill there.'); }
   catch (e) { flash('Could not reach Tally: ' + esc(e.message), 'err'); }
   VIEWS.salesinv.render();
 };

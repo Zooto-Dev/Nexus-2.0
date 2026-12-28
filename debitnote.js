@@ -103,7 +103,7 @@ function dnVoucher(d) {
 }
 async function dnSendTally(d) {
   const X = dnVoucher(d);
-  if (tallyHelperOn()) { tallyQueue('dn', d.id, d.no, X.masters, X.vch, { want_pdf: true, mail: true, vch_type: 'Nexus Debit Note', date: tallyCfg().edu ? String(d.date).slice(0, 8) + '01' : d.date }); try { tallyRemember(X.V); } catch (e) { } d.tally_queued_at = nowIso(); Store.put('debit_notes', d); return 'queued'; }
+  if (tallyHelperOn()) { tallyQueue('dn', d.id, d.no, X.masters, X.vch, { vch_type: 'Nexus Debit Note', date: tallyCfg().edu ? String(d.date).slice(0, 8) + '01' : d.date }); try { tallyRemember(X.V); } catch (e) { } d.tally_queued_at = nowIso(); Store.put('debit_notes', d); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch); try { tallyRemember(X.V); } catch (e) { }
   d.tally_at = nowIso(); d.tally_by = ME.name; Store.put('debit_notes', d); audit('debitnote.tally', d.no, d.vendor + ' · ₹' + money(d.total));
 }
@@ -163,6 +163,6 @@ ACTIONS['dn-print'] = el => { const d = Store.get('debit_notes', el.dataset.id);
 ACTIONS['dn-mail'] = async el => { const d = Store.get('debit_notes', el.dataset.id); if (!d || !can('accounts', 'edit')) return; el.disabled = true; await dnMail(d); VIEWS.debitnotes.render(); };
 ACTIONS['dn-tally'] = async el => {
   const d = Store.get('debit_notes', el.dataset.id); if (!d || d.tally_at || !can('accounts', 'edit')) return; el.disabled = true;
-  try { if (await dnSendTally(d) === 'queued') flash('Debit note ' + esc(d.no) + ' is in the Tally Helper line — Tally makes it, and its PDF comes back here and is mailed to the vendor.'); else flash('Debit note ' + esc(d.no) + ' sent to Tally — Day Book, voucher type "Nexus Debit Note".'); } catch (e) { flash('Could not reach Tally: ' + esc(e.message), 'err'); }
+  try { if (await dnSendTally(d) === 'queued') flash('Debit note ' + esc(d.no) + ' is in the Tally Helper line — it goes into Tally within a minute.'); else flash('Debit note ' + esc(d.no) + ' sent to Tally — Day Book, voucher type "Nexus Debit Note".'); } catch (e) { flash('Could not reach Tally: ' + esc(e.message), 'err'); }
   VIEWS.debitnotes.render();
 };

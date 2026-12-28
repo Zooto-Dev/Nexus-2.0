@@ -1657,10 +1657,9 @@ Keywords: debit note, short, reject, excess, RTV, vendor deduction
 ## Accounts > Tally Sync > Tally Helper
 Menu: Accounts › Tally Sync (panel "Tally Helper")
 Who: Super Admin sets it up; Accounts uses it.
-Purpose: A small program on the Tally computer sends Nexus entries to Tally from any computer, reports Tally's answer, and brings Tally's own PDF (invoice / debit note) back to Nexus, which mails it to the party (purchase in CC).
+Purpose: A small program on the Tally computer sends Nexus entries to Tally from any computer and reports Tally's answer.
 How to:
 1. Super Admin: Make helper key (shown once), download Helper and Setup, put both in one folder on the Tally PC, right-click Setup.ps1 › Run with PowerShell, paste the key.
 2. Tick "Send through the helper". Then "Send to Tally" anywhere puts the entry in the helper line; status shows Waiting → In Tally → Done (or the Tally error with Retry).
-3. Tally PDF: in Tally export the voucher as PDF into the helper's pdf folder with the voucher number in the file name; the helper uploads it, Nexus keeps it (📄 Tally PDF) and mails it.
 Effects: the helper only sends new entries (never delete / alter); it talks only outward; the key is stored in Nexus only as a fingerprint.
-Keywords: tally helper, tally pdf, send to tally from any computer, helper offline
+Keywords: tally helper, send to tally from any computer, helper offline
