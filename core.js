@@ -666,7 +666,7 @@ function jcKeyOf(o, i) { const l = (o.lines || [])[i] || {}; return l.jc_no || (
    actuals in a shared bag on the order: o.jc['A:<article>'] or o.jc['O']; the first job card of the group owns the task. */
 function jcStepPer(o) { const p = Store.get('processes', o.process_id); const m = {}; ((p && p.spec && p.spec.steps) || []).forEach(s => { m[s.id] = s.per === 'article' || s.per === 'order' ? s.per : 'jc'; }); return m; }
 const jcArtKey = l => 'A:' + norm((l || {}).article || '');
-const JC_BAG_FIELDS = ['actuals', 'done_by', 'notes', 'proof', 'waive'];
+const JC_BAG_FIELDS = ['actuals', 'done_by', 'notes', 'proof', 'plan'];
 function jcInst(o, i) {
   const l = (o.lines || [])[i]; if (!l) return null;
   const k = jcKeyOf(o, i); const per = jcStepPer(o); const J = o.jc || {};
@@ -758,9 +758,10 @@ function resolveOrder(o) {
   if (spec) {
     try {
       res = FMSEngine.resolveInstance(spec, { fields: o.kind === 'sample' ? sampleFields(o) : orderFields(o), actuals: o.actuals || {} }, new Date()); res.spec = spec;
-      // a step whose delay was the system's fault (e.g. closed by mistake and reopened) counts no delay
-      Object.values(res.steps).forEach(s => { const w = (o.waive || {})[s.id]; if (!w) return; s.waived = w; s.delayMinutes = 0; if (s.status === 'Late') s.status = 'Pending';
-        const from = new Date(w.at || w); if (s.actual) s.planned = new Date(s.actual); else if (!s.planned || s.planned < from) s.planned = from; });   // done: on time; open: the clock restarts
+      // a plan date corrected by hand for one step (e.g. after a step was closed by mistake): delay and status follow it
+      Object.values(res.steps).forEach(s => { const p = (o.plan || {})[s.id]; if (!p) return; const pd = new Date(p); if (isNaN(pd)) return;
+        s.planned = pd; const end = s.actual ? new Date(s.actual) : new Date(); s.delayMinutes = end > pd ? Math.round((end - pd) / 60000) : 0;
+        if (!s.actual && (s.status === 'Late' || s.status === 'Pending')) s.status = new Date() > pd ? 'Late' : 'Pending'; });
       if (o.kind === 'jc') Object.values(res.steps).forEach(s => { const d = spec.steps.find(x => x.id === s.id); s.per = d && (d.per === 'article' || d.per === 'order') ? d.per : 'jc'; s.primary = s.per === 'jc' || (s.per === 'article' ? !!o.artFirst : !!o.ordFirst); });
     }
     catch (e) { console.error(e); }
