@@ -154,7 +154,10 @@ VIEWS.debitnotes = {
     onSeg(e => { if (e.target.dataset.seg === 'dnSt') { DN_UI.st = e.detail; VIEWS.debitnotes.render(); } });
   }
 };
-ACTIONS['dn-make'] = () => { if (!can('accounts', 'edit')) return; const made = dnMissing().map(dnFromGrn).filter(Boolean); flash(made.length + ' debit note(s) made: ' + esc(made.map(d => d.no).join(', '))); VIEWS.debitnotes.render(); };
+ACTIONS['dn-make'] = () => { if (!can('accounts', 'edit')) return; const made = dnMissing().map(dnFromGrn).filter(Boolean);
+  // the same Accounts task a completed GRN raises: send to Tally, attach the Tally PDF, it is mailed to the vendor
+  made.forEach(d => autoTask('Debit Note ' + d.no + ' — ' + d.invoice + ' (' + d.vendor + '): ₹' + money(d.total) + ' — send it to Tally (Accounts › Debit Notes), print the PDF from Tally and attach it here; it is mailed to the vendor', autoDoer('debit_note', 'ACCOUNTS'), 0,
+    { kind: 'debit_note', dn_id: d.id, auto_from: 'GRN', vendor: d.vendor, invoice: d.invoice, items: d.lines.map(l => l.name).join(', ').slice(0, 300), party: d.vendor, ref: d.invoice })); flash(made.length + ' debit note(s) made: ' + esc(made.map(d => d.no).join(', '))); VIEWS.debitnotes.render(); };
 ACTIONS['dn-print'] = el => { const d = Store.get('debit_notes', el.dataset.id); if (!d) return; const w = nxDocWin(); w.document.write(dnHtml(d)); w.document.close(); };
 ACTIONS['dn-mail'] = async el => { const d = Store.get('debit_notes', el.dataset.id); if (!d || !can('accounts', 'edit')) return; el.disabled = true; await dnMail(d); VIEWS.debitnotes.render(); };
 ACTIONS['dn-tally'] = async el => {
