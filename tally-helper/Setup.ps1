@@ -2,6 +2,8 @@
 # Asks for the helper key (made by the Super Admin in Nexus › Accounts › Tally Sync › Make helper key), keeps it in
 # config.json readable only by this Windows user, and starts the helper with Windows (Startup folder, no admin needed).
 $ErrorActionPreference = 'Stop'
+# any error: show it and wait, so the window does not just close
+trap { Write-Host ''; Write-Host ('  ERROR: ' + $_.Exception.Message) -ForegroundColor Red; Read-Host '  Press Enter to close'; exit 1 }
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Write-Host ''
 Write-Host '  Nexus 2.0 — Tally Helper setup' -ForegroundColor Cyan
