@@ -38,7 +38,8 @@ ACTIONS['jc-pos-pending'] = el => {
 };
 function stepDoneBtn(o, s, def, spec) {
   if (isDispatchStep(def, spec)) return can('dispatch', 'edit') ? '<a href="#/dispatch">Dispatch →</a>' : '<span class="muted small">via Dispatch</span>';
-  if (def && def.status && def.status.type === 'auto' && def.status.rule === 'all_pos_raised') return '<button class="btn sm primary" data-act="jc-pos-pending" data-o="' + esc(o.id) + '" data-s="' + esc(s.id) + '">Done</button>';
+  // "Release all POs": the doer / a tracker editor closes it straight away; others can see what is still to raise
+  if (def && def.status && def.status.type === 'auto' && def.status.rule === 'all_pos_raised') return canMarkStep(def, s, spec) ? '<button class="btn sm primary" data-act="step-done" data-o="' + esc(o.id) + '" data-s="' + esc(s.id) + '">Done</button>' : '<button class="btn sm" data-act="jc-pos-pending" data-o="' + esc(o.id) + '" data-s="' + esc(s.id) + '">POs pending</button>';
   if (def && def.status && def.status.type === 'auto') {
     const l = autoStepLink(def, o);
     return l ? '<a class="btn sm primary" href="' + l + '">' + (def.status.rule === 'job_card_created' ? 'Make job card' : def.status.rule === 'bom_created' ? 'Make BOM' : 'Open') + '</a>' : '<span class="muted small">closes by itself</span>';
