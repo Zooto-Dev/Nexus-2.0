@@ -102,7 +102,7 @@ Deno.serve(async (req) => {
       const safeXml = (x: string) => !x || (/<TALLYREQUEST>Import Data<\/TALLYREQUEST>/.test(x) && !/ACTION="(Delete|Alter|Cancel|Remove)"/i.test(x) && !/<TALLYREQUEST>(?!Import Data)/.test(x));
       const bad = (data || []).filter((r: { id: string; data: Doc }) => r.data.status === 'queued' && !(safeXml(String(r.data.masters || '')) && safeXml(String(r.data.vch || ''))));
       for (const r of bad) { await putDoc('tally_jobs', r.id, { ...r.data, status: 'error', error: 'Refused: only new entries may be sent to Tally' }); await audit('tally.helper_refused', String(r.data.ref_no || r.id), 'job refused (not a plain create)'); }
-      const jobs = (data || []).filter((r: { id: string; data: Doc }) => !bad.includes(r)).map((r: { id: string; data: Doc }) => ({ id: r.id, kind: r.data.kind, ref_no: r.data.ref_no, status: r.data.status, masters: r.data.status === 'queued' ? r.data.masters || '' : '', vch: r.data.status === 'queued' ? r.data.vch || '' : '', vch_type: r.data.vch_type || '', date: r.data.date || '', want_pdf: !!r.data.want_pdf, sent_at: r.data.sent_at || '' }));
+      const jobs = (data || []).filter((r: { id: string; data: Doc }) => !bad.includes(r)).map((r: { id: string; data: Doc }) => ({ id: r.id, kind: r.data.kind, ref_no: r.data.ref_no, status: r.data.status, masters: r.data.status === 'queued' ? r.data.masters || '' : '', vch: r.data.status === 'queued' ? r.data.vch || '' : '', vch_type: r.data.vch_type || '', date: r.data.date || '', want_pdf: !!r.data.want_pdf, sent_at: r.data.sent_at || '', vchid: (String(r.data.response || '').match(/<LASTVCHID>\s*(\d+)/) || [])[1] || '' }));
       return out({ ok: true, jobs });
     }
     const jid = String(b.id || '');

@@ -7,7 +7,7 @@
 # It only talks OUT (to Nexus over HTTPS, and to Tally on this computer). No port is opened, no database key is kept here:
 # only the helper key, in config.json next to this file, made once by the Super Admin in Nexus › Accounts › Tally Sync.
 $ErrorActionPreference = 'Stop'
-$Version = '1.3'
+$Version = '1.4'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CfgFile = Join-Path $Here 'config.json'
 $LogFile = Join-Path $Here 'helper.log'
@@ -66,7 +66,22 @@ function TryAutoPdf($j) {
   $diag = @(); $no = Esc ([string]$j.ref_no); $vt = Esc ([string]$j.vch_type); $d = ([string]$j.date) -replace '-', ''
   $tag = ([string]$j.ref_no) -replace '[^A-Za-z0-9]', '_'
   $digits = ([string]$j.ref_no) -replace '.*?(\d+)$', '$1'
-  $reports = @('Printed Invoice', 'Voucher Print', 'Voucher')
+  # 1) the Nexus add-on in Tally (NexusPrint.tdl): print exactly this voucher (by the id Tally gave when it was made) to a PDF
+  if ($j.vchid) {
+    $target = Join-Path $PdfDir ($tag + '.pdf'); if (Test-Path $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
+    $fx = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Function</TYPE><ID>NxPrintVch</ID></HEADER><BODY><DESC><FUNCPARAMLIST>' +
+      '<PARAM>' + (Esc ([string]$j.vchid)) + '</PARAM><PARAM>' + (Esc $target) + '</PARAM></FUNCPARAMLIST></DESC></BODY></ENVELOPE>'
+    try {
+      $r = Invoke-WebRequest -Uri $Tally -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($fx)) -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 90
+      $ans = Plain (Decode $r.RawContentStream.ToArray())
+      for ($i = 0; $i -lt 10 -and -not (Test-Path $target); $i++) { Start-Sleep -Seconds 1 }
+      $diag += ("ADDON/NxPrintVch id {0}: {1}; file: {2}" -f $j.vchid, $ans.Substring(0, [Math]::Min(300, $ans.Length)), $(if (Test-Path $target) { 'yes' } else { 'none' }))
+      if (Test-Path $target) { $pb = [IO.File]::ReadAllBytes($target); Move-Item $target (Join-Path $DoneDir (Split-Path $target -Leaf)) -Force; if ([Text.Encoding]::ASCII.GetString($pb, 0, 5) -eq '%PDF-') { return @{ pdf = $pb; diag = $diag } } }
+      if ($ans -match 'NX-OK|NX-NOT-FOUND') { return @{ pdf = $null; diag = $diag } }   # the add-on is there: no need for the slow guesses below
+    } catch { $diag += ('ADDON/NxPrintVch: error ' + $_.Exception.Message) }
+  }
+  # 2) without the add-on: guesses at Tally's own reports (kept to learn what this Tally answers)
+  $reports = @('Printed Invoice')
   foreach ($fmt in @('PDF', 'HTML')) {
     foreach ($rep in $reports) {
       $target = Join-Path $PdfDir ($tag + '.pdf')
@@ -83,6 +98,7 @@ function TryAutoPdf($j) {
         $head = [Text.Encoding]::ASCII.GetString($raw, 0, [Math]::Min(5, $raw.Length))
         if ($head -eq '%PDF-') { $diag += "$fmt/${rep}: PDF in the answer"; return @{ pdf = $raw; diag = $diag } }
         $txt = Decode $raw; $pl = Plain $txt
+        if ($pl -match '\?{20}') { $pl = 'hex ' + (($raw[0..([Math]::Min(31, $raw.Length - 1))] | ForEach-Object { $_.ToString('x2') }) -join ' ') }
         $hasNo = ($pl -match [regex]::Escape([string]$j.ref_no)) -or ($digits -and $pl -match ('\b0*' + $digits + '\b') -and $pl -match 'Debit|Invoice|Note')
         # a PDF Tally wrote to the folder (named by us, or any new PDF since the request)
         Start-Sleep -Seconds 2
