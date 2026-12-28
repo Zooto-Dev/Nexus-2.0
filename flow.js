@@ -161,7 +161,7 @@ ACTIONS['pa-approve'] = async el => {
   const moq = {}; (p.moq_log || []).forEach(x => { moq[norm(x.material)] = Math.max(moq[norm(x.material)] || 0, num(x.moq)); });
   const byMat = {}; p.lines.forEach(l => { byMat[norm(l.material)] = (byMat[norm(l.material)] || 0) + num(l.qty); });
   const over = Object.keys(byMat).map(k => ({ k, qty: byMat[k], cap: roundUom((matBy(k) || {}).uom, Math.max(net[k] || 0, moq[k] || 0)) })).filter(x => x.qty > x.cap + 1e-6);
-  if (over.length) { flash(over.map(x => esc((matBy(x.k) || {}).code || x.k) + ': PO qty ' + qtyFmt(x.qty) + ' but only ' + qtyFmt(x.cap) + ' is needed now (covered by stock or another PO)').join('; ') + ' — amend or reject.', 'err'); return; }
+  if (over.length && !p.test) { flash(over.map(x => esc((matBy(x.k) || {}).code || x.k) + ': PO qty ' + qtyFmt(x.qty) + ' but only ' + qtyFmt(x.cap) + ' is needed now (covered by stock or another PO)').join('; ') + ' — amend or reject.', 'err'); return; }
   if (repriced.length) audit('po.repriced', p.no, 'at approval: ' + repriced.join(', '));
   poMarkApproved(p); flash(esc(p.no) + ' approved.' + (repriced.length ? ' Rates updated to the approved item price.' : '')); PA_UI.view = null; VIEWS.poapproval.render();
 };
@@ -190,7 +190,7 @@ ACTIONS['po-mail'] = async el => { const p = Store.get('purchase_orders', el.dat
 function poMarkApproved(p, how) {
   p.approval = 'Approved'; p.approved_by = ME.name; p.approved_at = nowIso(); Store.put('purchase_orders', p);
   poJcRaise(p, 1); audit(how || 'po.approve', p.no, p.vendor + (p.revised_from ? ' · replaces ' + p.revised_from : '')); waSend('po_approved', p.id); poMailVendor(p);
-  try { poInwSync(p); } catch (e) { console.error(e); }
+  if (!p.test) { try { poInwSync(p); } catch (e) { console.error(e); } }
 }
 ACTIONS['pa-open'] = el => { PA_UI.id = el.dataset.id; PA_UI.act = el.dataset.a; VIEWS.poapproval.render(); };
 ACTIONS['pa-cancel'] = () => { PA_UI.id = null; PA_UI.act = null; VIEWS.poapproval.render(); };
