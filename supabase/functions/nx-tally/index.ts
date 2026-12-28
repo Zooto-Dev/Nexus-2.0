@@ -119,6 +119,8 @@ Deno.serve(async (req) => {
       await audit(ok ? 'tally.helper_sent' : 'tally.helper_error', String(job.ref_no || ''), ok ? 'created in Tally' : upd.error);
       return out({ ok: true });
     }
+    // what the helper tried to get Tally's PDF automatically (kept on the job so the method can be found / fixed)
+    if (b.action === 'diag') { await putDoc('tally_jobs', jid, { ...job, diag: String(b.diag || '').slice(0, 6000), diag_at: now() }); return out({ ok: true }); }
     if (b.action === 'pdf') {
       const b64 = String(b.pdf || ''); if (atob(b64.slice(0, 8)).slice(0, 5) !== '%PDF-' || b64.length > 14e6) return out({ error: 'Not a PDF' }, 400);
       const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));

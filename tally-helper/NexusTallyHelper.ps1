@@ -7,7 +7,7 @@
 # It only talks OUT (to Nexus over HTTPS, and to Tally on this computer). No port is opened, no database key is kept here:
 # only the helper key, in config.json next to this file, made once by the Super Admin in Nexus › Accounts › Tally Sync.
 $ErrorActionPreference = 'Stop'
-$Version = '1.0'
+$Version = '1.1'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CfgFile = Join-Path $Here 'config.json'
 $LogFile = Join-Path $Here 'helper.log'
@@ -49,6 +49,41 @@ function Verdict([string]$resp) {
   return @{ ok = $ok; why = $why }
 }
 
+# ---- Tally's own print as a PDF, without anyone pressing a key ----
+# Tally is asked for the voucher's print (PDF; else HTML, which Edge on this PC turns into a PDF). Every attempt is
+# reported to Nexus (diag) so the method that works on this Tally can be fixed in the next version.
+$Edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$Tried = @{}
+function Esc([string]$x) { return [Security.SecurityElement]::Escape($x) }
+function TryAutoPdf($j) {
+  $diag = @(); $no = Esc ([string]$j.ref_no); $vt = Esc ([string]$j.vch_type); $d = ([string]$j.date) -replace '-', ''
+  $reports = @('Voucher', 'Printed Invoice', 'Invoice', 'Voucher Print')
+  foreach ($fmt in @('PDF', 'HTML')) {
+    foreach ($rep in $reports) {
+      $xml = '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>' + (Esc $rep) + '</REPORTNAME><STATICVARIABLES>' +
+        '<SVEXPORTFORMAT>$$SysName:' + $fmt + '</SVEXPORTFORMAT>' + $(if ($d) { '<SVFROMDATE>' + $d + '</SVFROMDATE><SVTODATE>' + $d + '</SVTODATE>' } else { '' }) +
+        '<VOUCHERTYPENAME>' + $vt + '</VOUCHERTYPENAME><SVVOUCHERTYPE>' + $vt + '</SVVOUCHERTYPE><VOUCHERNUMBER>' + $no + '</VOUCHERNUMBER><SVVOUCHERNUMBER>' + $no + '</SVVOUCHERNUMBER>' +
+        '</STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>'
+      try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($xml)
+        $r = Invoke-WebRequest -Uri $Tally -Method Post -Body $bytes -ContentType 'text/xml; charset=utf-8' -UseBasicParsing -TimeoutSec 60
+        $raw = if ($r.Content -is [byte[]]) { $r.Content } else { [Text.Encoding]::UTF8.GetBytes([string]$r.Content) }
+        $head = [Text.Encoding]::ASCII.GetString($raw, 0, [Math]::Min(5, $raw.Length))
+        $txt = [Text.Encoding]::UTF8.GetString($raw)
+        $diag += ("{0}/{1}: {2} bytes, starts {3}: {4}" -f $fmt, $rep, $raw.Length, $head, (($txt.Substring(0, [Math]::Min(160, $txt.Length))) -replace '\s+', ' '))
+        if ($head -eq '%PDF-') { return @{ pdf = $raw; diag = $diag } }
+        if ($fmt -eq 'HTML' -and $Edge -and $txt -match '<(html|table|body)' -and $txt -match [regex]::Escape([string]$j.ref_no)) {
+          $tmpH = Join-Path $env:TEMP ('nx_' + $j.id + '.html'); $tmpP = Join-Path $env:TEMP ('nx_' + $j.id + '.pdf')
+          [IO.File]::WriteAllText($tmpH, $txt, [Text.Encoding]::UTF8)
+          & $Edge --headless --disable-gpu --no-pdf-header-footer "--print-to-pdf=$tmpP" $tmpH 2>$null | Out-Null; Start-Sleep -Seconds 4
+          if (Test-Path $tmpP) { $pb = [IO.File]::ReadAllBytes($tmpP); Remove-Item $tmpH, $tmpP -Force -ErrorAction SilentlyContinue; $diag += "HTML/$rep → PDF by Edge"; return @{ pdf = $pb; diag = $diag } }
+        }
+      } catch { $diag += ("{0}/{1}: error {2}" -f $fmt, $rep, $_.Exception.Message) }
+    }
+  }
+  return @{ pdf = $null; diag = $diag }
+}
+
 Log "Nexus Tally Helper $Version started on $env:COMPUTERNAME — Tally $Tally — PDF folder $PdfDir"
 while ($true) {
   try {
@@ -68,6 +103,17 @@ while ($true) {
       }
       # 2) Tally's PDF of a voucher that is in Tally: picked up from the PDF folder
       elseif ($j.status -eq 'sent' -and $j.want_pdf) {
+        # first: ask Tally itself (once per job), then the PDF folder as before
+        if (-not $Tried.ContainsKey($j.id) -and $up) {
+          $Tried[$j.id] = $true
+          $a = TryAutoPdf $j
+          try { $null = Nexus @{ action = 'diag'; id = $j.id; diag = ($a.diag -join "`n") } } catch { }
+          if ($a.pdf) {
+            $r = Nexus @{ action = 'pdf'; id = $j.id; pdf = [Convert]::ToBase64String($a.pdf) }
+            Log ("{0} {1}: Tally PDF made automatically and sent to Nexus {2}" -f $j.kind, $j.ref_no, $r.mail); continue
+          }
+          Log ("{0} {1}: Tally did not give a PDF by itself — waiting for an export in the pdf folder" -f $j.kind, $j.ref_no)
+        }
         $since = if ($j.sent_at) { [datetime]::Parse($j.sent_at).ToLocalTime().AddMinutes(-2) } else { (Get-Date).AddDays(-1) }
         $tag = ([string]$j.ref_no) -replace '[^A-Za-z0-9]', ''
         $tail = if ($tag.Length -ge 4) { $tag.Substring($tag.Length - 4) } else { $tag }

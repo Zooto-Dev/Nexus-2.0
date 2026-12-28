@@ -117,7 +117,7 @@ function siVoucher(v) {
 }
 async function siSendTally(v) {
   const X = siVoucher(v);
-  if (tallyHelperOn()) { tallyQueue('si', v.id, v.no, X.masters, X.vch, { want_pdf: true, mail: true }); v.tally_queued_at = nowIso(); Store.put('sales_invoices', v); return 'queued'; }
+  if (tallyHelperOn()) { tallyQueue('si', v.id, v.no, X.masters, X.vch, { want_pdf: true, mail: true, vch_type: siCfg().vch_type, date: tallyCfg().edu ? String(v.date).slice(0, 8) + '01' : v.date }); v.tally_queued_at = nowIso(); Store.put('sales_invoices', v); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch);
   v.tally_at = nowIso(); v.tally_by = ME.name; Store.put('sales_invoices', v); audit('salesinv.tally', v.no, v.brand + ' · ₹' + money(v.total));
 }

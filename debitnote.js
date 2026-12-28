@@ -103,7 +103,7 @@ function dnVoucher(d) {
 }
 async function dnSendTally(d) {
   const X = dnVoucher(d);
-  if (tallyHelperOn()) { tallyQueue('dn', d.id, d.no, X.masters, X.vch, { want_pdf: true, mail: true }); try { tallyRemember(X.V); } catch (e) { } d.tally_queued_at = nowIso(); Store.put('debit_notes', d); return 'queued'; }
+  if (tallyHelperOn()) { tallyQueue('dn', d.id, d.no, X.masters, X.vch, { want_pdf: true, mail: true, vch_type: 'Nexus Debit Note', date: tallyCfg().edu ? String(d.date).slice(0, 8) + '01' : d.date }); try { tallyRemember(X.V); } catch (e) { } d.tally_queued_at = nowIso(); Store.put('debit_notes', d); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch); try { tallyRemember(X.V); } catch (e) { }
   d.tally_at = nowIso(); d.tally_by = ME.name; Store.put('debit_notes', d); audit('debitnote.tally', d.no, d.vendor + ' · ₹' + money(d.total));
 }
