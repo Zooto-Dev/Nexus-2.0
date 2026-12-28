@@ -25,11 +25,20 @@ ACTIONS['jc-pos-pending'] = el => {
   const tbl = '<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table class="bomflat"><tr><th>Job Card</th><th>Item Code</th><th>Item Name</th><th>UOM</th><th class="num">Required</th><th class="num">Reserved</th><th class="num">PO raised</th><th class="num">To order</th><th>Vendor</th></tr>' +
     L.map(r => { const m = matBy(r.material) || {}; return '<tr><td><b>' + esc(r.j.no) + '</b></td><td>' + esc(r.material) + '</td><td>' + esc(m.name || '') + '</td><td>' + esc(m.uom || r.uom || '') + '</td><td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + qtyFmt(r.resEff || 0) + '</td><td class="num">' + qtyFmt(r.poOrdered || 0) + '</td><td class="num late-txt"><b>' + qtyFmt(r.toOrder) + '</b></td><td>' + esc(r.vendor || m.vendor || '') + '</td></tr>'; }).join('') + '</table></div>' +
     '<div class="small" style="margin-top:8px">This step closes by itself once every line here has a PO. <a href="#/netreq" data-fx-cancel>Raise POs in Net Requirement →</a></div>';
-  formDialog(o.no + ' · POs still to raise · ' + L.length + ' item(s)', [{ k: 'x', type: 'html', value: tbl }], 'Close', () => '');
+  // the step can also be closed by hand (e.g. material bought another way, or not needed): a reason is required
+  const r = resolveOrder(o); const sid = el.dataset.s; const s = r && sid && r.steps[sid]; const def = r && sid && r.spec.steps.find(x => x.id === sid);
+  if (!s || !canMarkStep(def, s, r.spec)) { formDialog(o.no + ' · POs still to raise · ' + L.length + ' item(s)', [{ k: 'x', type: 'html', value: tbl }], 'Close', () => ''); return; }
+  formDialog(o.no + ' · POs still to raise · ' + L.length + ' item(s)', [{ k: 'x', type: 'html', value: tbl },
+    { k: 'why', l: 'Close this step by hand — reason *', type: 'textarea', value: '' }], 'Mark done manually', v => {
+    const why = String(v.why || '').trim(); if (why.length < 5) return 'Write why the step is closed by hand (at least a few words).';
+    markStepDone(o.id, sid, 'Closed by hand: ' + why);
+    audit('fms.step_manual', o.no, (s.name || 'All required POs raised') + ' closed by hand with ' + L.length + ' item(s) still without a PO — ' + why);
+    route(); return '';
+  });
 };
 function stepDoneBtn(o, s, def, spec) {
   if (isDispatchStep(def, spec)) return can('dispatch', 'edit') ? '<a href="#/dispatch">Dispatch →</a>' : '<span class="muted small">via Dispatch</span>';
-  if (def && def.status && def.status.type === 'auto' && def.status.rule === 'all_pos_raised') return '<button class="btn sm primary" data-act="jc-pos-pending" data-o="' + esc(o.id) + '">Done</button>';
+  if (def && def.status && def.status.type === 'auto' && def.status.rule === 'all_pos_raised') return '<button class="btn sm primary" data-act="jc-pos-pending" data-o="' + esc(o.id) + '" data-s="' + esc(s.id) + '">Done</button>';
   if (def && def.status && def.status.type === 'auto') {
     const l = autoStepLink(def, o);
     return l ? '<a class="btn sm primary" href="' + l + '">' + (def.status.rule === 'job_card_created' ? 'Make job card' : def.status.rule === 'bom_created' ? 'Make BOM' : 'Open') + '</a>' : '<span class="muted small">closes by itself</span>';
