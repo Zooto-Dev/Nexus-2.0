@@ -113,7 +113,7 @@ Deno.serve(async (req) => {
       if (!claimed || !claimed.length) return out({ ok: true, skipped: 'already announced' });
       const ids = await usersOfDoer(String(t.doer || ''));
       const due = fmtD(t.start || t.due);
-      const r = await pushTo(ids, { title: 'New task for you', body: clean(t.title, 120) + (due ? '\nBy ' + due : ''), url: APP_URL + '#/mytasks', tag: 'nx-task-' + String(b.id).slice(-12) });
+      const r = await pushTo(ids, { title: 'New task for you', body: clean(t.title, 120) + (due ? '\nBy ' + due : ''), url: APP_URL + '#/mytasks', tag: 'nx-new-' + String(b.id).slice(-14) });
       logIt({ action: 'task', user_id: uid, doer: clean(t.doer, 60), sent: r.sent, gone: r.gone, recipients: ids.length, err: ids.length ? (r.sent ? null : 'no phone registered for this doer') : 'no login found for this doer' });
       return out({ ok: true, ...r, to: ids.length });
     }
@@ -125,6 +125,19 @@ Deno.serve(async (req) => {
       const ids = await usersOfDoer(String(b.doer || ''));
       const r = await pushTo(ids, { title: 'New step for you', body: clean(b.step, 90) + '\n' + clean(o.no, 40) + (o.customer_name ? ' · ' + clean(o.customer_name, 40) : ''), url: APP_URL + '#/mytasks', tag: 'nx-step-' + clean(o.no, 20) });
       logIt({ action: 'step', user_id: uid, doer: clean(b.doer, 60), sent: r.sent, gone: r.gone, recipients: ids.length, err: ids.length ? (r.sent ? null : 'no phone registered for this doer') : 'no login found for this doer' });
+      return out({ ok: true, ...r, to: ids.length });
+    }
+    // a ticket that was just raised: every Super Admin's phone is told, once; the words come from the ticket itself
+    if (b.action === 'ticket') {
+      const { data: rec } = await db.from('nx_docs').select('data').eq('collection', 'tickets').eq('id', String(b.id || '')).maybeSingle();
+      const t = rec?.data as Doc | undefined;
+      if (!t) return out({ error: 'Ticket not found' }, 404);
+      const { data: claimed } = await db.from('nx_push_seen').upsert({ id: 'new:ticket:' + String(b.id) }, { onConflict: 'id', ignoreDuplicates: true }).select('id');
+      if (!claimed || !claimed.length) return out({ ok: true, skipped: 'already announced' });
+      const { data: sas } = await db.from('nx_profiles').select('user_id').eq('role', 'superadmin');
+      const ids = (sas || []).map((p: Doc) => String(p.user_id));
+      const r = await pushTo(ids, { title: 'New ticket ' + clean(t.no, 20) + (t.priority === 'High' ? ' · High' : ''), body: clean(t.by, 40) + (t.dept ? ' (' + clean(t.dept, 20) + ')' : '') + ': ' + clean(t.subject, 90) + (t.about ? '\n' + clean(t.about, 40) : ''), url: APP_URL + '#/tickets', tag: 'nx-tkt-' + String(b.id).slice(-14) });
+      logIt({ action: 'ticket', user_id: uid, sent: r.sent, gone: r.gone, recipients: ids.length, err: r.sent ? null : 'no Super Admin phone registered' });
       return out({ ok: true, ...r, to: ids.length });
     }
     // the person pressed "Stop reminding": that alarm rests, and only its own doer may do it

@@ -298,6 +298,8 @@ function tktScreens() { return navScreens().filter(x => x.mod !== 'users').map(x
 function tktSave(o) {
   const t = Store.put('tickets', Object.assign({ id: uid(), no: nextNo('tickets', 'TKT'), at: nowIso(), by: ME.name, by_id: ME.id, status: 'Open', comments: [], priority: 'Normal' }, o));
   audit('ticket.create', t.no, t.about + ' · ' + (t.dept || '') + ' · ' + t.subject + (t.ref ? ' · ' + t.ref : ''));
+  // the Super Admin's phone is told at once (nx-push reads the ticket itself and writes the words)
+  if (typeof pushCall === 'function' && CLOUD && !DEMO) setTimeout(() => pushCall({ action: 'ticket', id: t.id }).catch(e => console.error('push', e.message)), 1500);
   flash(esc(t.no) + ' raised — it shows in Operations › Raise Ticket and in My requests.');
   route(); return '';
 }
