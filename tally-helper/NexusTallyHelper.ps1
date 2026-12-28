@@ -7,7 +7,7 @@
 # It only talks OUT (to Nexus over HTTPS, and to Tally on this computer). No port is opened, no database key is kept here:
 # only the helper key, in config.json next to this file, made once by the Super Admin in Nexus › Accounts › Tally Sync.
 $ErrorActionPreference = 'Stop'
-$Version = '1.5'
+$Version = '1.6'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CfgFile = Join-Path $Here 'config.json'
 $LogFile = Join-Path $Here 'helper.log'
@@ -152,8 +152,8 @@ while ($true) {
       # 2) Tally's PDF of a voucher that is in Tally: picked up from the PDF folder
       elseif ($j.status -eq 'sent' -and $j.want_pdf) {
         # first: ask Tally itself (once per job), then the PDF folder as before
-        # tried at most every 15 minutes per job (a voucher may need a moment in Tally, or the method may be fixed meanwhile)
-        if ($up -and (-not $Tried.ContainsKey($j.id) -or ((Get-Date) - $Tried[$j.id]).TotalMinutes -ge 15)) {
+        # tried at most every 5 minutes per job (a voucher may need a moment in Tally, or the method may be fixed meanwhile)
+        if ($up -and (-not $Tried.ContainsKey($j.id) -or ((Get-Date) - $Tried[$j.id]).TotalMinutes -ge 5)) {
           $Tried[$j.id] = Get-Date
           $a = TryAutoPdf $j
           try { $null = Nexus @{ action = 'diag'; id = $j.id; diag = ($a.diag -join "`n") } } catch { }
