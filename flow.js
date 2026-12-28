@@ -152,9 +152,29 @@ ACTIONS['pa-approve'] = async el => {
 };
 // PO approved: job card PO quantities go up and the vendor gets the PO on WhatsApp
 function poJcRaise(p, sign) { (p.lines || []).forEach(l => { if (!l.jc_no) return; const j = jcBy(l.jc_no); if (!j) return; const jl = (j.lines || []).find(x => norm(x.material) === norm(l.material)); if (jl) { jl.po_raised = Math.max(0, num(jl.po_raised) + sign * num(l.qty)); Store.put('job_cards', j); } }); }
+// the approved PO goes to the vendor's email with the PDF; purchase is always in CC
+const purchaseCc = () => String(settings().purchase_cc || settings().email || '').trim().toLowerCase();
+async function poMailVendor(p, resend) {
+  if (!CLOUD || !SB) return;
+  const v = vendorBy(p.vendor) || {}; const to = String(v.email || '').trim().toLowerCase();
+  if (!to) { if (resend) flash(esc(p.vendor) + ' has no email ID — the PO went on WhatsApp only.', 'err'); return; }
+  const s = settings(); const co = s.company || 'Zooto Fashion Pvt Ltd';
+  const total = (p.lines || []).reduce((a, l) => a + num(l.qty) * num(l.rate) * (1 + num(l.gst) / 100), 0);
+  const body = 'Dear ' + (v.name || p.vendor) + ',\n\n' + (p.revised_from ? 'This purchase order replaces our earlier PO ' + p.revised_from + ', which stands cancelled.\n\n' : '') +
+    'Please find attached our Purchase Order ' + p.no + ' dated ' + fmtD(p.date) + '.\n\nTotal value: Rs ' + money(total) + ' (incl. GST)\nDelivery by: ' + fmtD(p.expected) + '\n\n' +
+    'Please confirm receipt and mention the PO number on your invoice and delivery challan.\n\nRegards,\nPurchase Department\n' + co + (purchaseCc() ? '\n' + purchaseCc() : '');
+  const mq = Store.put('mail_queue', { id: uid(), to, cc: purchaseCc(), subject: 'Purchase Order ' + p.no + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), attach_pdf: true, status: 'queued', at: nowIso(), by: ME.name });
+  p.mail_id = mq.id; Store.put('purchase_orders', p);
+  try {
+    const pdf = await waPdf('po', p.id);
+    await mailSend(mq.id, resend, { pdf, pdf_name: String(p.no || 'Purchase_Order').replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf' });
+    const m2 = Store.get('mail_queue', mq.id) || {}; if (m2.status === 'sent' && !resend) flash('PO ' + esc(p.no) + ' mailed to ' + esc(to) + (purchaseCc() ? ' (CC ' + esc(purchaseCc()) + ')' : '') + '.');
+  } catch (e) { flash('PO ' + esc(p.no) + ' approved, but the mail did not go: ' + esc(e.message) + ' — use Mail to vendor on the PO.', 'err'); }
+}
+ACTIONS['po-mail'] = async el => { const p = Store.get('purchase_orders', el.dataset.id); if (!p || p.approval !== 'Approved' || !requirePerm('purchase', 'edit')) return; el.disabled = true; await poMailVendor(p, true); el.disabled = false; audit('po.mail', p.no, 'mailed to vendor again'); };
 function poMarkApproved(p, how) {
   p.approval = 'Approved'; p.approved_by = ME.name; p.approved_at = nowIso(); Store.put('purchase_orders', p);
-  poJcRaise(p, 1); audit(how || 'po.approve', p.no, p.vendor + (p.revised_from ? ' · replaces ' + p.revised_from : '')); waSend('po_approved', p.id);
+  poJcRaise(p, 1); audit(how || 'po.approve', p.no, p.vendor + (p.revised_from ? ' · replaces ' + p.revised_from : '')); waSend('po_approved', p.id); poMailVendor(p);
   try { poInwSync(p); } catch (e) { console.error(e); }
 }
 ACTIONS['pa-open'] = el => { PA_UI.id = el.dataset.id; PA_UI.act = el.dataset.a; VIEWS.poapproval.render(); };

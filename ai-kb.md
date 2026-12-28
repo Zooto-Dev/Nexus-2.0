@@ -1639,3 +1639,5 @@ How to:
 3. Accounts › Sales Invoices: Print, Send to Tally (on the Tally PC). A draft (details missing) says what is missing; fill the master and press Make again.
 Effects: rate = article selling price; GST on footwear by price per pair (up to ₹2,500 → 5 %, above → 18 %); CGST+SGST in our state, else IGST; round off to the rupee. Tally gets a Sales voucher (party in Sundry Debtors with GSTIN and address, SALES LOCAL / SALES CENTRAL, CGST/SGST/IGST OUTPUT). E-invoice (IRN) and e-way bill are made in Tally.
 Keywords: sales invoice, tax invoice, bill banana, invoice, dispatch invoice, e-invoice
+
+PO to the vendor: when a PO is approved it goes on WhatsApp and by mail (PDF with item photos) to the vendor's email; Purchase Orders › open PO › Mail to vendor sends it again. Every mail to a vendor has the purchase mailbox (Settings email) in CC — added by the server.

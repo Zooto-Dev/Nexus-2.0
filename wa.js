@@ -16,6 +16,7 @@ function waLib() {
 async function waPdf(kind, id) {
   const d = Store.get(kind === 'po' ? 'purchase_orders' : kind === 'jc' ? 'job_cards' : 'grns', id);
   if (!d) throw new Error('Record not found');
+  if ((kind === 'po' || kind === 'jc') && typeof matPhotoLoad === 'function') { try { await matPhotoLoad((d.lines || []).map(l => (matBy(l.material) || {}).id)); } catch (e) { console.error(e); } }
   return waHtmlPdf(kind === 'po' ? poDocHtml(d) : kind === 'jc' ? jcDocHtml(d) : grnDocHtml(d));
 }
 async function waHtmlPdf(html) {

@@ -63,8 +63,13 @@ Deno.serve(async (req) => {
     Object.values((settingsRow.data?.data || {}) as Doc).forEach((v) => { if (typeof v === 'string') list(v).filter((x) => EMAIL.test(x)).forEach((x) => allowed.add(x)); });
     [...users, ...vendors, ...contacts, ...leads, ...vreqs].forEach((u) => list(u.email).filter((x) => EMAIL.test(x)).forEach((x) => allowed.add(x)));
 
+    // every mail that goes to a vendor carries the purchase mailbox in CC (Settings: purchase_cc, else the company email)
+    const sDoc = (settingsRow.data?.data || {}) as Doc;
+    const purchaseCc = list(sDoc.purchase_cc || sDoc.email || '').find((x) => EMAIL.test(x)) || '';
+    const vendorMails = new Set<string>(); vendors.forEach((v) => list(v.email).filter((x) => EMAIL.test(x)).forEach((x) => vendorMails.add(x)));
     const sendOne = async (row: Doc, pdf?: { b64: string; name: string }) => {
       const to = list(row.to), cc = list(row.cc);
+      if (purchaseCc && [...to, ...cc].some((x) => vendorMails.has(x)) && !to.includes(purchaseCc) && !cc.includes(purchaseCc)) { cc.push(purchaseCc); row = { ...row, cc: cc.join(',') }; }
       const bad = [...to, ...cc].find((x) => !EMAIL.test(x) || !allowed.has(x));
       let status = 'sent', error = '';
       if (!to.length) { status = 'no_recipient'; error = 'No recipient'; }
