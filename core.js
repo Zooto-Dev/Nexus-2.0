@@ -898,6 +898,14 @@ function fmsAutoRun(force) {
       const at = rule.check(o, def.status.field);
       if (at) { o.actuals = o.actuals || {}; o.actuals[def.id] = at; o.done_by = o.done_by || {}; o.done_by[def.id] = 'System'; changed = true; }
     });
+    // self-heal: a BOM step the system closed although this line's own colour has no such BOM (an older build closed it
+    // with another colour's BOM) is opened again
+    r.spec.steps.forEach(def => {
+      if (!def.status || def.status.type !== 'auto' || !['bom_created', 'bom_approved'].includes(def.status.rule)) return;
+      if (!(o.actuals || {})[def.id] || (o.done_by || {})[def.id] !== 'System') return;
+      const rule = FMS_RULES.find(x => x.id === def.status.rule);
+      if (!rule.check(o, def.status.field)) { delete o.actuals[def.id]; delete o.done_by[def.id]; changed = true; audit('fms.reopen', o.no, def.name + ' reopened — no BOM of this colour (' + ((o.line || {}).colour || '') + ')'); }
+    });
     if (changed) { fmsPut(o); RES_CACHE.clear(); }
   });
 }
