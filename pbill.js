@@ -273,6 +273,7 @@ ACTIONS['pb-del'] = el => { const b = Store.get('purchase_bills', el.dataset.id)
 ACTIONS['pb-send'] = async el => {
   let b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan()) return; el.disabled = true;
   const V = pbVoucher(b); if (V.why.length) { flash(esc(b.no + ': ' + V.why.join(', ')), 'err'); el.disabled = false; return; }
+  if (tallyHelperOn()) { tallyQueue('pb', b.id, b.bill_no, tallyMastersXml(V), tallyVoucherXml(V)); try { tallyRemember(V); } catch (e) { } flash(esc(b.bill_no) + ' is in the Tally Helper line — it goes into Tally within a minute.'); VIEWS.pbills.render(); return; }
   try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(tallyCfg().url) + ' — is TallyPrime open on this computer with the server on (port 9000)?', 'err'); return; }
   b.tally_at = nowIso(); b.tally_by = ME.name; b.tally_sends = (b.tally_sends || 0) + 1; Store.put('purchase_bills', b);
@@ -376,6 +377,7 @@ ACTIONS['pb-send-all'] = async el => {
    Only one tab on that computer does it (a lock in this browser), so nothing is sent twice. ---------- */
 async function pbSendOne(b) {
   const V = pbVoucher(b); if (V.why.length) return b.bill_no + ': ' + V.why.join(', ');
+  if (tallyHelperOn()) { tallyQueue('pb', b.id, b.bill_no, tallyMastersXml(V), tallyVoucherXml(V)); try { tallyRemember(V); } catch (e) { } return ''; }
   await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V);
   const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); }
   audit('tally.pbill', b.bill_no, b.vendor + ' · ₹' + money(V.total) + ' · auto-sync');
@@ -383,7 +385,7 @@ async function pbSendOne(b) {
 }
 const TL_AUTO = { busy: false, last: '', lastErr: '' };
 async function tallyAutoRun() {
-  if (TL_AUTO.busy || typeof ME === 'undefined' || !ME || !tallyPc() || !tallyCfg().auto) return;
+  if (TL_AUTO.busy || typeof ME === 'undefined' || !ME || !tallyPc() || !tallyCfg().auto || tallyHelperOn()) return;   // with the helper, entries are queued when sent
   const lockKey = 'nx_tally_lock'; const now = Date.now();
   try { const l = JSON.parse(localStorage.getItem(lockKey) || 'null'); if (l && l.t > now - 90000 && l.id !== TL_AUTO.id) return; localStorage.setItem(lockKey, JSON.stringify({ id: TL_AUTO.id, t: now })); } catch (e) { }
   TL_AUTO.busy = true; let sent = 0; const bad = [];

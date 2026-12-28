@@ -117,6 +117,7 @@ function siVoucher(v) {
 }
 async function siSendTally(v) {
   const X = siVoucher(v);
+  if (tallyHelperOn()) { tallyQueue('si', v.id, v.no, X.masters, X.vch, { want_pdf: true, mail: true }); v.tally_queued_at = nowIso(); Store.put('sales_invoices', v); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch);
   v.tally_at = nowIso(); v.tally_by = ME.name; Store.put('sales_invoices', v); audit('salesinv.tally', v.no, v.brand + ' · ₹' + money(v.total));
 }
@@ -136,10 +137,10 @@ VIEWS.salesinv = {
       (rows.length ? rows.map(x => { const L = (x.lines || [])[0] || {};
         return '<tr><td><b>' + esc(x.no || '—') + '</b><div class="small muted">' + esc(x.report_no || '') + '</div></td><td>' + fmtD(x.date) + '</td><td>' + esc((x.bill || {}).name || x.brand) + (x.bill && x.bill.gstin ? '<div class="small muted mono">' + esc(x.bill.gstin) + '</div>' : '') + '</td>' +
           '<td>' + esc(L.name || '') + '<div class="small muted">' + esc(L.sizes || '') + '</div></td><td class="num">' + qtyFmt(L.qty) + '</td><td class="num">' + money(L.rate) + '</td><td class="num">' + money(x.taxable) + '</td><td class="num">' + money(x.tax) + '<div class="small muted">' + L.gst + '% ' + (x.inter ? 'IGST' : 'C+S') + '</div></td><td class="num"><b>' + money(x.total) + '</b></td>' +
-          '<td>' + (x.status === 'Draft' ? '<span class="late-txt small">Draft — ' + esc((x.why || []).join('; ')) + '</span>' : x.tally_at ? '<span class="ok-txt small">In Tally · ' + fmtDT(x.tally_at) + '</span>' : '<span class="pend-txt small">Ready</span>') + '</td>' +
+          '<td>' + (x.status === 'Draft' ? '<span class="late-txt small">Draft — ' + esc((x.why || []).join('; ')) + '</span>' : x.tally_at ? tallyJobChip('si', x) + '<span class="ok-txt small">In Tally · ' + fmtDT(x.tally_at) + '</span>' : (x.tally_queued_at ? tallyJobChip('si', x) : '<span class="pend-txt small">Ready</span>')) + '</td>' +
           '<td class="nowrap right">' +
           (x.status === 'Draft' || !x.tally_at ? '<button class="btn sm" data-act="si-again" data-id="' + esc(x.id) + '" title="Build again from the dispatch and the masters">Make again</button> ' : '') +
-          (x.status !== 'Draft' && !x.tally_at && tallyPc() ? '<button class="btn sm primary" data-act="si-tally" data-id="' + esc(x.id) + '">Send to Tally</button>' : '') + '</td></tr>'; }).join('')
+          (x.status !== 'Draft' && !x.tally_at && !x.tally_queued_at && tallyPc() ? '<button class="btn sm primary" data-act="si-tally" data-id="' + esc(x.id) + '">Send to Tally</button>' : '') + '</td></tr>'; }).join('')
         : '<tr><td colspan="11" class="empty">No sales invoices yet — they are made when a dispatch is submitted (Dispatch › + Dispatch).</td></tr>') + '</table></div>';
     setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'siSt') { SI_UI.st = e.detail; VIEWS.salesinv.render(); } });
@@ -156,7 +157,7 @@ ACTIONS['si-again'] = el => {
 ACTIONS['si-tally'] = async el => {
   if (!can('accounts', 'edit')) return flash('Accounts edit access is needed.', 'err');
   const v = Store.get('sales_invoices', el.dataset.id); if (!v || v.status === 'Draft' || v.tally_at) return; el.disabled = true;
-  try { await siSendTally(v); flash('Invoice ' + esc(v.no) + ' sent to Tally — Day Book, voucher type "' + esc(siCfg().vch_type) + '", number ' + esc(v.no) + '. Make the e-invoice / e-way bill there.'); }
+  try { if (await siSendTally(v) === 'queued') flash('Invoice ' + esc(v.no) + ' is in the Tally Helper line — Tally makes it, and its PDF comes back here and is mailed to the customer.'); else flash('Invoice ' + esc(v.no) + ' sent to Tally — Day Book, voucher type "' + esc(siCfg().vch_type) + '", number ' + esc(v.no) + '. Make the e-invoice / e-way bill there.'); }
   catch (e) { flash('Could not reach Tally: ' + esc(e.message), 'err'); }
   VIEWS.salesinv.render();
 };
