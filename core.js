@@ -840,6 +840,12 @@ function stepOpened(o, wasOpen, justDone) {
 function fieldLabelOf(spec, key) { const f = ((spec && spec.fields) || []).find(x => x.key === key); return f ? f.label : key; }
 /* ---- FMS auto-close rules: a step set to "Closed by: another system" closes itself when its rule is met ---- */
 // Each rule returns the time the event happened, or null while it has not.
+// the BOM of exactly this line's colour: another colour's BOM of the same article never closes a step
+// (jcBomFor falls back to any colour — right for copying materials, wrong for "is this line's BOM done?")
+function fmsBomOf(l, o, orPending) {
+  const b = jcBomFor(l.article, l.colour, o.customer_name || o.brand || '', l.style || '', orPending);
+  return b && (!b.colour || !l.colour || norm(b.colour) === norm(l.colour)) ? b : null;
+}
 const FMS_RULES = [
   { id: 'field_filled', label: 'An order field is filled', param: true,
     check: (o, f) => { const v = (o.extra || {})[f] || orderFields(o)[f]; return v ? nowIso() : null; } },
@@ -847,10 +853,10 @@ const FMS_RULES = [
     check: o => { const js = (o.lines || []).map(l => l.jc_no && jcBy(l.jc_no)); return js.length && js.every(Boolean) ? js.map(j => j.at || '').sort().pop() || nowIso() : null; } },
   // the BOM maker's step closes when the BOM is made and sent for approval; the approval itself is the Development Head's own task (BOM Approval)
   { id: 'bom_created', label: 'BOM made for every order line (sent for approval)',
-    check: o => { if (typeof jcBomFor !== 'function') return null; const bs = (o.lines || []).map(l => jcBomFor(l.article, l.colour, o.customer_name || o.brand || '', l.style || '', true));
+    check: o => { if (typeof jcBomFor !== 'function') return null; const bs = (o.lines || []).map(l => fmsBomOf(l, o, true));
       if (!bs.length || !bs.every(Boolean)) return null; return bs.map(b => b.at || b.created_at || '').sort().pop() || nowIso(); } },
   { id: 'bom_approved', label: 'BOM approved for every order line',
-    check: o => { if (typeof jcBomFor !== 'function') return null; const bs = (o.lines || []).map(l => jcBomFor(l.article, l.colour, o.customer_name || o.brand || '', l.style || ''));
+    check: o => { if (typeof jcBomFor !== 'function') return null; const bs = (o.lines || []).map(l => fmsBomOf(l, o, false));
       if (!bs.length || !bs.every(Boolean)) return null; return bs.map(b => b.approved_at || b.at || b.created_at || '').sort().pop() || nowIso(); } },
   { id: 'material_received', label: 'All job card material received (PO qty fully received)',
     check: o => {
