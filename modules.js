@@ -537,7 +537,7 @@ function poAmendedByMe(p) { return !!ME && (p.amended_by_id ? p.amended_by_id ==
 function canApprovePo(p) { if (isSuperAdmin()) return true; if (!canApprove()) return false; if (poOwn(p) || poAmendedByMe(p)) return false; if ((p.moq_log || []).length) return false; return true; }
 function poWhyNot(p) { return poOwn(p) ? 'You raised this PO — someone else must approve it.' : poAmendedByMe(p) ? 'You amended this PO — someone else must approve it.' : (p.moq_log || []).length ? 'This PO orders above the requirement (MOQ) — only the Super Admin can approve it.' : 'Only Admin/Manager can approve POs.'; }
 function poDetail(p) {
-  return poDocHtml(p) + '<div class="toolbar noprint" style="margin-top:8px"><button class="btn sm" data-act="po-print" data-id="' + p.id + '">Print</button>' + (p.approval === 'Approved' && can('purchase', 'edit') ? '<button class="btn sm" data-act="po-mail" data-id="' + p.id + '" title="Mail the PO PDF to the vendor (CC purchase)">Mail to vendor</button>' : '') + '</div>';
+  return poDocHtml(p) + '<div class="toolbar noprint" style="margin-top:8px"><button class="btn sm" data-act="po-print" data-id="' + p.id + '">Print</button></div>';
 }
 ACTIONS['po-toggle'] = (el, ev) => { if (ev.target.closest('button')) return; PO_UI.open = PO_UI.open === el.dataset.id ? null : el.dataset.id; VIEWS.po.render(); };
 function poForm() {

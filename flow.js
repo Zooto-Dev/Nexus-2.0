@@ -163,7 +163,7 @@ async function poMailVendor(p, resend) {
   const body = 'Dear ' + (v.name || p.vendor) + ',\n\n' + (p.revised_from ? 'This purchase order replaces our earlier PO ' + p.revised_from + ', which stands cancelled.\n\n' : '') +
     'Please find attached our Purchase Order ' + p.no + ' dated ' + fmtD(p.date) + '.\n\nTotal value: Rs ' + money(total) + ' (incl. GST)\nDelivery by: ' + fmtD(p.expected) + '\n\n' +
     'Please confirm receipt and mention the PO number on your invoice and delivery challan.\n\nRegards,\nPurchase Department\n' + co + (purchaseCc() ? '\n' + purchaseCc() : '');
-  const mq = Store.put('mail_queue', { id: uid(), to, cc: purchaseCc(), subject: 'Purchase Order ' + p.no + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), attach_pdf: true, status: 'queued', at: nowIso(), by: ME.name });
+  const mq = Store.put('mail_queue', { id: uid(), to, cc: purchaseCc(), subject: 'Purchase Order ' + p.no + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), from: purchaseCc(), attach_pdf: true, status: 'queued', at: nowIso(), by: ME.name });
   p.mail_id = mq.id; Store.put('purchase_orders', p);
   try {
     const pdf = await waPdf('po', p.id);
