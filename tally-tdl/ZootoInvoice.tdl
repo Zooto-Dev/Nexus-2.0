@@ -3,7 +3,7 @@
 ;; Only for the voucher types "Nexus Sales" and "Nexus Debit Note". Every other voucher prints as before.
 ;; Layout only: no export, no file, no function with actions. Remove the file from F1 > TDLs & Add-Ons
 ;; and Tally prints as it did before.
-;; Version 4 - 29-Dec-2026
+;; Version 5 - 29-Dec-2026
 ;; =====================================================================================================
 
 [#Report: Printed Invoice]
@@ -173,7 +173,6 @@
 
 [Line: NxZColHeadL]
 	Fields		: NxZhSl, NxZhDesc, NxZhHsn, NxZhQty, NxZhRate, NxZhPer, NxZhAmt
-	Background	: Black
 
 [Field: NxZhSl]
 	Use		: NxZcSl
