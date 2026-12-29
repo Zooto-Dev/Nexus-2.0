@@ -267,17 +267,45 @@ async function saIsTask(q: string): Promise<{ task: boolean; title: string; doer
   } catch (e) { console.error('task check', (e as Error).message); return { task: false, title: '', doer: '' }; }
 }
 const doerUsers = (users: Doc[]) => users.filter((u) => String(u.doer || '').trim()).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+const NAME_FILLER = new Set(['ji', 'sir', 'madam', 'mam', 'maam', 'bhai', 'bhaiya', 'didi', 'ko', 'se', 'ne', 'mr', 'mrs', 'ms', 'miss', 'shri', 'the', 'to', 'do', 'de', 'dena', 'wale', 'wali', 'wala']);
+const nameWords = (q: string) => String(q || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]/g, ' ').split(/\s+/).filter((x) => x.length > 1 && !NAME_FILLER.has(x));
+// spelling-tolerant: aa/a, ee/i, oo/u, sh/s, double letters, v/w, ph/f
+const sound = (w: string) => w.replace(/ph/g, 'f').replace(/w/g, 'v').replace(/sh/g, 's').replace(/aa/g, 'a').replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/(.)\1+/g, '$1').replace(/[aeiouy]+$/, '');
 function doerMatch(users: Doc[], q: string) {
-  const w = String(q || '').toLowerCase().split(/\s+/).filter((x) => x.length > 1); if (!w.length) return [];
-  return doerUsers(users).filter((u) => { const s = (String(u.name || '') + ' ' + String(u.doer || '')).toLowerCase(); return w.every((x) => s.includes(x)); });
+  const w = nameWords(q); if (!w.length) return [];
+  const all = doerUsers(users);
+  const hay = (u: Doc) => (String(u.name || '') + ' ' + String(u.doer || '')).toLowerCase();
+  const exact = all.filter((u) => w.every((x) => hay(u).includes(x)));
+  if (exact.length) return exact;
+  return all.filter((u) => { const hs = nameWords(hay(u)).map(sound); return w.every((x) => { const sx = sound(x); return sx.length > 1 && hs.some((h) => h.startsWith(sx) || sx.startsWith(h)); }); });
 }
+// when the typed name is not clear, the AI picks from the people in Nexus (names and departments only)
+async function doerAi(users: Doc[], q: string): Promise<Doc[]> {
+  const key = Deno.env.get('ANTHROPIC_API_KEY') || ''; if (!key) return [];
+  const all = doerUsers(users);
+  try {
+    const ai = new Anthropic({ apiKey: key });
+    const r: any = await ai.messages.create({ model: 'claude-haiku-5-5', max_tokens: 200, thinking: { type: 'disabled' }, output_config: { effort: 'low' },
+      system: 'Match the person the user means to the staff list. The user may misspell, use a nickname, Hindi or a role (e.g. "store wale"). Reply with JSON only: {"ids": [the ids that fit, best first, at most 5; one id if you are sure; empty if nobody fits]}.',
+      messages: [{ role: 'user', content: 'Staff:\n' + all.map((u) => u.id + ' | ' + u.name + ' | ' + (u.doer || '') + ' | ' + (u.department || '')).join('\n') + '\n\nThe user typed: ' + q.slice(0, 200) }] } as any);
+    const txt = (r.content || []).filter((c: Doc) => c.type === 'text').map((c: Doc) => c.text).join('');
+    const ids: string[] = (JSON.parse((/\{[\s\S]*\}/.exec(txt) || ['{}'])[0]).ids || []).map(String);
+    return ids.map((id) => all.find((u) => String(u.id) === id)).filter(Boolean) as Doc[];
+  } catch (e) { console.error('doer ai', (e as Error).message); return []; }
+}
+// a few names to choose from: buttons for up to 3, a list for more
+async function sendDoerChoices(db: any, to: string, f: Doc, hits: Doc[], body: string) {
+  if (hits.length <= 3) await waSend(db, to, buttons(body, hits.map((u) => ['wd|' + f.nonce + '|d|' + u.id, String(u.name || u.doer)] as [string, string])), '[task] doer choices');
+  else await waSend(db, to, list(body, 'Choose doer', hits.slice(0, 10).map((u) => ({ id: 'wd|' + f.nonce + '|d|' + u.id, title: String(u.name || u.doer), description: String(u.department || '') }))), '[task] doer choices');
+}
+const askPlanDate = (db: any, to: string, f: Doc, u: Doc) => waSend(db, to, buttons('Doer: ' + u.name + (u.department ? ' (' + u.department + ')' : '') + '\n📝 ' + f.title + '\n\nPlan date?', [['wd|' + f.nonce + '|dd|today', 'Today'], ['wd|' + f.nonce + '|dd|get', 'Get the date'], ['wd|' + f.nonce + '|del', 'Change doer']]), '[task] plan date');
 async function sendDoerList(db: any, to: string, f: Doc, users: Doc[], page: number, body?: string) {
   let all = doerUsers(users);
   if (f.hint) { const h = doerMatch(users, f.hint); all = h.concat(all.filter((u) => !h.includes(u))); }
   const per = 9, slice = all.slice(page * per, page * per + per);
   const rows = slice.map((u) => ({ id: 'wd|' + f.nonce + '|d|' + u.id, title: String(u.name || u.doer), description: String(u.department || '') }));
   if (all.length > (page + 1) * per) rows.push({ id: 'wd|' + f.nonce + '|dp|' + (page + 1), title: 'More people…', description: 'Page ' + (page + 2) + ' · or type a name' });
-  await waSend(db, to, list(body || ('Who should do it?\n📝 ' + f.title + '\n\nPick from the list, or type a name.'), 'Choose doer', rows), '[task] doer list p' + (page + 1));
+  await waSend(db, to, list(body || ('Who should do it?\n📝 ' + f.title + '\n\nPick from the list, or just type the name.'), 'Choose doer', rows), '[task] doer list p' + (page + 1));
 }
 async function saMakeTodo(db: any, to: string, sa: Doc, f: Doc, ymd: string) {
   const t = { id: newId('td'), title: f.title, doer: sa.doer || '', category: 'Other', priority: 'Medium', due_date: ymd, due_time: '18:00', remind: '30', note: 'Added from WhatsApp', active: true, status: 'Open', src: 'wa', by: sa.name || '', created_at: new Date().toISOString() };
@@ -324,12 +352,18 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
       const ymd = arg === 'tom' ? istYmd(new Date(istNow().getTime() + 86400000)) : istYmd();
       await flowEnd(db, me); await saMakeTodo(db, from, sa, f, ymd); return true;
     }
-    if (what === 'del') { f = { ...f, step: 'doer' }; await flowPut(db, me, f); await sendDoerList(db, from, f, users, 0); return true; }
+    if (what === 'del') {
+      f = { ...f, step: 'doer' }; await flowPut(db, me, f);
+      const h = f.hint ? doerMatch(users, f.hint) : [];
+      if (h.length && h.length <= 3) await waSend(db, from, buttons('Who should do it?\n📝 ' + f.title + '\n\nTap the name, or type another name.', h.map((u) => ['wd|' + f.nonce + '|d|' + u.id, String(u.name || u.doer)] as [string, string])), '[task] doer suggest');
+      else await waSend(db, from, buttons('Who should do it?\n📝 ' + f.title + '\n\n✍️ Type the name (any spelling is fine).', [['wd|' + f.nonce + '|dp|0', 'Show full list']]), '[task] type doer');
+      return true;
+    }
     if (what === 'dp') { await sendDoerList(db, from, f, users, Math.max(0, Number(arg) || 0)); return true; }
     if (what === 'd') {
       const u = users.find((x) => String(x.id) === arg); if (!u) { await sendDoerList(db, from, f, users, 0, 'That person is not found. Pick again.'); return true; }
       await flowPut(db, me, { ...f, step: 'del_date', doer_id: u.id });
-      await waSend(db, from, buttons('Plan date for ' + u.name + '?\n📝 ' + f.title, [['wd|' + f.nonce + '|dd|today', 'Today'], ['wd|' + f.nonce + '|dd|get', 'Get the date']]), '[task] plan date');
+      await askPlanDate(db, from, f, u);
       return true;
     }
     if (what === 'dd') { await flowEnd(db, me); await saMakeDelegation(db, from, sa, users, { ...f }, arg === 'get' ? 'get' : 'today'); return true; }
@@ -343,17 +377,15 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
     if (!ymd && q.length <= 20) { await waSend(db, from, text('Could not read that date. Type it like 31-12 or 5 Jan (or "cancel").'), '[task] bad date'); return true; }
     if (ymd) { await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {}); await flowEnd(db, me); await saMakeTodo(db, from, sa, f, ymd); return true; }
   }
-  if (f && f.step === 'doer' && q.split(/\s+/).length <= 3) {
-    const hit = doerMatch(users, q);
-    if (hit.length) {
-      await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
-      if (hit.length === 1) {
-        await flowPut(db, me, { ...f, step: 'del_date', doer_id: hit[0].id });
-        await waSend(db, from, buttons('Plan date for ' + hit[0].name + '?\n📝 ' + f.title, [['wd|' + f.nonce + '|dd|today', 'Today'], ['wd|' + f.nonce + '|dd|get', 'Get the date']]), '[task] plan date');
-      } else await sendDoerList(db, from, { ...f, hint: q }, users, 0, 'More than one match for "' + q + '". Pick one:');
-      return true;
-    }
-    await sendDoerList(db, from, f, users, 0, 'Nobody named "' + q + '" in Nexus. Pick from the list:'); return true;
+  // a short reply while the doer is asked is a name; a longer one, or one starting with task:, is a new task
+  if (f && f.step === 'doer' && q.split(/\s+/).length <= 4 && !/^(task|todo|to-do|kaam)\s*[:\-]/i.test(q)) {
+    await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
+    let hit = doerMatch(users, q);
+    if (hit.length !== 1) { const ai = await doerAi(users, q); if (ai.length) hit = ai.length === 1 || !hit.length ? ai : hit.filter((u) => ai.includes(u)).concat(ai.filter((u) => !hit.includes(u))); }
+    if (hit.length === 1) { await flowPut(db, me, { ...f, step: 'del_date', doer_id: hit[0].id }); await askPlanDate(db, from, f, hit[0]); return true; }
+    if (hit.length > 1) { await sendDoerChoices(db, from, f, hit, 'Which "' + q + '"?\n📝 ' + f.title); return true; }
+    await waSend(db, from, buttons('Nobody like "' + q + '" in Nexus. Type the name again, or see the list.', [['wd|' + f.nonce + '|dp|0', 'Show full list']]), '[task] doer not found');
+    return true;
   }
   // a new message: is it a task?
   const c = await saIsTask(q);

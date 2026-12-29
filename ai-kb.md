@@ -1672,7 +1672,7 @@ Keywords: whatsapp task, delegate on whatsapp, to-do whatsapp, get the date, pla
 - Only a Super Admin, from the mobile number saved on their Nexus login, to the company WhatsApp number.
 - A message that reads like a task gets three buttons: **Delegate**, **Add to To-do**, **Not a task**. A question or chat is not a task: Ask Nexus answers it. Writing `task:` in front always makes it a task.
 - **Add to To-do**: pick Today / Tomorrow / Other date (type it like 31-12 or 5 Jan). It goes to the Super Admin's own To-do list at 6:00 PM that day.
-- **Delegate**: pick the doer from the list (or type a name), then the plan date: **Today**, or **Get the date**.
+- **Delegate**: type the doer's name (any spelling; "Show full list" is there too). One clear match is taken at once; a close or unclear name is matched by AI; when more than one person fits, their names come as buttons. Then the plan date: **Today**, **Get the date**, or **Change doer**.
 - **Get the date**: the delegation waits (EA › Delegation shows it under "Waiting for the plan date") and Jyoti gets a task "Get the plan date from <doer> for: <task>". When she marks it done she must enter the date; the delegation then gets that plan date and goes to the doer.
 - Type `cancel` to drop a half-done choice. A choice left for an hour expires.
 - EA › Delegation lists only delegations people gave (EA, MOM, CEO decision, WhatsApp). Nexus's own tasks (material inwarding, packaging PPT) are not delegations; they stay in My Tasks.
