@@ -81,19 +81,30 @@ function clDueOn(t, d, hol) {
     default: return false;
   }
 }
-// task dates between from and to (YYYY-MM-DD). Daily types drop skipped days; others move back to the previous working day.
+// task dates between from and to (YYYY-MM-DD). Daily types drop skipped days and days the doer was absent; others move back
+// to the previous working day, and forward to the next working day the doer is present when the doer was absent on it.
 function clDates(t, from, to) {
   const r = clRule(t);
   if (r.type === 'Delegation') { const d = r.start; return d && d >= from && d <= to ? [d] : []; }
   const hol = clHolidays(); const skip = d => (r.skip_sun !== false && d.getDay() === 0) || (r.skip_hol && hol.has(clYmd(d)));
   const daily = CL_DAILY.includes(r.frequency); const out = new Set();
-  let d = clDate(from); const end = clDate(to); if (!d || !end) return [];
+  // weekly / monthly etc. can move forward past an absent day, so start a little earlier to catch those
+  let d = clDate(daily ? from : ymdOf(new Date(clDate(from).getTime() - 15 * CL_DAY))); const end = clDate(to); if (!d || !end) return [];
   if (r.start && clDate(r.start) > d) d = clDate(r.start);
-  for (let g = 0; d <= end && g < 800; d = new Date(d.getTime() + CL_DAY), g++) {
+  const today = todayYmd();
+  for (let g = 0; d <= end && g < 820; d = new Date(d.getTime() + CL_DAY), g++) {
     if (!clDueOn(r, d, hol)) continue;
     if (daily) { if (!skip(d)) out.add(clYmd(d)); continue; }
     let a = new Date(d); for (let k = 0; skip(a) && k < 15; k++) a = new Date(a.getTime() - CL_DAY);
-    const y = clYmd(a); if (y >= from) out.add(y);
+    let y = clYmd(a);
+    // the doer was absent (no punch in Payroll attendance) on that day and it was not done: the task moves to the
+    // next working day the doer is there (Sunday / holiday skipped; a day still to come counts as present)
+    if (!clDoneOf(t, y) && clAbsent(t.doer, y)) {
+      let b = new Date(a);
+      for (let k = 0; k < 20; k++) { b = new Date(b.getTime() + CL_DAY); const by = clYmd(b); if (skip(b)) continue; if (clDoneOf(t, by) || by > today || !clAbsent(t.doer, by)) break; }
+      y = clYmd(b);
+    }
+    if (y >= from && y <= to) out.add(y);
   }
   // a daily task is not due on a day its doer was absent (no punch in Payroll attendance), unless it was done anyway
   const list = Array.from(out).sort();

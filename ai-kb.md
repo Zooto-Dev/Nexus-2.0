@@ -442,7 +442,8 @@ Problems & fixes:
 - "Can't tick tomorrow's / future checklist task" -> same-day lock: a recurring item has no Done button until its own day (status Upcoming). Delegations, one-time tasks and auto tasks can be done early -> do it on its day.
 - "Only X can mark this done" -> only the doer or a tracker editor can tick it -> log in as the doer.
 - "My daily task for a day I was on leave disappeared" -> daily-type tasks are hidden on days the doer has no punch in Payroll attendance, unless they were done anyway. Today is not judged until after 12:00 noon, and the user needs an employee code -> no action needed; if a day is wrongly hidden, check the attendance punch.
-- "I was absent but my daily tasks still show" -> the user has no employee code in Users & Access (Manage Users), so attendance cannot be matched -> the Super Admin fills the employee code (as in Payroll).
+- "My weekly / monthly task moved to another day" -> when the doer has no punch in Payroll attendance on its day and it was not done, it moves to the next working day the doer is present (Sundays and holidays skipped). A day still to come counts as present, so it lands on the next working day.
+- "I was absent but my daily tasks still show" -> the user has no employee code in Users & Access (Manage Users), so attendance cannot be matched -> the Super Admin fills the employee code (Users > Edit > Employee code, same as in Payroll).
 - "Could not do still counts" -> it stays "Not done" until Admin or MIS accepts the reason -> ask them to use "Accept reason".
 - "Checklist menu not visible" -> the menu item is for the Super Admin only -> use My Tasks.
 - "No date comes out of this frequency" -> the frequency, start and end give no date -> fix the schedule or the dates.
