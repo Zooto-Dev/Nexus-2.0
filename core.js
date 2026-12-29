@@ -886,6 +886,7 @@ const FMS_RULES = [
     check: o => { const d = dispatchedQty(o); return d.total > 0 && d.pending <= 0 ? Store.all('dispatches').filter(x => x.order_id === o.id && !x.cancelled).map(x => x.at || x.date).sort().pop() : null; } }
 ];
 let FMS_AUTO_T = 0;
+const FMS_HEAL_SEEN = new Set();   // each correction is written to the audit once per session
 // when the order (its job card line) was punched
 function fmsOrderAt(o) { const ord = Store.get('orders', o.oid || o.id) || Store.all('orders').find(x => norm(x.no) === norm(o.order_no || o.no)) || o; const t = new Date(ord.created_at || ord.at || o.created_at || 0); return isNaN(t) ? new Date(0) : t; }
 // a BOM step closed by the system: the BOM's own time; but when the BOM was made before the order was even punched
@@ -924,7 +925,7 @@ function fmsAutoRun(force) {
         const want = now ? fmsRepeatAt(o, now) : null;
         if (want && a && new Date(want).getTime() !== new Date(a).getTime()) {
           o.actuals[def.id] = want; changed = true;
-          audit('fms.repeat', o.no, def.name + ': actual ' + fmtDT(a) + ' → ' + fmtDT(want) + (new Date(now) < fmsOrderAt(o) ? ' (repeat order: BOM made before the order — done when the order was punched)' : ' (BOM time)')); } }
+          const hk = o.no + '|' + def.id + '|' + want; if (!FMS_HEAL_SEEN.has(hk)) { FMS_HEAL_SEEN.add(hk); audit('fms.repeat', o.no, def.name + ': actual ' + fmtDT(a) + ' → ' + fmtDT(want) + (new Date(now) < fmsOrderAt(o) ? ' (repeat order: BOM made before the order — done when the order was punched)' : ' (BOM time)')); } } }
     });
     if (changed) { fmsPut(o); RES_CACHE.clear(); }
   });
@@ -1501,7 +1502,8 @@ function emailSyntaxError(e) { e = String(e || '').trim(); return !e || /^[^@\s,
 (function nxAutoUpdate() {
   const mine = parseInt(String(window.NX_BUILD || '').replace(/\D/g, ''), 10); if (!mine) return;
   let shown = false;
-  const busy = () => (typeof pendingWrites !== 'undefined' && pendingWrites > 0) || (typeof RETRY_Q !== 'undefined' && RETRY_Q.size > 0) ||
+  // a save stuck in the retry line does not hold the update back: an old build can keep failing to save forever
+  const busy = () => (typeof pendingWrites !== 'undefined' && pendingWrites > 0) ||
     !!document.querySelector('.dlg-back, #pcxDrawer') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.visibilityState === 'visible');
   async function check() {
     try {
