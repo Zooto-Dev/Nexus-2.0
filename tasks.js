@@ -173,16 +173,8 @@ function escRun(force) {
 }
 setInterval(() => { try { escRun(); } catch (e) { console.error(e); } }, 5 * 60000);
 
-ACTIONS['esc-date'] = el => {
-  const e = Store.get('escalations', el.dataset.id); if (!e || e.status !== 'Open' || e.level !== 1) return;
-  if (!escCanAct(e, 1)) { flash('Only the doer, Level 1 or Level 2 owner can give a new date.', 'err'); return; }
-  if (e.commit_at) { flash('A new date was already given once.', 'err'); return; }
-  formDialog(e.no + ' · New date', [{ k: 'd', l: 'New date & time', type: 'datetime-local', req: true }, { k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Save', v => {
-    const d = new Date(v.d); if (isNaN(d) || d <= new Date()) return 'Pick a future date and time.';
-    e.commit_at = d.toISOString(); e.commit_by = ME.name; e.commit_why = v.why; escLog(e, 'New date ' + fmtDT(d) + ' — ' + v.why);
-    Store.put('escalations', e); audit('escalation.new_date', e.no, fmtDT(d) + ' — ' + v.why); route();
-  });
-};
+// a new date on a ticket is no longer given (Dec 2026): the PC resolves or escalates
+ACTIONS['esc-date'] = () => flash('New date is no longer used — the PC resolves or escalates the ticket.', 'err');
 ACTIONS['esc-resolve'] = el => {
   const e = Store.get('escalations', el.dataset.id); if (!e || e.status !== 'Open') return;
   if (!escCanResolve(e)) { flash(e.level === 1 ? esc(e.l1 || 'The Level 1 owner') + ' or the Super Admin resolves a first escalation.' : 'Level 2 (Super Admin) resolves this.', 'err'); return; }
@@ -217,7 +209,6 @@ function escActs(e, t) {
   let a = '';
   if (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer)) a += '<button class="btn sm" data-act="esc-remark" data-id="' + esc(e.id) + '">Remark</button> ';
   if (escMayUp() && t && !t.done) a += t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(e.key) + '">Release hold</button> ' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(e.key) + '">Hold</button> ';
-  if (e.level === 1 && !e.commit_at && (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer))) a += '<button class="btn sm" data-act="esc-date" data-id="' + esc(e.id) + '">New date</button> ';
   if (escMayUp() && e.level === 1) a += escCanUp(e) ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : '<button class="btn sm" disabled title="Can be escalated from ' + esc(escUpFrom(e)) + '">Escalate</button> ';
   if (e.level === 1 && e.pc_resolved_at) a += '<span class="pcx-b pcx-c-green" title="' + esc((e.pc_resolved_by || '') + ' · ' + fmtDT(e.pc_resolved_at) + ' · ' + (e.resolution || '')) + '">Resolved · waiting for done</span>';
   else if (escCanResolve(e)) a += '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button>';
@@ -573,7 +564,7 @@ ACTIONS['pcx-rules'] = () => {
   formDialog('PC Desk rules', [{ k: 'r', type: 'html', value: box('blue', '1. Planned', 'When the task should be done. It comes by itself from the FMS, Checklist or Task Setup TAT.') +
     box('amber', '2. Delay', 'Working time after Planned. Holidays, Sundays and after-office hours do not count. Time the task was on hold is taken off the delay.') +
     box('orange', '3. Ticket', 'An open task more than ' + fmtDelay(escCfg().after) + ' late (not on hold) gets a ticket (ESC-…) by itself. Very old misses get none (checklist older than 7 days, others older than 30 days). The ticket closes by itself when the task is done.') +
-    box('red', '4. Resolve / Escalate', 'The PC resolves a ticket within ' + escDays() + ' working days (Resolve = sorted out with the doer; the ticket still closes only when the task is done). If the task is still not done after ' + escDays() + ' working days, the PC escalates it to Level 2 (Super Admin) within 1 more working day. Both are the PC\'s own tasks and count in her score. The doer can give one new date with a reason.') +
+    box('red', '4. Resolve / Escalate', 'The PC resolves a ticket within ' + escDays() + ' working days (Resolve = sorted out with the doer; the ticket still closes only when the task is done). If the task is still not done after ' + escDays() + ' working days, the PC escalates it to Level 2 (Super Admin) within 1 more working day. Both are the PC\'s own tasks and count in her score.') +
     box('dark', '5. Hold', 'Hold a task that is stopped for a real reason; the hold time is not delay. Holding an order holds all its tasks.') }], 'Close', () => '');
 };
 // task drawer
