@@ -889,10 +889,11 @@ let FMS_AUTO_T = 0;
 // when the order (its job card line) was punched
 function fmsOrderAt(o) { const ord = Store.get('orders', o.oid || o.id) || Store.all('orders').find(x => norm(x.no) === norm(o.order_no || o.no)) || o; const t = new Date(ord.created_at || ord.at || o.created_at || 0); return isNaN(t) ? new Date(0) : t; }
 // a BOM step closed by the system: the BOM's own time; but when the BOM was made before the order was even punched
-// (a repeat order), the step is done at its own plan, so plan = actual and the next steps are planned from the order
-function fmsRepeatAt(o, at, planned) {
-  if (!at || !planned) return at;
-  if (new Date(at) < fmsOrderAt(o) && new Date(at) < new Date(planned)) return new Date(planned).toISOString();
+// (a repeat order), the step is done at the time the order was punched — the next steps are planned from the order
+function fmsRepeatAt(o, at) {
+  if (!at) return at;
+  const t = fmsOrderAt(o);
+  if (t.getTime() > 0 && new Date(at) < t) return t.toISOString();
   return at;
 }
 function fmsAutoRun(force) {
@@ -907,7 +908,7 @@ function fmsAutoRun(force) {
       let at = rule.check(o, def.status.field);
       // a repeat order: the BOM was made (or approved) before this step was even due, so the step is done at its own
       // planned time — plan = actual — and the next steps are planned from there, never from the old BOM date
-      if (at) at = fmsRepeatAt(o, at, s.planned);
+      if (at) at = fmsRepeatAt(o, at);
       if (at) { o.actuals = o.actuals || {}; o.actuals[def.id] = at; o.done_by = o.done_by || {}; o.done_by[def.id] = 'System'; changed = true; }
     });
     // self-heal: a BOM step the system closed although this line's own colour has no such BOM (an older build closed it
@@ -918,12 +919,12 @@ function fmsAutoRun(force) {
       const rule = FMS_RULES.find(x => x.id === def.status.rule);
       if (!rule.check(o, def.status.field)) { delete o.actuals[def.id]; delete o.done_by[def.id]; changed = true; audit('fms.reopen', o.no, def.name + ' reopened — no BOM of this colour (' + ((o.line || {}).colour || '') + ')'); }
       // self-heal: a BOM step closed by the system always carries what the rule gives now — the BOM's own time, or for a
-      // repeat order (BOM made before the order was punched) the step's plan (plan = actual)
+      // repeat order (BOM made before the order was punched) the time the order was punched
       else { const st = r.steps[def.id]; const a = o.actuals[def.id]; const now = rule.check(o, def.status.field);
-        const want = now ? fmsRepeatAt(o, now, st && st.planned) : null;
+        const want = now ? fmsRepeatAt(o, now) : null;
         if (want && a && new Date(want).getTime() !== new Date(a).getTime()) {
           o.actuals[def.id] = want; changed = true;
-          audit('fms.repeat', o.no, def.name + ': actual ' + fmtDT(a) + ' → ' + fmtDT(want) + (new Date(now) < fmsOrderAt(o) ? ' (repeat order: BOM made before the order — plan = actual)' : ' (BOM time)')); } }
+          audit('fms.repeat', o.no, def.name + ': actual ' + fmtDT(a) + ' → ' + fmtDT(want) + (new Date(now) < fmsOrderAt(o) ? ' (repeat order: BOM made before the order — done when the order was punched)' : ' (BOM time)')); } }
     });
     if (changed) { fmsPut(o); RES_CACHE.clear(); }
   });
