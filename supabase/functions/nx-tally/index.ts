@@ -66,6 +66,9 @@ Deno.serve(async (req) => {
     await db.from('nx_docs').upsert({ collection: 'tally_helper', id: 'main', data: { id: 'main', last_seen: now(), ...info }, updated_at: now() });
 
     if (b.action === 'poll') {
+      // switched off in Nexus (Accounts › Tally Sync): the helper gets nothing to send
+      const { data: sRow } = await db.from('nx_docs').select('data').eq('collection', 'settings').eq('id', 'main').maybeSingle();
+      if (!((sRow?.data as Doc)?.tally?.helper)) return out({ ok: true, jobs: [], off: true });
       const { data } = await db.from('nx_docs').select('id, data').eq('collection', 'tally_jobs').in('data->>status', ['queued', 'sent']).order('updated_at').limit(10);
       // only "create" imports go to Tally: nothing that deletes, alters or cancels, and only Import Data requests
       const safeXml = (x: string) => !x || (/<TALLYREQUEST>Import Data<\/TALLYREQUEST>/.test(x) && !/ACTION="(Delete|Alter|Cancel|Remove)"/i.test(x) && !/<TALLYREQUEST>(?!Import Data)/.test(x));

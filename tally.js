@@ -18,8 +18,8 @@ const tallyHelperUp = () => { const t = tallyHelperSeen(); return !!t && Date.no
 function tallyJobChip(kind, rec) {
   const j = Store.all('tally_jobs').filter(x => x.kind === kind && x.ref_id === rec.id).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0];
   const pdf = '';
-  if (!j) return pdf;
-  const st = j.status === 'queued' ? '<span class="pend-txt">Waiting for the helper</span>' : j.status === 'error' ? '<span class="late-txt" title="' + esc(j.error || '') + '">Tally error: ' + esc(String(j.error || '').slice(0, 80)) + '</span> <a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '';
+  if (!j || j.status === 'cancelled') return pdf;
+  const st = j.status === 'queued' && !tallyHelperOn() ? '<span class="small muted">Helper is off — not sent</span>' : j.status === 'queued' ? '<span class="pend-txt">Waiting for the helper</span>' : j.status === 'error' ? '<span class="late-txt" title="' + esc(j.error || '') + '">Tally error: ' + esc(String(j.error || '').slice(0, 80)) + '</span> <a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '';
   return (st ? '<div>' + st + '</div>' : '') + pdf;
 }
 ACTIONS['tl-pdf'] = async el => { if (!SB) return; const { data, error } = await SB.storage.from('tally-docs').createSignedUrl(el.dataset.p, 300); if (error) return flash('Could not open: ' + esc(error.message), 'err'); nxView(data.signedUrl); };
@@ -28,7 +28,7 @@ ACTIONS['tl-retry'] = el => { const j = Store.get('tally_jobs', el.dataset.id); 
 function tallyHelperPanel() {
   const on = tallyHelperOn(), up = tallyHelperUp(), seen = tallyHelperSeen(), h = Store.get('tally_helper', 'main') || {};
   const jobs = Store.all('tally_jobs').sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 15);
-  const st = j => j.status === 'queued' ? '<span class="pend-txt">Waiting</span>' : j.status === 'done' ? '<span class="ok-txt">Done</span>' : '<span class="late-txt">Error</span>';
+  const st = j => j.status === 'queued' ? '<span class="pend-txt">Waiting</span>' : j.status === 'done' ? '<span class="ok-txt">Done</span>' : j.status === 'cancelled' ? '<span class="muted">Taken out</span>' : '<span class="late-txt">Error</span>';
   const K = { si: 'Sales invoice', dn: 'Debit note', pb: 'Purchase bill', grn: 'GRN' };
   return '<div class="panel" style="margin:0 0 12px"><div class="row" style="align-items:center;gap:10px"><b>Tally Helper</b>' +
     (seen ? (up ? '<span class="cf-chip cf-green">Online</span>' : '<span class="cf-chip cf-red">Offline</span>') + '<span class="small muted">last seen ' + fmtDT(seen) + (h.host ? ' · ' + esc(h.host) : '') + (h.tally ? ' · ' + esc(h.tally) : '') + '</span>' : '<span class="small muted">not set up yet</span>') +
@@ -41,7 +41,11 @@ function tallyHelperPanel() {
 document.addEventListener('change', e => {
   if (e.target.id !== 'tlHelper' || !isSuperAdmin()) return;
   const s = settings(); s.tally = Object.assign({}, s.tally || {}, { helper: e.target.checked }); Store.setSettings(s);
-  audit('tally.settings', 'Tally Helper', 'send through the helper: ' + (e.target.checked ? 'ON' : 'OFF')); route();
+  let n = 0;
+  if (!e.target.checked) Store.all('tally_jobs').filter(j => j.status === 'queued').forEach(j => { j.status = 'cancelled'; j.error = 'Helper switched off before it was sent'; Store.put('tally_jobs', j); n++; });
+  audit('tally.settings', 'Tally Helper', 'send through the helper: ' + (e.target.checked ? 'ON' : 'OFF') + (n ? ' · ' + n + ' waiting entr' + (n > 1 ? 'ies' : 'y') + ' taken out of its line' : ''));
+  if (n) flash(n + ' entr' + (n > 1 ? 'ies were' : 'y was') + ' waiting for the helper — taken out of its line. Send them to Tally again when you want.');
+  route();
 });
 // the key is made on the server and shown once, here, in the Super Admin's browser (never stored readable anywhere)
 ACTIONS['tl-hkey'] = async () => {
