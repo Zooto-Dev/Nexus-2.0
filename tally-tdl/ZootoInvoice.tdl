@@ -3,7 +3,7 @@
 ;; Only for the voucher types "Nexus Sales" and "Nexus Debit Note". Every other voucher prints as before.
 ;; Layout only: no export, no file, no function with actions. Remove the file from F1 > TDLs & Add-Ons
 ;; and Tally prints as it did before.
-;; Version 3 - 29-Dec-2026
+;; Version 4 - 29-Dec-2026
 ;; =====================================================================================================
 
 [#Report: Printed Invoice]
@@ -27,8 +27,6 @@
 	Space Bottom	: 0.7 cms
 	Space Left	: 0.7 cms
 	Space Right	: 0.7 cms
-	Height		: 29.7 cms
-	Width		: 21 cms
 	Parts		: NxZHead, NxZParties, NxZColHead, NxZItems, NxZLedgers
 	Bottom Parts	: NxZTotal, NxZWords, NxZFoot, NxZGen
 	Background	: White
@@ -174,19 +172,54 @@
 	Border		: Thin Left Right Bottom
 
 [Line: NxZColHeadL]
-	Fields		: NxZcSl, NxZcDesc, NxZcHsn, NxZcQty, NxZcRate, NxZcPer, NxZcAmt
-	Local		: Field : NxZcSl   : Set as : "SL"
-	Local		: Field : NxZcDesc : Set as : "DESCRIPTION OF GOODS"
-	Local		: Field : NxZcHsn  : Set as : "HSN"
-	Local		: Field : NxZcQty  : Set as : "QTY"
-	Local		: Field : NxZcRate : Set as : "RATE"
-	Local		: Field : NxZcPer  : Set as : "PER"
-	Local		: Field : NxZcAmt  : Set as : "AMOUNT"
-	Local		: Field : Default  : Style  : Normal Bold
-	Local		: Field : Default  : Color  : White
-	Local		: Field : Default  : Background : Black
-	Local		: Field : Default  : Type   : String
-	Local		: Field : Default  : Align  : Centre
+	Fields		: NxZhSl, NxZhDesc, NxZhHsn, NxZhQty, NxZhRate, NxZhPer, NxZhAmt
+	Background	: Black
+
+[Field: NxZhSl]
+	Use		: NxZcSl
+	Set as		: "SL"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
+	Align		: Centre
+[Field: NxZhDesc]
+	Use		: NxZcDesc
+	Set as		: "DESCRIPTION OF GOODS"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
+[Field: NxZhHsn]
+	Use		: NxZcHsn
+	Set as		: "HSN"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
+	Align		: Centre
+[Field: NxZhQty]
+	Use		: NxZcQty
+	Set as		: "QTY"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
+[Field: NxZhRate]
+	Use		: NxZcRate
+	Set as		: "RATE"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
+[Field: NxZhPer]
+	Use		: NxZcPer
+	Set as		: "PER"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
+	Align		: Centre
+[Field: NxZhAmt]
+	Use		: NxZcAmt
+	Set as		: "AMOUNT"
+	Style		: Normal Bold
+	Color		: White
+	Background	: Black
 
 [Field: NxZcSl]
 	Use		: Name Field
@@ -229,7 +262,6 @@
 [Part: NxZItems]
 	Line		: NxZItemL
 	Repeat		: NxZItemL : Inventory Entries
-	Scroll		: Vertical
 	Border		: Thin Left Right
 
 [Line: NxZItemL]
@@ -239,9 +271,9 @@
 	Local		: Field : NxZcDesc : Style  : Normal Bold
 	Local		: Field : NxZcHsn  : Set as : $HSNCode:StockItem:$StockItemName
 	Local		: Field : NxZcQty  : Set as : $$String:$BilledQty
-	Local		: Field : NxZcRate : Set as : $$String:$Rate
+	Local		: Field : NxZcRate : Set as : $$String:$$Number:$Rate
 	Local		: Field : NxZcPer  : Set as : $BaseUnits:StockItem:$StockItemName
-	Local		: Field : NxZcAmt  : Set as : $$String:($$Abs:$Amount)
+	Local		: Field : NxZcAmt  : Set as : $$String:$$Abs:$Amount
 	Border		: Thin Bottom
 
 [Part: NxZLedgers]
@@ -260,7 +292,7 @@
 	Local		: Field : NxZcQty  : Set as : ""
 	Local		: Field : NxZcRate : Set as : ""
 	Local		: Field : NxZcPer  : Set as : ""
-	Local		: Field : NxZcAmt  : Set as : $$String:($$Abs:$Amount)
+	Local		: Field : NxZcAmt  : Set as : $$String:$$Abs:$Amount
 
 ;; ---------------- pinned to the bottom of the page: total, amount in words, declaration, signatures ----------------
 [Part: NxZTotal]
@@ -286,7 +318,7 @@
 	Fields		: NxZWordsF, NxZEoe
 [Field: NxZWordsF]
 	Use		: Name Field
-	Set as		: "Amount (in words): INR " + $$InWords:@@NxZGrand + " Only"
+	Set as		: "Amount (in words): " + $$InWords:@@NxZGrand + " Only"
 	Style		: Normal Bold
 	Full Width	: Yes
 	Set Always	: Yes
