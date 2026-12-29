@@ -1657,12 +1657,12 @@ How to:
 3. "Make debit notes" makes them for completed GRNs that have none.
 Keywords: debit note, short, reject, excess, RTV, vendor deduction
 
-## Accounts > Tally Sync > Tally Helper
-Menu: Accounts › Tally Sync (panel "Tally Helper")
-Who: Super Admin sets it up; Accounts uses it.
-Purpose: A small program on the Tally computer sends Nexus entries to Tally from any computer and reports Tally's answer.
+## Accounts > Tally Sync > HSN in Tally
+Menu: Accounts › Tally Sync, Purchase Bills, Sales Invoices (Send to Tally on the Tally computer)
+Who: Accounts on the Tally computer ("This is the Tally PC" ticked).
+Purpose: Stock items go to Tally with their HSN code, so it need not be typed in Tally.
 How to:
-1. Super Admin: Make helper key (shown once), download Helper and Setup, put both in one folder on the Tally PC, right-click Setup.ps1 › Run with PowerShell, paste the key.
-2. Tick "Send through the helper". Then "Send to Tally" anywhere puts the entry in the helper line; status shows Waiting → In Tally → Done (or the Tally error with Retry).
-Effects: the helper only sends new entries (never delete / alter); it talks only outward; the key is stored in Nexus only as a fingerprint.
-Keywords: tally helper, send to tally from any computer, helper offline
+1. Keep the HSN on the item master (purchase items) or Masters › Articles (sales).
+2. Send to Tally: a new stock item is created with its HSN; an item already in Tally without an HSN (as Nexus knows it) gets only the HSN added; an item that already has one is not touched.
+Effects: Nexus remembers which items went with an HSN (Tally Sync › masters). There is no Tally Helper any more; entries go from the browser on the Tally computer straight to Tally.
+Keywords: hsn tally, hsn missing in tally, tally helper removed

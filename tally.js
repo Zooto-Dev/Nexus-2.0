@@ -2,71 +2,34 @@
    A final GRN becomes a Purchase voucher (item invoice) in TallyPrime. The browser on the computer that runs
    Tally posts the XML straight to Tally's own server (http://localhost:9000) — nothing is installed. Tally does
    not let a web page read its answer (CORS), so Nexus records "Sent"; the voucher carries a fixed REMOTEID
-   (nexus-grn-<id>) so it can be matched. Masters (unit, stock item, vendor ledger, purchase and GST ledgers)
-   are sent first with ACTION="Create": an existing master is never altered. A file download is the fallback
+   (nexus-grn-<id>) so it can be matched. Masters (unit, stock item with its HSN, vendor ledger, purchase and GST ledgers)
+   are sent first with ACTION="Create"; the only change to an existing master is adding a missing HSN to a stock item. A file download is the fallback
    (Tally: Import › Masters, then Import › Transactions). */
 'use strict';
 const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase_local: 'PURCHASE LOCAL', purchase_central: 'PURCHASE CENTRAL', cgst: 'CGST INPUT', sgst: 'SGST INPUT', igst: 'IGST INPUT', party_group: 'Sundry Creditors', freight: 'Freight Inward', round: 'Round Off' };
 const tallyCfg = () => Object.assign({}, TALLY_DEF, settings().tally || {});
-/* Tally Helper (a small program on the Tally computer, see tally-helper/): when it is on, "Send to Tally" from ANY
-   computer puts the voucher in a job line (tally_jobs); the helper sends it to Tally, reports Tally's answer and brings
-   Tally's own PDF back. Without it, the browser on the Tally computer posts straight to Tally as before. */
-const tallyHelperOn = () => !!tallyCfg().helper;
-const tallyHelperSeen = () => { const h = Store.get('tally_helper', 'main'); return h && h.last_seen ? h.last_seen : ''; };
-const tallyHelperUp = () => { const t = tallyHelperSeen(); return !!t && Date.now() - new Date(t).getTime() < 5 * 60000; };
-// the record's helper job, and Tally's own PDF when it is back
-function tallyJobChip(kind, rec) {
-  const j = Store.all('tally_jobs').filter(x => x.kind === kind && x.ref_id === rec.id).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0];
-  const pdf = '';
-  if (!j || j.status === 'cancelled') return pdf;
-  const st = j.status === 'queued' && !tallyHelperOn() ? '<span class="small muted">Helper is off — not sent</span>' : j.status === 'queued' ? '<span class="pend-txt">Waiting for the helper</span>' : j.status === 'error' ? '<span class="late-txt" title="' + esc(j.error || '') + '">Tally error: ' + esc(String(j.error || '').slice(0, 80)) + '</span> <a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '';
-  return (st ? '<div>' + st + '</div>' : '') + pdf;
+// a stock item for Tally: new -> Create with its HSN; already in Tally but Nexus knows no HSN for it -> Alter that adds
+// only the HSN (nothing else on the item changes); already in Tally with an HSN -> nothing is sent
+function tStockItemXml(name, unit, hsn) {
+  hsn = String(hsn || '').replace(/\s+/g, '');
+  const k = (tMast().items || []).find(y => tKey(y.n) === tKey(name));
+  if (k && (k.h || !hsn)) return '';
+  const hs = hsn ? '<GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>' +
+    '<GSTDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(hsn) + '</HSNCODE><TAXABILITY>Taxable</TAXABILITY><SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS></GSTDETAILS.LIST>' +
+    '<HSNDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(hsn) + '</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>' : '';
+  return '<TALLYMESSAGE xmlns:UDF="TallyUDF"><STOCKITEM NAME="' + tx(name) + '" ACTION="' + (k ? 'Alter' : 'Create') + '"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST>' +
+    (k ? '' : '<BASEUNITS>' + tx(unit) + '</BASEUNITS>') + hs + '</STOCKITEM></TALLYMESSAGE>';
 }
-ACTIONS['tl-pdf'] = async el => { if (!SB) return; const { data, error } = await SB.storage.from('tally-docs').createSignedUrl(el.dataset.p, 300); if (error) return flash('Could not open: ' + esc(error.message), 'err'); nxView(data.signedUrl); };
-ACTIONS['tl-retry'] = el => { const j = Store.get('tally_jobs', el.dataset.id); if (!j || !tCanEdit()) return; j.status = 'queued'; j.error = ''; Store.put('tally_jobs', j); audit('tally.retry', j.ref_no, 'sent again through the helper'); route(); };
-// Tally Sync › the helper: is it running, the switch, the key, the files, and its job line
-function tallyHelperPanel() {
-  const on = tallyHelperOn(), up = tallyHelperUp(), seen = tallyHelperSeen(), h = Store.get('tally_helper', 'main') || {};
-  const jobs = Store.all('tally_jobs').sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 15);
-  const st = j => j.status === 'queued' ? '<span class="pend-txt">Waiting</span>' : j.status === 'done' ? '<span class="ok-txt">Done</span>' : j.status === 'cancelled' ? '<span class="muted">Taken out</span>' : '<span class="late-txt">Error</span>';
-  const K = { si: 'Sales invoice', dn: 'Debit note', pb: 'Purchase bill', grn: 'GRN' };
-  return '<div class="panel" style="margin:0 0 12px"><div class="row" style="align-items:center;gap:10px"><b>Tally Helper</b>' +
-    (seen ? (up ? '<span class="cf-chip cf-green">Online</span>' : '<span class="cf-chip cf-red">Offline</span>') + '<span class="small muted">last seen ' + fmtDT(seen) + (h.host ? ' · ' + esc(h.host) : '') + (h.tally ? ' · ' + esc(h.tally) : '') + '</span>' : '<span class="small muted">not set up yet</span>') +
-    '<span class="grow"></span>' +
-    (isSuperAdmin() ? '<label class="chip"><input type="checkbox" id="tlHelper"' + (on ? ' checked' : '') + '> Send through the helper</label><button class="btn sm" data-act="tl-hkey">🔑 Make helper key</button>' : '') +
-    '<a class="btn sm" href="tally-helper/NexusTallyHelper.ps1" download>⬇ Helper</a><a class="btn sm" href="tally-helper/Setup.ps1" download>⬇ Setup</a><a class="btn sm" href="tally-helper/Install.cmd" download>⬇ Install</a></div>' +
-    '<div class="small muted" style="margin-top:4px">' + (on ? 'On: "Send to Tally" works from any computer — the helper on the Tally PC sends it and reports Tally\'s answer.' : 'Off: only the browser on the Tally computer sends to Tally.') + '</div>' +
-    (jobs.length ? '<div class="tbl-wrap" style="margin-top:8px"><table class="nopage"><tr><th>When</th><th>What</th><th>No.</th><th>Status</th><th>Tally / mail</th><th></th></tr>' + jobs.map(j => '<tr><td class="nowrap">' + fmtDT(j.at) + '</td><td>' + esc(K[j.kind] || j.kind) + '</td><td><b>' + esc(j.ref_no || '') + '</b></td><td>' + st(j) + '</td><td class="small">' + esc(j.error || j.mail_result || '') + (j.pdf ? ' <a data-act="tl-pdf" data-p="' + esc(j.pdf) + '">📄 PDF</a>' : '') + '</td><td>' + (j.status === 'error' && tCanEdit() ? '<a data-act="tl-retry" data-id="' + esc(j.id) + '">Retry</a>' : '') + '</td></tr>').join('') + '</table></div>' : '') + '</div>';
+// remember the stock items (and their HSN) Nexus has sent, so they are not sent again
+function tallyRememberItems(list) {
+  try {
+    const m = Store.get('tally_masters', 'main') || { id: 'main', ledgers: [], items: [], units: [] }; let ch = false; m.items = m.items || [];
+    list.forEach(x => { if (!x || !x.name) return; const h = String(x.hsn || '').replace(/\s+/g, ''); const it = m.items.find(y => tKey(y.n) === tKey(x.name));
+      if (!it) { m.items.push({ n: x.name, u: x.unit || '', h, by_nexus: true }); ch = true; } else if (h && !it.h) { it.h = h; ch = true; } });
+    if (ch) Store.put('tally_masters', m);
+  } catch (e) { console.error(e); }
 }
-document.addEventListener('change', e => {
-  if (e.target.id !== 'tlHelper' || !isSuperAdmin()) return;
-  const s = settings(); s.tally = Object.assign({}, s.tally || {}, { helper: e.target.checked }); Store.setSettings(s);
-  let n = 0;
-  if (!e.target.checked) Store.all('tally_jobs').filter(j => j.status === 'queued').forEach(j => { j.status = 'cancelled'; j.error = 'Helper switched off before it was sent'; Store.put('tally_jobs', j); n++; });
-  audit('tally.settings', 'Tally Helper', 'send through the helper: ' + (e.target.checked ? 'ON' : 'OFF') + (n ? ' · ' + n + ' waiting entr' + (n > 1 ? 'ies' : 'y') + ' taken out of its line' : ''));
-  if (n) flash(n + ' entr' + (n > 1 ? 'ies were' : 'y was') + ' waiting for the helper — taken out of its line. Send them to Tally again when you want.');
-  route();
-});
-// the key is made on the server and shown once, here, in the Super Admin's browser (never stored readable anywhere)
-ACTIONS['tl-hkey'] = async () => {
-  if (!isSuperAdmin() || !SB) return;
-  if (tallyHelperSeen() && !confirm('A new key stops the helper that is running now until it gets the new key. Make a new key?')) return;
-  const { data, error } = await SB.functions.invoke('nx-tally', { body: { action: 'newkey' } });
-  let msg = data && data.error; if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (x) { } }
-  if (msg) return flash('Key not made: ' + esc(msg), 'err');
-  const d = document.createElement('div'); d.className = 'dlg-back';
-  d.innerHTML = '<div class="dlg"><div class="dlg-h">Tally Helper key</div><div class="small">Copy it now and paste it in <b>Setup.ps1</b> on the Tally computer. It is shown only this once; Nexus keeps only a fingerprint of it. Do not send it on WhatsApp / mail.</div>' +
-    '<input id="hkVal" readonly style="width:100%;margin-top:8px;font-family:monospace" value="' + esc(data.key) + '"><div class="dlg-f"><span class="grow"></span><button class="btn" data-hk="copy">Copy</button><button class="btn primary" data-hk="x">Done</button></div></div>';
-  document.body.appendChild(d);
-  d.addEventListener('click', ev => { const a = ev.target.dataset.hk; if (a === 'copy') { const i = $('#hkVal', d); i.select(); try { navigator.clipboard.writeText(i.value); } catch (x) { document.execCommand('copy'); } flash('Key copied.'); } if (a === 'x') d.remove(); });
-};
-function tallyQueue(kind, refId, refNo, masters, vch, opts) {
-  const open = Store.all('tally_jobs').find(j => j.ref_id === refId && j.kind === kind && ['queued', 'sent'].includes(j.status));
-  if (open) return open;
-  const j = Store.put('tally_jobs', Object.assign({ id: uid(), kind, ref_id: refId, ref_no: refNo, masters, vch, status: 'queued', at: nowIso(), by: ME.name, want_pdf: false, mail: false }, opts || {}));
-  audit('tally.queue', refNo, kind + ' put in the Tally Helper line'); return j;
-}
-const tallyPc = v => { if (v === undefined && tallyHelperOn()) return true; try { if (v === undefined) return localStorage.getItem('nx_tally_pc') === '1'; localStorage.setItem('nx_tally_pc', v ? '1' : '0'); } catch (e) { } return false; };
+const tallyPc = v => { try { if (v === undefined) return localStorage.getItem('nx_tally_pc') === '1'; localStorage.setItem('nx_tally_pc', v ? '1' : '0'); } catch (e) { } return false; };
 const TL_UI = { st: 'pending', q: '' };
 // Tally reads the text as plain ANSI: · – — ₹ and other special letters become plain ones
 const tPlain = s => String(s).replace(/[\u00b7\u2022]/g, '-').replace(/[\u2013\u2014\u2212]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u20b9/g, 'Rs ').replace(/\u00d7/g, 'x').replace(/\u2192/g, '->').normalize('NFKD').replace(/[^\x00-\x7e]/g, '');
@@ -179,7 +142,7 @@ function tallyMastersXml(V) {
   const led = (name, parent, extra) => tallyHasLedger(name) ? '' : msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
   return tEnv('All Masters',
     units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
-    newItems.map(x => msg('<STOCKITEM NAME="' + tx(x.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(x.name) + '</NAME></NAME.LIST><BASEUNITS>' + tx(x.unit) + '</BASEUNITS></STOCKITEM>')).join('') +
+    Array.from(new Map(V.lines.map(x => [tKey(x.name), x])).values()).map(x => tStockItemXml(x.name, x.unit, x.hsn)).join('') +
     (V.partyNew ? led(V.v.name, c.party_group, tallyPartyXml(V)) : '') +
     led(c.purchase, 'Purchase Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +
@@ -198,7 +161,7 @@ async function tallyReadMasters(files) {
     const txt = (el, tag) => { const e = el.getElementsByTagName(tag)[0]; return e ? String(e.textContent || '').trim() : ''; };
     Array.from(doc.getElementsByTagName('LEDGER')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (!name) return; n++;
       const g = (txt(e, 'PARTYGSTIN') || txt(e, 'GSTIN')).toUpperCase(); led.set(tKey(name), { n: name, p: txt(e, 'PARENT'), g: /^[0-9]{2}[A-Z0-9]{13}$/.test(g) ? g : '' }); });
-    Array.from(doc.getElementsByTagName('STOCKITEM')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (!name) return; n++; items.set(tKey(name), { n: name, u: txt(e, 'BASEUNITS') }); });
+    Array.from(doc.getElementsByTagName('STOCKITEM')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (!name) return; n++; items.set(tKey(name), { n: name, u: txt(e, 'BASEUNITS'), h: txt(e, 'HSNCODE').replace(/\s+/g, '') }); });
     Array.from(doc.getElementsByTagName('UNIT')).forEach(e => { const name = (e.getAttribute('NAME') || txt(e, 'NAME')).trim(); if (name) units.add(name); });
   }
   if (!n) throw new Error('No ledgers or stock items found — export "All Masters" in XML from Tally');
@@ -253,14 +216,13 @@ function tallyRemember(V) {
   try {
     const m = Store.get('tally_masters', 'main') || { id: 'main', ledgers: [], items: [], units: [] }; let ch = false;
     if (V.partyNew && V.v && V.v.name && !(m.ledgers || []).some(x => tKey(x.n) === tKey(V.v.name) || (V.v.gstin && x.g === V.v.gstin))) { m.ledgers = (m.ledgers || []).concat([{ n: V.v.name, p: tallyCfg().party_group, g: V.v.gstin || '', by_nexus: true }]); ch = true; }
-    (V.lines || []).filter(x => x.itemNew && !(m.items || []).some(y => tKey(y.n) === tKey(x.name))).forEach(x => { m.items = (m.items || []).concat([{ n: x.name, u: x.unit, by_nexus: true }]); ch = true; });
     if (ch) Store.put('tally_masters', m);
+    tallyRememberItems(V.lines || []);
   } catch (e) { console.error(e); }
 }
 async function tallySend(groupKey, quiet) {
   const parts = tallyGroups().find(ps => (ps[0].group || ps[0].id) === groupKey); if (!parts) return 'GRN not found';
   const V = tallyVoucher(parts); if (V.why.length) return V.g0.no + ': ' + V.why.join(', ');
-  if (tallyHelperOn()) { tallyQueue('grn', V.parts[0].id, V.g0.no, tallyMastersXml(V), tallyVoucherXml(V)); try { tallyRemember(V); } catch (e) { } return ''; }
   try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { return V.g0.no + ': Tally not reachable at ' + tallyCfg().url + ' — is TallyPrime open on this computer with the server on (port 9000)?'; }
   const at = nowIso();
@@ -304,7 +266,6 @@ VIEWS.tally = {
     h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b>' + (c.company ? ' · company <b>' + esc(c.company) + '</b>' : ' · the company open in Tally') +
       ' · Haryana vendor: ' + esc(tLeds(false).purchase) + ' + ' + esc(tLeds(false).cgst) + ' / ' + esc(tLeds(false).sgst) + ' · other state: ' + esc(tLeds(true).purchase) + ' + ' + esc(tLeds(true).igst) + (c.edu ? ' · <span class="late-txt">Educational mode: voucher dated the 1st of the month</span>' : '') +
       ' · ' + tallyMastLine() + (typeof tallyAutoLine === 'function' ? '<br>' + tallyAutoLine() : '') + (pc ? '' : ' · <span class="late-txt">Sending works only on the computer that runs TallyPrime — tick "This computer has Tally" there.</span>') + '</div>';
-    h += tallyHelperPanel();
     h += '<div class="tbl-wrap"><table><tr><th>GRN No</th><th>GRN Date</th><th>Vendor</th><th>Invoice</th><th>Invoice Date</th><th>PO</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>Tally</th><th></th></tr>' +
       (G.length ? G.map(x => { const V = x.V; const k = x.g0.group || x.g0.id; const s = x.ps.find(g => g.tally_at);
         return '<tr><td><b>' + esc(x.g0.no) + '</b></td><td class="nowrap">' + fmtD(x.g0.date) + '</td><td>' + esc(x.g0.vendor) + '</td><td>' + esc(x.g0.invoice || '') + '</td><td class="nowrap">' + (x.g0.invoice_date ? fmtD(x.g0.invoice_date) : '') + '</td>' +

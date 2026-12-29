@@ -103,7 +103,6 @@ function dnVoucher(d) {
 }
 async function dnSendTally(d) {
   const X = dnVoucher(d);
-  if (tallyHelperOn()) { tallyQueue('dn', d.id, d.no, X.masters, X.vch, { vch_type: 'Nexus Debit Note', date: tallyCfg().edu ? String(d.date).slice(0, 8) + '01' : d.date }); try { tallyRemember(X.V); } catch (e) { } d.tally_queued_at = nowIso(); Store.put('debit_notes', d); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch); try { tallyRemember(X.V); } catch (e) { }
   d.tally_at = nowIso(); d.tally_by = ME.name; Store.put('debit_notes', d); audit('debitnote.tally', d.no, d.vendor + ' · ₹' + money(d.total));
 }
@@ -146,9 +145,9 @@ VIEWS.debitnotes = {
         '<td>' + esc(d.invoice || '') + '<div class="small muted">' + esc(d.grn_no || '') + '</div></td>' +
         '<td class="small">' + (d.lines || []).map(l => '<div><b>' + esc(DN_REASON[l.why] || l.why) + '</b> · ' + esc(l.material) + ' × ' + qtyFmt(l.qty) + ' @ ' + money(l.rate) + '</div>').join('') + '</td>' +
         '<td class="num">' + money(d.taxable) + '</td><td class="num">' + money(d.tax) + '<div class="small muted">' + (d.inter ? 'IGST' : 'C+S') + '</div></td><td class="num"><b>' + money(d.total) + '</b></td>' +
-        '<td class="small">' + tallyJobChip('dn', d) + (d.tally_at ? '<span class="ok-txt">In Tally</span>' : '<span class="pend-txt">Ready</span>') + (d.mailed_at ? '<div class="ok-txt">Mailed</div>' : '') + '</td>' +
+        '<td class="small">' + (d.tally_at ? '<span class="ok-txt">In Tally</span>' : '<span class="pend-txt">Ready</span>') + (d.mailed_at ? '<div class="ok-txt">Mailed</div>' : '') + '</td>' +
         '<td class="nowrap right">' +
-        (can('accounts', 'edit') && !d.tally_at && !d.tally_queued_at && tallyPc() ? '<button class="btn sm primary" data-act="dn-tally" data-id="' + esc(d.id) + '">Send to Tally</button>' : '') + '</td></tr>').join('')
+        (can('accounts', 'edit') && !d.tally_at && tallyPc() ? '<button class="btn sm primary" data-act="dn-tally" data-id="' + esc(d.id) + '">Send to Tally</button>' : '') + '</td></tr>').join('')
         : '<tr><td colspan="10" class="empty">No debit notes yet.</td></tr>') + '</table></div>' +
       (!tallyPc() ? '<div class="small muted" style="margin-top:6px">Send to Tally shows on the Tally computer (tick "This is the Tally PC" in Purchase Bills / Tally Sync).</div>' : '');
     setMain(h);

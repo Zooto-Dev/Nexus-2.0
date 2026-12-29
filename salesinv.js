@@ -93,7 +93,7 @@ function siVoucher(v) {
     (party.gstin ? '<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' + (party.state ? '<PLACEOFSUPPLY>' + tx(party.state) + '</PLACEOFSUPPLY>' : '') + '<GSTIN>' + tx(party.gstin) + '</GSTIN></LEDGSTREGDETAILS.LIST>' : '');
   const masters = tEnv('All Masters',
     ((tMast().units || []).some(u => tKey(u) === tKey('PRS')) ? '' : msg('<UNIT NAME="PRS" ACTION="Create"><NAME>PRS</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>0</DECIMALPLACES></UNIT>')) +
-    msg('<STOCKITEM NAME="' + tx(L.name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(L.name) + '</NAME></NAME.LIST><BASEUNITS>PRS</BASEUNITS>' + (L.hsn ? '<GSTDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(L.hsn) + '</HSNCODE></GSTDETAILS.LIST>' : '') + '</STOCKITEM>') +
+    (v.lines || []).map(l => tStockItemXml(l.name, 'PRS', l.hsn)).join('') +
     msg('<VOUCHERTYPE NAME="' + tx(c.vch_type) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(c.vch_type) + '</NAME></NAME.LIST><PARENT>Sales</PARENT><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD><PREVENTDUPLICATES>Yes</PREVENTDUPLICATES><ISACTIVE>Yes</ISACTIVE><AFFECTSSTOCK>Yes</AFFECTSSTOCK><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE></VOUCHERTYPE>') +
     led(party.name, c.debtor_group, partyX) + led(sales, 'Sales Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') + led(c.round, 'Indirect Expenses') +
     (v.inter ? led(c.igst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>') : led(c.cgst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
@@ -117,8 +117,8 @@ function siVoucher(v) {
 }
 async function siSendTally(v) {
   const X = siVoucher(v);
-  if (tallyHelperOn()) { tallyQueue('si', v.id, v.no, X.masters, X.vch, { vch_type: siCfg().vch_type, date: tallyCfg().edu ? String(v.date).slice(0, 8) + '01' : v.date }); v.tally_queued_at = nowIso(); Store.put('sales_invoices', v); return 'queued'; }
   await tallyPost(X.masters); await new Promise(r => setTimeout(r, 1500)); await tallyPost(X.vch);
+  tallyRememberItems((v.lines || []).map(l => ({ name: l.name, unit: 'PRS', hsn: l.hsn })));
   v.tally_at = nowIso(); v.tally_by = ME.name; Store.put('sales_invoices', v); audit('salesinv.tally', v.no, v.brand + ' · ₹' + money(v.total));
 }
 
@@ -137,10 +137,10 @@ VIEWS.salesinv = {
       (rows.length ? rows.map(x => { const L = (x.lines || [])[0] || {};
         return '<tr><td><b>' + esc(x.no || '—') + '</b><div class="small muted">' + esc(x.report_no || '') + '</div></td><td>' + fmtD(x.date) + '</td><td>' + esc((x.bill || {}).name || x.brand) + (x.bill && x.bill.gstin ? '<div class="small muted mono">' + esc(x.bill.gstin) + '</div>' : '') + '</td>' +
           '<td>' + esc(L.name || '') + '<div class="small muted">' + esc(L.sizes || '') + '</div></td><td class="num">' + qtyFmt(L.qty) + '</td><td class="num">' + money(L.rate) + '</td><td class="num">' + money(x.taxable) + '</td><td class="num">' + money(x.tax) + '<div class="small muted">' + L.gst + '% ' + (x.inter ? 'IGST' : 'C+S') + '</div></td><td class="num"><b>' + money(x.total) + '</b></td>' +
-          '<td>' + (x.status === 'Draft' ? '<span class="late-txt small">Draft — ' + esc((x.why || []).join('; ')) + '</span>' : x.tally_at ? tallyJobChip('si', x) + '<span class="ok-txt small">In Tally · ' + fmtDT(x.tally_at) + '</span>' : (x.tally_queued_at ? tallyJobChip('si', x) : '<span class="pend-txt small">Ready</span>')) + '</td>' +
+          '<td>' + (x.status === 'Draft' ? '<span class="late-txt small">Draft — ' + esc((x.why || []).join('; ')) + '</span>' : x.tally_at ? '<span class="ok-txt small">In Tally · ' + fmtDT(x.tally_at) + '</span>' : '<span class="pend-txt small">Ready</span>') + '</td>' +
           '<td class="nowrap right">' +
           (x.status === 'Draft' || !x.tally_at ? '<button class="btn sm" data-act="si-again" data-id="' + esc(x.id) + '" title="Build again from the dispatch and the masters">Make again</button> ' : '') +
-          (x.status !== 'Draft' && !x.tally_at && !x.tally_queued_at && tallyPc() ? '<button class="btn sm primary" data-act="si-tally" data-id="' + esc(x.id) + '">Send to Tally</button>' : '') + '</td></tr>'; }).join('')
+          (x.status !== 'Draft' && !x.tally_at && tallyPc() ? '<button class="btn sm primary" data-act="si-tally" data-id="' + esc(x.id) + '">Send to Tally</button>' : '') + '</td></tr>'; }).join('')
         : '<tr><td colspan="11" class="empty">No sales invoices yet — they are made when a dispatch is submitted (Dispatch › + Dispatch).</td></tr>') + '</table></div>';
     setMain(h);
     onSeg(e => { if (e.target.dataset.seg === 'siSt') { SI_UI.st = e.detail; VIEWS.salesinv.render(); } });
