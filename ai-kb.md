@@ -538,16 +538,16 @@ Keywords: task setup, doer kaise badle, tat kaise badle, condition add, vendor w
 ## Operations > Escalations (tickets for late tasks)
 Menu: Operations > Escalations
 Who: Super Admin and admin roles see all. Others see the tickets they are involved in: as the doer, the Level 1 owner (the PC) or the Level 2 owner. The Setup tab is for the Super Admin only.
-Purpose: Late tasks get a ticket automatically. After the set number of days, the PC can escalate a ticket to Level 2 (Super Admin).
+Purpose: Late tasks get a ticket automatically. The PC resolves each ticket within N working days (default 3); if the task is still not done after that, the PC escalates it to Level 2 (Super Admin).
 How to:
 1. Filters: Open, Tickets (Level 1), Level 2, Resolved, All.
-2. Row buttons: Remark (doer, PC or Super Admin), Hold / "Release hold" (PC or Super Admin), Escalate (PC or Super Admin, only after N days), Resolve, and Log.
+2. Row buttons: Remark (doer, PC or Super Admin), Hold / "Release hold" (PC or Super Admin), Escalate (PC or Super Admin, only after N working days), Resolve, and Log. At Level 1, Resolve does not close the ticket: it records what was sorted out ("Resolved · waiting for done"); the ticket closes by itself when the task is done. At Level 2, Resolve closes it.
 3. Tick rows to use the bulk bar: Remark, Hold, Release hold, Escalate, Clear.
-4. In Setup, set "Ticket when a task is open past its plan by" (1-8 working hours, default 3) and "PC can escalate to Level 2 after" (default 3 days).
+4. In Setup, set "Ticket when a task is open past its plan by" (1-8 working hours, default 3) and "PC can escalate to Level 2 after" (default 3 working days, counted from the ticket; Sundays, holidays and after-office hours do not count).
 Values & status: A ticket is raised when an open task's delay (minus hold) passes the threshold. Tasks more than 30 days past plan (7 days for checklist), held tasks and demo tasks get no ticket. Level 1 owner = the PC, the user with designation "PC". If the PC is the doer, or there is no PC, the ticket goes to the Super Admin. A ticket resolves itself when the task is done ("Task done"). Resolve by hand: the Level 1 owner while at Level 1, or the Super Admin.
-Effects: The Scorecard shows Escalations and Level 2 counts for each doer. The doer sees tickets in My Tasks > Tickets.
+Effects: The PC gets her own tasks per ticket (tickets raised from 29-Dec-2026), counted in her score: "Resolve ticket ESC-…" due N working days after the ticket (done when she resolves, escalates or holds it; not made when the task got done by itself before that), and "Escalate ticket ESC-…" when the task is still not done at that point, due 1 working day later (done when she escalates or holds it, or the ticket closes). The Scorecard shows Escalations and Level 2 counts for each doer. The doer sees tickets in My Tasks > Tickets.
 Problems & fixes:
-- "Escalate button greyed" -> the 3-day rule: a ticket can be escalated only N days after it was raised (the tooltip shows the date) -> wait.
+- "Escalate button greyed" -> the 3-day rule: a ticket can be escalated only N working days after it was raised (the tooltip shows the date) -> wait.
 - "Only the PC escalates a ticket" -> you are not the PC or the Super Admin -> ask the PC.
 - "Ticket still open after I finished" -> it resolves on the next check (every 5 minutes, or when the screen opens) once the task shows Done -> refresh. If the task is still open, finish it.
 Keywords: escalation, ticket kyon bana, level 2, escalate kaise kare, 3 din rule, escalation resolve, PC escalation

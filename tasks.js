@@ -86,6 +86,25 @@ function allTasks(force) {
     push({ key: 'tk|' + t.id, src: 'Ticket', proc: 'Ticket · ' + (typeof tktType === 'function' ? tktType(t) : (t.about || 'Other')), task: t.subject || t.no, ref: t.no, party: t.by || '', doer: String(t.assignee).toUpperCase(), owner: String(t.assignee).toUpperCase(),
       planned: new Date(t.due), actual: t.status === 'Closed' && t.closed_at ? new Date(t.closed_at) : null, link: '#/tickets' });
   });
+  // the PC's own work on each ticket (counts in her score), for tickets raised from settings.esc.pc_from:
+  //  · "Resolve ticket"  — due N working days after the ticket; done when she resolves, escalates or holds it
+  //    (not needed when the task got done by itself before that)
+  //  · "Escalate ticket" — when the task is still not done at that point; due 1 working day later; done when she
+  //    escalates it, puts it on hold, or the ticket closes
+  const pcFrom = new Date(escCfg().pc_from || '2026-12-29T00:00:00+05:30'); const pcEscDays = num(escCfg().pc_esc_days) || 1;
+  Store.all('escalations').forEach(e => {
+    if (e.demo || !e.l1 || !e.raised_at || norm(e.l1) === norm(ESC_L2) || new Date(e.raised_at) < pcFrom) return;
+    const D = escDue(e); const closed = e.status !== 'Open' && e.resolved_at ? new Date(e.resolved_at) : null;
+    const byHand = closed && /^Resolved by/.test(e.result || '');
+    const hAt = (holds.get(e.key) || []).map(h => new Date(h.at || h.from)).filter(d => d >= new Date(e.raised_at)).sort((a, b) => a - b)[0] || null;
+    const first = ds => ds.filter(Boolean).map(d => new Date(d)).sort((a, b) => a - b)[0] || null;
+    const acted = first([e.pc_resolved_at, e.l2_at, hAt, byHand ? closed : null]);
+    const who = String(e.l1).toUpperCase(), what = e.task + (e.ref ? ' · ' + e.ref : '');
+    if (acted || !closed || closed > D) push({ key: 'escpc|res|' + e.id, src: 'Escalation', proc: 'Resolve ticket', task: 'Resolve ticket ' + e.no + ' — ' + what, ref: e.no, party: e.doer || '', doer: who, owner: who,
+      planned: D, actual: acted || closed || null, link: '#/pcdesk' });
+    if ((!closed || closed > D) && now >= D) push({ key: 'escpc|esc|' + e.id, src: 'Escalation', proc: 'Escalate ticket', task: 'Escalate ticket ' + e.no + ' — ' + what, ref: e.no, party: e.doer || '', doer: who, owner: who,
+      planned: (() => { try { return cal.addTat(D, { value: pcEscDays, unit: 'days' }); } catch (x) { return new Date(+D + pcEscDays * 86400000); } })(), actual: first([e.l2_at, hAt, closed]), link: '#/pcdesk' });
+  });
   AT_CACHE = { t: Date.now(), rows: out };
   return out;
 }
@@ -131,7 +150,7 @@ function escRun(force) {
   const have = new Map(Store.all('escalations').map(t => [t.key, t]));
   // new tickets: open task delayed by more than the threshold
   tasks.forEach(t => {
-    if (t.done || !t.planned || t.demo || t.hold || t.delay <= cfg.after || have.has(t.key)) return;
+    if (t.done || !t.planned || t.demo || t.hold || t.delay <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|')) return;
     if (now - t.planned > (/Checklist/.test(t.src) ? 7 : 30) * 86400000) return;   // old misses are not raised again
     const id = 'esc_' + escHash(t.key); if (Store.get('escalations', id)) return;
     const e = { id, no: 'ESC-' + id.slice(4), key: t.key, src: t.src, task: t.task, ref: t.ref, party: t.party, doer: t.owner || t.doer || '', planned: t.planned.toISOString(), link: t.link,
@@ -146,7 +165,7 @@ function escRun(force) {
       e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Resolved — the order is on hold' }]); ch = true;
     } else if (!t || t.done) {
       e.status = 'Resolved'; e.resolved_at = t && t.actual ? t.actual.toISOString() : nowIso();
-      e.result = !t ? 'Task closed' : e.commit_at && t.actual <= new Date(e.commit_at) ? 'Done by new date' : 'Task done';
+      e.result = !t ? 'Task closed' : e.commit_at && t.actual <= new Date(e.commit_at) ? 'Done by new date' : e.pc_resolved_at ? 'Task done after the PC resolved it' : 'Task done';
       e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Resolved — ' + e.result }]); ch = true;
     }
     if (ch) Store.put('escalations', e);
@@ -167,16 +186,25 @@ ACTIONS['esc-date'] = el => {
 ACTIONS['esc-resolve'] = el => {
   const e = Store.get('escalations', el.dataset.id); if (!e || e.status !== 'Open') return;
   if (!escCanResolve(e)) { flash(e.level === 1 ? esc(e.l1 || 'The Level 1 owner') + ' or the Super Admin resolves a first escalation.' : 'Level 2 (Super Admin) resolves this.', 'err'); return; }
+  if (e.level === 1) {
+    if (e.pc_resolved_at) { flash('Already resolved on ' + fmtDT(e.pc_resolved_at) + ' — the ticket closes by itself when the task is done.', 'err'); return; }
+    return formDialog(e.no + ' · Resolve', [{ k: 'x', type: 'html', value: '<div class="small muted">Write what was sorted out with the doer. The ticket closes by itself when the task is marked done; if it is still not done ' + escDays() + ' working days after the ticket (' + esc(escUpFrom(e)) + '), escalate it.</div>' }, { k: 'why', l: 'Resolution', type: 'textarea', req: true }], 'Resolve', v => {
+      e.pc_resolved_at = nowIso(); e.pc_resolved_by = ME.name; e.resolution = v.why; escLog(e, 'Resolved by ' + ME.name + ' — ' + v.why + ' (waiting for the task to be done)');
+      Store.put('escalations', e); audit('escalation.resolve', e.no, v.why); AT_CACHE.t = 0; route(); return '';
+    });
+  }
   formDialog(e.no + ' · Resolve', [{ k: 'why', l: 'Resolution', type: 'textarea', req: true }], 'Resolve', v => {
     e.status = 'Resolved'; e.resolved_at = nowIso(); e.result = 'Resolved by ' + ME.name; e.resolution = v.why; escLog(e, 'Resolved — ' + v.why);
-    Store.put('escalations', e); audit('escalation.resolve', e.no, v.why); route();
+    Store.put('escalations', e); audit('escalation.resolve', e.no, v.why); AT_CACHE.t = 0; route();
   });
 };
 
 // ticket helpers
 const escDays = () => num(escCfg().esc_days) || 3;
 const escAgeDays = e => (Date.now() - new Date(e.raised_at)) / 86400000;
-const escCanUp = e => e.status === 'Open' && e.level === 1 && escAgeDays(e) >= escDays();
+// the PC's deadline on a ticket: N working days (office hours, Sundays / holidays skipped) after it was raised
+function escDue(e) { try { return calInfo().addTat(new Date(e.raised_at), { value: escDays(), unit: 'days' }); } catch (x) { return new Date(new Date(e.raised_at).getTime() + escDays() * 86400000); } }
+const escCanUp = e => e.status === 'Open' && e.level === 1 && Date.now() >= +escDue(e);
 const escMayUp = () => isSuperAdmin() || isPcUser();
 const escLastRemark = e => { const r = (e.remarks || []).slice(-1)[0]; return r ? r.text : ''; };
 // the delay of a ticket's task, without the time it spent on hold
@@ -190,8 +218,9 @@ function escActs(e, t) {
   if (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer)) a += '<button class="btn sm" data-act="esc-remark" data-id="' + esc(e.id) + '">Remark</button> ';
   if (escMayUp() && t && !t.done) a += t.hold ? '<button class="btn sm" data-act="task-unhold" data-key="' + esc(e.key) + '">Release hold</button> ' : '<button class="btn sm" data-act="task-hold" data-key="' + esc(e.key) + '">Hold</button> ';
   if (e.level === 1 && !e.commit_at && (isSuperAdmin() || isPcUser() || escInvolved(e, ME && ME.doer))) a += '<button class="btn sm" data-act="esc-date" data-id="' + esc(e.id) + '">New date</button> ';
-  if (escMayUp() && e.level === 1) a += escCanUp(e) ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : '<button class="btn sm" disabled title="Can be escalated from ' + esc(fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000)))) + '">Escalate</button> ';
-  if (escCanResolve(e)) a += '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button>';
+  if (escMayUp() && e.level === 1) a += escCanUp(e) ? '<button class="btn sm danger" data-act="esc-up" data-id="' + esc(e.id) + '">Escalate</button> ' : '<button class="btn sm" disabled title="Can be escalated from ' + esc(escUpFrom(e)) + '">Escalate</button> ';
+  if (e.level === 1 && e.pc_resolved_at) a += '<span class="pcx-b pcx-c-green" title="' + esc((e.pc_resolved_by || '') + ' · ' + fmtDT(e.pc_resolved_at) + ' · ' + (e.resolution || '')) + '">Resolved · waiting for done</span>';
+  else if (escCanResolve(e)) a += '<button class="btn sm primary" data-act="esc-resolve" data-id="' + esc(e.id) + '">Resolve</button>';
   return a;
 }
 // one flat table of tickets (Escalations screen, PC Desk, PC Home)
@@ -221,7 +250,7 @@ ACTIONS['esc-remark'] = el => {
 ACTIONS['esc-up'] = el => {
   const e = Store.get('escalations', el.dataset.id); if (!e || e.status !== 'Open' || e.level !== 1) return;
   if (!escMayUp()) { flash('Only the PC escalates a ticket.', 'err'); return; }
-  if (!escCanUp(e)) { flash('A ticket can be escalated ' + escDays() + ' days after it was raised (' + fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000))) + ').', 'err'); return; }
+  if (!escCanUp(e)) { flash('A ticket can be escalated ' + escDays() + ' working days after it was raised (from ' + escUpFrom(e) + ').', 'err'); return; }
   formDialog(e.no + ' · Escalate to Level 2', [{ k: 'r', l: 'Why', type: 'textarea', req: true }], 'Escalate', v => {
     e.level = 2; e.l2_at = nowIso(); e.l2_by = ME.name; e.l2_why = v.r.trim(); escLog(e, 'Level 2 — escalated by ' + ME.name + ': ' + v.r.trim());
     Store.put('escalations', e); audit('escalation.level2', e.no, v.r.trim()); route(); return '';
@@ -263,7 +292,7 @@ function bulkBar(kind, n, ops) {
     ops.map(([op, l]) => '<button class="btn sm' + (op === 'up' ? ' danger' : '') + '" data-act="' + kind + '-bulk" data-op="' + op + '">' + l + '</button>').join(' ') +
     ' <button class="btn sm" data-act="' + kind + '-bulk" data-op="clear">Clear</button><span class="muted small">Tick rows in the table, then pick an action.</span></div>';
 }
-const escUpFrom = e => fmtD(ymdOf(new Date(new Date(e.raised_at).getTime() + escDays() * 86400000)));
+const escUpFrom = e => fmtDT(escDue(e));
 document.addEventListener('change', ev => {
   const t = ev.target; if (!t || !t.classList) return;
   const kinds = { escsel: ['esc', ESC_SEL, 'id'], pctsel: ['pct', PCT_SEL, 'key'] };
@@ -457,8 +486,8 @@ ACTIONS['pc-open'] = el => {
 /* ================= PC Desk: dashboard, tickets, all tasks, holds, team ================= */
 const PCD_UI = { tab: 'dash', f: 'open', b: '', d: '', hf: 'active', q: {} };
 const PCD_BUCKETS = [
-  { k: 'ready', l: 'Ready to escalate', c: 'red', d: () => 'Ticket open ' + escDays() + '+ days' },
-  { k: 'ticket', l: 'Ticket open', c: 'orange', d: () => 'Ticket open < ' + escDays() + ' days' },
+  { k: 'ready', l: 'Ready to escalate', c: 'red', d: () => 'Ticket open ' + escDays() + '+ working days' },
+  { k: 'ticket', l: 'Ticket open', c: 'orange', d: () => 'Ticket open < ' + escDays() + ' working days' },
   { k: 'l2', l: 'Escalated (L2)', c: 'purple', d: () => 'With the Super Admin' },
   { k: 'late', l: 'Delayed, no ticket', c: 'amber', d: () => '< ' + fmtDelay(escCfg().after) + ' late, or an old miss' },
   { k: 'today', l: 'Due today', c: 'blue', d: () => 'On time today' },
@@ -487,7 +516,7 @@ const pcxHit = (tab, parts) => { const q = String(PCD_UI.q[tab] || '').trim().to
 
 function pcBuckets(open) {
   const escBy = new Map(open.map(e => [e.key, e])); const now = Date.now(), wk = now + 7 * 86400000;
-  const tasks = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
+  const tasks = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM' && !String(t.key).startsWith('escpc|'));
   const out = {}; PCD_BUCKETS.forEach(b => { out[b.k] = []; });
   tasks.forEach(t => {
     const e = escBy.get(t.key); t._esc = e || null;
@@ -511,7 +540,7 @@ function pcxActs(t, withOpen) {
 function pcDash(open) {
   const B = pcBuckets(open); const sel = PCD_UI.b, who = PCD_UI.d;
   const step = (c, t) => '<span class="pcx-step pcx-c-' + c + '"><i></i>' + esc(t) + '</span>';
-  let h = '<div class="pcx-card pcx-flow"><div class="pcx-steps">' + step('amber', 'Task late') + pcxIco('arrow') + step('orange', fmtDelay(escCfg().after) + ' later: ticket') + pcxIco('arrow') + step('red', escDays() + ' days later: can escalate') + pcxIco('arrow') + step('purple', 'Level 2 (Super Admin)') + '</div>' +
+  let h = '<div class="pcx-card pcx-flow"><div class="pcx-steps">' + step('amber', 'Task late') + pcxIco('arrow') + step('orange', fmtDelay(escCfg().after) + ' later: ticket') + pcxIco('arrow') + step('red', escDays() + ' working days: resolve or escalate') + pcxIco('arrow') + step('purple', 'Level 2 (Super Admin)') + '</div>' +
     '<button class="btn sm" data-act="pcx-rules">' + pcxIco('book') + ' Rules</button></div>';
   h += '<div class="pcx-kpis">' + PCD_BUCKETS.map(b => '<a class="pcx-kpi pcx-k-' + b.c + (sel === b.k && !who ? ' on' : '') + '" data-act="pcd-b" data-b="' + b.k + '"><span class="pcx-kl">' + esc(b.l) + '</span><b>' + B[b.k].length + '</b><span class="pcx-kd">' + esc(b.d()) + '</span></a>').join('') + '</div>';
   // by person matrix
@@ -544,7 +573,7 @@ ACTIONS['pcx-rules'] = () => {
   formDialog('PC Desk rules', [{ k: 'r', type: 'html', value: box('blue', '1. Planned', 'When the task should be done. It comes by itself from the FMS, Checklist or Task Setup TAT.') +
     box('amber', '2. Delay', 'Working time after Planned. Holidays, Sundays and after-office hours do not count. Time the task was on hold is taken off the delay.') +
     box('orange', '3. Ticket', 'An open task more than ' + fmtDelay(escCfg().after) + ' late (not on hold) gets a ticket (ESC-…) by itself. Very old misses get none (checklist older than 7 days, others older than 30 days). The ticket closes by itself when the task is done.') +
-    box('red', '4. Escalate', 'A ticket open ' + escDays() + ' days or more can be escalated to Level 2 (Super Admin). The doer can give one new date with a reason.') +
+    box('red', '4. Resolve / Escalate', 'The PC resolves a ticket within ' + escDays() + ' working days (Resolve = sorted out with the doer; the ticket still closes only when the task is done). If the task is still not done after ' + escDays() + ' working days, the PC escalates it to Level 2 (Super Admin) within 1 more working day. Both are the PC\'s own tasks and count in her score. The doer can give one new date with a reason.') +
     box('dark', '5. Hold', 'Hold a task that is stopped for a real reason; the hold time is not delay. Holding an order holds all its tasks.') }], 'Close', () => '');
 };
 // task drawer
@@ -657,7 +686,7 @@ function escSetupHtml() {
   const c = escCfg();
   return '<div class="panel" style="max-width:760px"><table class="jckv">' +
     '<tr><td class="k">Ticket when a task is open past its plan by</td><td class="v"><select id="escAfter">' + [1, 2, 3, 4, 6, 8].map(x => '<option value="' + x + '"' + (Math.abs(c.after / 60 - x) < 0.01 ? ' selected' : '') + '>' + x + ' working hour' + (x > 1 ? 's' : '') + '</option>').join('') + '</select></td></tr>' +
-    '<tr><td class="k">PC can escalate to Level 2 after</td><td class="v"><select id="escDays">' + [1, 2, 3, 5, 7].map(x => '<option value="' + x + '"' + (escDays() === x ? ' selected' : '') + '>' + x + ' day' + (x > 1 ? 's' : '') + '</option>').join('') + '</select></td></tr>' +
+    '<tr><td class="k">PC can escalate to Level 2 after</td><td class="v"><select id="escDays">' + [1, 2, 3, 5, 7].map(x => '<option value="' + x + '"' + (escDays() === x ? ' selected' : '') + '>' + x + ' working day' + (x > 1 ? 's' : '') + '</option>').join('') + '</select></td></tr>' +
     '<tr><td class="k">PC</td><td class="v">' + esc(escPc() || 'no user with designation PC') + '</td></tr>' +
     '<tr><td class="k">Level 2 owner</td><td class="v">Super Admin (' + esc(Store.all('users').filter(u => u.active !== false && u.doer && isSuperDoer(u.doer)).map(u => u.doer.toUpperCase()).join(', ')) + ')</td></tr></table></div>';
 }
@@ -792,7 +821,7 @@ function saHomeHtml(names) {
     const oldest = l2.reduce((m, e) => Math.max(m, (Date.now() - new Date(e.l2_at || e.raised_at)) / 86400000), 0);
     const kpi = (c, l, n, d) => '<div class="pcx-kpi pcx-k-' + c + '" style="cursor:default"><span class="pcx-kl">' + l + '</span><b>' + n + '</b><span class="pcx-kd">' + d + '</span></div>';
     h += '<div class="pcx">' +
-      '<div class="pcx-card pcx-flow"><div class="pcx-steps"><span class="pcx-step pcx-c-orange"><i></i>Ticket with the PC</span>' + pcxIco('arrow') + '<span class="pcx-step pcx-c-red"><i></i>' + escDays() + ' days: PC may escalate</span>' + pcxIco('arrow') + '<span class="pcx-step pcx-c-purple"><i></i>Level 2: only you close it</span></div>' +
+      '<div class="pcx-card pcx-flow"><div class="pcx-steps"><span class="pcx-step pcx-c-orange"><i></i>Ticket with the PC</span>' + pcxIco('arrow') + '<span class="pcx-step pcx-c-red"><i></i>' + escDays() + ' working days: PC resolves or escalates</span>' + pcxIco('arrow') + '<span class="pcx-step pcx-c-purple"><i></i>Level 2: only you close it</span></div>' +
       '<span class="pcx-mute small">Only tickets the PC escalated by hand come here.</span></div>' +
       '<div class="pcx-kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">' + kpi('purple', 'Escalated to you', l2.length, 'Open Level 2 tickets') + kpi('red', 'Escalated today', nToday, fmtD(today)) + kpi('amber', 'Oldest waiting', l2.length ? Math.floor(oldest) + 'd' : '—', 'Since the PC escalated') + '</div>';
     const rows = l2.filter(e => pcxHit('sa_esc', [e.no, e.task, e.ref, e.party, e.doer, e.l2_by, e.l2_why]));
