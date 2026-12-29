@@ -3,7 +3,7 @@
 ;; Only for the voucher types "Nexus Sales" and "Nexus Debit Note". Every other voucher prints as before.
 ;; Layout only: no export, no file, no function with actions. Remove the file from F1 > TDLs & Add-Ons
 ;; and Tally prints as it did before.
-;; Version 1 - 29-Dec-2026
+;; Version 2 - 29-Dec-2026
 ;; =====================================================================================================
 
 [#Report: Printed Invoice]
@@ -246,12 +246,12 @@
 [Part: NxZLedgers]
 	Line		: NxZLedL
 	Repeat		: NxZLedL : Ledger Entries
-	Filter		: NxZNotParty
 	Scroll		: Vertical
 	Border		: Thin Left Right
 
 [Line: NxZLedL]
 	Fields		: NxZcSl, NxZcDesc, NxZcHsn, NxZcQty, NxZcRate, NxZcPer, NxZcAmt
+	Remove If	: $IsPartyLedger
 	Local		: Field : NxZcSl   : Set as : ""
 	Local		: Field : NxZcDesc : Set as : $LedgerName
 	Local		: Field : NxZcDesc : Align  : Right
