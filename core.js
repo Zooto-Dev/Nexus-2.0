@@ -919,13 +919,7 @@ function fmsAutoRun(force) {
       if (!(o.actuals || {})[def.id] || (o.done_by || {})[def.id] !== 'System') return;
       const rule = FMS_RULES.find(x => x.id === def.status.rule);
       if (!rule.check(o, def.status.field)) { delete o.actuals[def.id]; delete o.done_by[def.id]; changed = true; audit('fms.reopen', o.no, def.name + ' reopened — no BOM of this colour (' + ((o.line || {}).colour || '') + ')'); }
-      // self-heal: a BOM step closed by the system always carries what the rule gives now — the BOM's own time, or for a
-      // repeat order (BOM made before the order was punched) the time the order was punched
-      else { const st = r.steps[def.id]; const a = o.actuals[def.id]; const now = rule.check(o, def.status.field);
-        const want = now ? fmsRepeatAt(o, now) : null;
-        if (want && a && new Date(want).getTime() !== new Date(a).getTime()) {
-          o.actuals[def.id] = want; changed = true;
-          const hk = o.no + '|' + def.id + '|' + want; if (!FMS_HEAL_SEEN.has(hk)) { FMS_HEAL_SEEN.add(hk); audit('fms.repeat', o.no, def.name + ': actual ' + fmtDT(a) + ' → ' + fmtDT(want) + (new Date(now) < fmsOrderAt(o) ? ' (repeat order: BOM made before the order — done when the order was punched)' : ' (BOM time)')); } } }
+      // (no rewriting of BOM step times that are already closed: browsers on different builds fought over them)
     });
     if (changed) { fmsPut(o); RES_CACHE.clear(); }
   });
