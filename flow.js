@@ -128,7 +128,9 @@ VIEWS.poapproval = {
     bar += '</div>';
     const hist = (p.amend_log || []).length ? '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th>Amendment</th><th>By</th><th>Date</th></tr>' + p.amend_log.map(x => '<tr><td>' + esc(x.remark) + '</td><td>' + esc(x.by) + '</td><td>' + fmtDT(x.at) + '</td></tr>').join('') + '</table></div>' : '';
     const moq = (p.moq_log || []).length ? '<div class="tbl-wrap" style="margin-top:12px"><table><tr><th>Item Code</th><th class="num">Net Requirement</th><th class="num">Ordered (MOQ)</th><th class="num">Extra</th><th>Reason</th><th>By</th></tr>' + p.moq_log.map(x => '<tr><td>' + esc(x.material) + '</td><td class="num">' + qtyFmt(x.net) + '</td><td class="num">' + qtyFmt(x.moq) + '</td><td class="num">' + qtyFmt(x.extra) + '</td><td>' + esc(x.reason) + '</td><td>' + esc(x.by) + '</td></tr>').join('') + '</table></div>' : '';
-    const rev = p.revised_from ? '<div class="tbl-wrap" style="margin-bottom:12px"><table class="nopage"><tr><th>Replaces PO</th><th>Item Code</th><th>Item Name</th><th class="num">Old Rate</th><th class="num">New Rate</th><th>Reason</th></tr>' +
+    const revQ = p.revised_from && (p.qty_changes || []).length ? '<div class="tbl-wrap" style="margin-bottom:12px"><table class="nopage"><tr><th>Amends PO</th><th>Item Code</th><th>Item Name</th><th>Job Card</th><th class="num">Old Qty</th><th class="num">New Qty</th><th>Reason</th></tr>' +
+      p.qty_changes.map(x => '<tr><td><b>' + esc(p.revised_from) + '</b></td><td>' + esc(x.material) + '</td><td>' + esc((matBy(x.material) || {}).name || '') + '</td><td>' + esc(x.jc_no || '') + '</td><td class="num">' + qtyFmt(x.from) + '</td><td class="num"><b>' + qtyFmt(x.to) + '</b></td><td>' + esc(p.revise_reason || '') + '</td></tr>').join('') + '</table></div>' : '';
+    const rev = p.revised_from && (p.price_changes || []).length ? '<div class="tbl-wrap" style="margin-bottom:12px"><table class="nopage"><tr><th>Replaces PO</th><th>Item Code</th><th>Item Name</th><th class="num">Old Rate</th><th class="num">New Rate</th><th>Reason</th></tr>' +
       (p.price_changes || []).map(x => '<tr><td><b>' + esc(p.revised_from) + '</b></td><td>' + esc(x.material) + '</td><td>' + esc((matBy(x.material) || {}).name || '') + '</td><td class="num">' + esc(x.from) + '</td><td class="num"><b>' + esc(x.to) + '</b></td><td>' + esc(p.revise_reason || '') + '</td></tr>').join('') + '</table></div>' : '';
     const mats = new Set((p.lines || []).map(l => norm(l.material)));
     const since = new Date(Date.now() - 30 * 86400000).toISOString();
@@ -137,7 +139,7 @@ VIEWS.poapproval = {
     const why = (corr.length || reqs.length) ? '<div class="tbl-wrap" style="margin-top:12px"><table class="nopage"><tr><th>Demand from</th><th>Reference</th><th>What</th><th>By</th><th>When</th></tr>' +
       reqs.map(r => '<tr><td>Manual requirement</td><td>' + esc(r.no) + '</td><td>' + esc(r.material) + ' × ' + qtyFmt(r.qty) + (r.purpose ? ' · ' + esc(r.purpose) : '') + (r.note ? ' · ' + esc(r.note) : '') + '</td><td>' + esc(r.by || r.created_by || '') + '</td><td class="nowrap">' + fmtDT(r.at || r.created_at) + '</td></tr>').join('') +
       corr.map(x => '<tr><td>Job card correction</td><td>' + esc(x.j.no) + '</td><td>' + esc(x.ch.join('; ')) + '<div class="small muted">' + esc(x.c.note || '') + '</div></td><td>' + esc(x.c.by) + '</td><td class="nowrap">' + fmtDT(x.c.at) + '</td></tr>').join('') + '</table></div>' : '';
-    setMain(bar + rev + '<div class="card po2-card">' + poDocHtml(p) + '</div>' + moq + why + hist);
+    setMain(bar + revQ + rev + '<div class="card po2-card">' + poDocHtml(p) + '</div>' + moq + why + hist);
     const r = $('#paRem'); if (r) r.focus();
   }
 };
@@ -150,7 +152,7 @@ ACTIONS['pa-approve'] = async el => {
   const p = Store.get('purchase_orders', el.dataset.id);
   if (!p || p.approval !== 'Pending' || p.cancelled) { flash('This PO is no longer waiting for approval.', 'err'); VIEWS.poapproval.render(); return; }
   if (!canApprovePo(p)) { flash(poWhyNot(p), 'err'); return; }
-  if (p.revised_from && !isSuperAdmin()) { flash('A price revision is approved by the CEO (Super Admin).', 'err'); return; }
+  if (p.revised_from && (p.price_changes || []).length && !isSuperAdmin()) { flash('A price revision is approved by the CEO (Super Admin).', 'err'); return; }
   // the rate on the PO is the approved item price as of now
   const noPrice = p.lines.filter(l => !(matPrice(l.material) > 0)).map(l => l.material);
   if (noPrice.length) { flash(esc(noPrice.join(', ')) + ': no approved price — approve the price first (Purchase › Price Approval).', 'err'); return; }
@@ -175,10 +177,12 @@ async function poMailVendor(p, resend) {
   if (!to) { if (resend) flash(esc(p.vendor) + ' has no email ID — the PO went on WhatsApp only.', 'err'); return; }
   const s = settings(); const co = s.company || 'Zooto Fashion Pvt Ltd';
   const total = (p.lines || []).reduce((a, l) => a + num(l.qty) * num(l.rate) * (1 + num(l.gst) / 100), 0);
-  const body = 'Dear ' + (v.name || p.vendor) + ',\n\n' + (p.revised_from ? 'This purchase order replaces our earlier PO ' + p.revised_from + ', which stands cancelled.\n\n' : '') +
+  const chg = (p.qty_changes || []).map(x => '  ' + ((matBy(x.material) || {}).name || x.material) + ': ' + qtyFmt(x.from) + ' -> ' + qtyFmt(x.to) + ' ' + ((p.lines || []).find(l => norm(l.material) === norm(x.material)) || {}).uom).join('\n') ||
+    (p.price_changes || []).map(x => '  ' + ((matBy(x.material) || {}).name || x.material) + ': rate ' + x.from + ' -> ' + x.to).join('\n');
+  const body = 'Dear ' + (v.name || p.vendor) + ',\n\n' + (p.revised_from ? 'Our Purchase Order ' + p.revised_from + ' has been AMENDED. This is the new Purchase Order ' + p.no + ', which replaces ' + p.revised_from + ' (that PO stands cancelled). Please supply only as per this new PO.\n' + (chg ? '\nChanges:\n' + chg + '\n' : '') + '\n' : '') +
     'Please find attached our Purchase Order ' + p.no + ' dated ' + fmtD(p.date) + '.\n\nTotal value: Rs ' + money(total) + ' (incl. GST)\nDelivery by: ' + fmtD(p.expected) + '\n\n' +
     'Please confirm receipt and mention the PO number on your invoice and delivery challan.\n\nRegards,\nPurchase Department\n' + co + (purchaseCc() ? '\n' + purchaseCc() : '');
-  const mq = Store.put('mail_queue', { id: uid(), to, cc: purchaseCc(), subject: 'Purchase Order ' + p.no + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), from: purchaseCc(), attach_pdf: true, status: 'queued', at: nowIso(), by: ME.name });
+  const mq = Store.put('mail_queue', { id: uid(), to, cc: purchaseCc(), subject: (p.revised_from ? 'Amended Purchase Order ' + p.no + ' (replaces ' + p.revised_from + ')' : 'Purchase Order ' + p.no) + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), from: purchaseCc(), attach_pdf: true, status: 'queued', at: nowIso(), by: ME.name });
   p.mail_id = mq.id; Store.put('purchase_orders', p);
   try {
     const pdf = await waPdf('po', p.id);

@@ -516,6 +516,7 @@ VIEWS.po = {
       (rows.length ? rows.map(p => {
         const st = poStatus(p);
         const act = (st === 'Amend' && edit && (p.amend_by ? ((p.amend_by_id ? p.amend_by_id === ME.id : p.amend_by === ME.name) || isSuperAdmin()) : (poOwn(p) || isSuperAdmin())) ? '<button class="btn sm primary" data-act="po-edit" data-id="' + esc(p.id) + '">Edit</button>' : '') +
+          (edit && st === 'Open' && poRevisable(p) ? ' <button class="btn ghost sm" data-act="po-qty-amend" data-id="' + esc(p.id) + '" title="Change quantities: a new PO replaces this one and the vendor is told after approval">Amend qty</button>' : '') +
           (edit && canApprove() && (st === 'Open' || st === 'Pending Approval' || st === 'Amend') && !pendingInwardOf(p.no) ? ' <button class="btn ghost sm danger" data-act="po-cancel" data-id="' + esc(p.id) + '">Cancel</button>' : '') +
           (edit && canApprove() && st === 'Partial' && !pendingInwardOf(p.no) ? ' <button class="btn ghost sm" data-act="po-close" data-id="' + esc(p.id) + '">Short close</button>' : '');
         let row = p.lines.map((l, i) => { const m = matBy(l.material) || {}; const rec = recvOf(p, l, i); const bal = poLinePending(p, l, i);
@@ -810,6 +811,44 @@ ACTIONS['po-revise'] = el => {
     audit('po.create', np.no, 'price revision of ' + cur.no + ' — waiting for CEO approval');
     try { poInwSync(cur); poInwSync(np); } catch (e) { console.error(e); }
     waSend('po_submitted', np.id); d.remove(); flash(esc(cur.no) + ' cancelled — ' + esc(np.no) + ' sent to the CEO for approval. The vendor is told when it is approved.'); VIEWS.po.render();
+  });
+};
+// Amend quantities of an approved PO (nothing received yet): a new PO number replaces it (the old one is cancelled),
+// it goes for approval, and on approval the vendor gets the new PO by mail saying it amends and replaces the old one
+ACTIONS['po-qty-amend'] = el => {
+  if (!requirePerm('purchase', 'edit')) return;
+  const p = Store.get('purchase_orders', el.dataset.id); if (!p || !poRevisable(p)) { flash('Only an approved PO with nothing received can be amended.', 'err'); return; }
+  const old = $('#pqaDlg'); if (old) old.remove();
+  const d = document.createElement('div'); d.id = 'pqaDlg'; d.className = 'dlg-back';
+  d.innerHTML = '<div class="dlg" style="max-width:820px"><div class="dlg-h">Amend quantity · ' + esc(p.no) + ' · ' + esc(p.vendor) + '</div>' +
+    '<div class="small muted" style="margin-bottom:6px">A new PO number replaces ' + esc(p.no) + ' (it is cancelled). After approval the vendor gets the new PO by mail, saying it amends and replaces ' + esc(p.no) + '. Rates stay the same.</div>' +
+    '<div class="tbl-wrap"><table class="nopage"><tr><th>Item Name</th><th>Item Code</th><th>Job Card</th><th>UOM</th><th class="num">Qty now</th><th class="num">New qty</th></tr>' +
+    p.lines.map((l, k) => '<tr><td>' + esc((matBy(l.material) || {}).name || '') + '</td><td>' + esc(l.material) + '</td><td>' + esc(l.jc_no || '—') + '</td><td>' + esc(l.uom || '') + '</td><td class="num">' + qtyFmt(l.qty) + '</td><td class="num"><input data-pqa="' + k + '" type="number" min="0" step="any" value="' + esc(l.qty) + '" style="width:90px"></td></tr>').join('') + '</table></div>' +
+    '<table class="jckv"><tr><td class="k">Reason *</td><td class="v"><textarea id="pqaWhy" rows="2" placeholder="e.g. ZF-0010 was short by 10 pcs"></textarea></td></tr></table>' +
+    '<div class="dlg-f"><span id="pqaMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>Cancel ' + esc(p.no) + ' &amp; send the amended PO for approval</button></div></div>';
+  document.body.appendChild(d);
+  d.addEventListener('click', ev => {
+    if (ev.target.closest('[data-x]')) { d.remove(); return; }
+    if (!ev.target.closest('[data-ok]')) return;
+    const msg = t => { $('#pqaMsg', d).textContent = t; };
+    const why = $('#pqaWhy', d).value.trim(); const qs = $$('[data-pqa]', d).map(i => num(i.value));
+    if (qs.some(q => q < 0)) return msg('A quantity cannot be below 0.');
+    if (!qs.some(q => q > 0)) return msg('At least one line needs a quantity — use Cancel to drop the whole PO.');
+    if (qs.every((q, k) => Math.abs(q - num(p.lines[k].qty)) < 1e-9)) return msg('No quantity was changed.');
+    if (!why) return msg('Write the reason.');
+    const cur = Store.get('purchase_orders', p.id); if (!cur || !poRevisable(cur)) return msg('This PO can no longer be amended.');
+    const changes = p.lines.map((l, k) => ({ material: l.material, jc_no: l.jc_no || '', from: num(l.qty), to: qs[k] })).filter(x => Math.abs(x.from - x.to) > 1e-9);
+    const np = clone(p); ['cancelled', '_sig', 'approved_by', 'approved_at', 'reject_remark', 'amend_by', 'amend_by_id', 'superseded_by', 'cancel_reason', 'cancelled_at', 'cancelled_by', 'mail_id', 'cancel_mail_id', 'price_changes'].forEach(k => delete np[k]);
+    Object.assign(np, { id: uid(), no: fyNo('purchase_orders', 'PO', 3), date: todayYmd(), at: nowIso(), created_at: nowIso(), created_by: ME.name, created_by_id: ME.id, approval: 'Pending',
+      lines: p.lines.map((l, k) => Object.assign(clone(l), { qty: qs[k], received: 0, rejected: 0 })).filter(l => num(l.qty) > 0), amend_log: [], edit_log: [], followups: [],
+      revised_from: p.no, revised_from_id: p.id, revise_kind: 'qty', revise_reason: why, qty_changes: changes, remarks: ((p.remarks ? p.remarks + ' | ' : '') + 'Amends and replaces PO ' + p.no + ' (quantity changed)').slice(0, 300) });
+    Store.put('purchase_orders', np);
+    cur.cancelled = true; cur.cancel_reason = 'Quantity amended — replaced by ' + np.no; cur.superseded_by = np.no; cur.cancelled_at = nowIso(); cur.cancelled_by = ME.name;
+    Store.put('purchase_orders', cur); poJcRaise(cur, -1);
+    audit('po.qty_amended', cur.no, 'replaced by ' + np.no + ' · ' + changes.map(x => x.material + (x.jc_no ? ' (' + x.jc_no + ')' : '') + ' ' + x.from + '→' + x.to).join(', ') + ' · ' + why);
+    audit('po.create', np.no, 'quantity amendment of ' + cur.no + ' — waiting for approval');
+    try { poInwSync(cur); poInwSync(np); } catch (e) { console.error(e); }
+    waSend('po_submitted', np.id); d.remove(); flash(esc(cur.no) + ' cancelled — amended PO ' + esc(np.no) + ' sent for approval. The vendor gets it by mail when it is approved.'); VIEWS.po.render();
   });
 };
 // Cancel: only an approver, with a reason, and only while nothing has been received or is at the gate
