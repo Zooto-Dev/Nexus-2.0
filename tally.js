@@ -8,17 +8,22 @@
 'use strict';
 const TALLY_DEF = { url: 'http://localhost:9000', company: '', edu: false, auto: false, purchase_local: 'PURCHASE LOCAL', purchase_central: 'PURCHASE CENTRAL', cgst: 'CGST INPUT', sgst: 'SGST INPUT', igst: 'IGST INPUT', party_group: 'Sundry Creditors', freight: 'Freight Inward', round: 'Round Off' };
 const tallyCfg = () => Object.assign({}, TALLY_DEF, settings().tally || {});
-// a stock item for Tally: new -> Create with its HSN; already in Tally but Nexus knows no HSN for it -> Alter that adds
-// only the HSN (nothing else on the item changes); already in Tally with an HSN -> nothing is sent
-function tStockItemXml(name, unit, hsn) {
-  hsn = String(hsn || '').replace(/\s+/g, '');
+// a stock item for Tally: new -> Create with its HSN and GST rate; already in Tally but Nexus knows no HSN for it -> Alter
+// that adds only the GST details (HSN + rate; nothing else on the item changes); already in Tally with an HSN -> nothing
+// is sent. The rate goes the way Tally keeps it: CGST and SGST/UTGST half each, IGST in full, for any state.
+function tStockItemXml(name, unit, hsn, gst) {
+  hsn = String(hsn || '').replace(/\s+/g, ''); const g = num(gst);
   const k = (tMast().items || []).find(y => tKey(y.n) === tKey(name));
-  if (k && (k.h || !hsn)) return '';
-  const hs = hsn ? '<GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>' +
-    '<GSTDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(hsn) + '</HSNCODE><TAXABILITY>Taxable</TAXABILITY><SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS></GSTDETAILS.LIST>' +
-    '<HSNDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(hsn) + '</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>' : '';
+  if (k && (k.h || (!hsn && !g))) return '';
+  const rd = (head, r) => '<RATEDETAILS.LIST><GSTRATEDUTYHEAD>' + head + '</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>' + (Math.round(r * 100) / 100) + '</GSTRATE></RATEDETAILS.LIST>';
+  const rates = g > 0 ? '<STATEWISEDETAILS.LIST><STATENAME>&#4; Any</STATENAME>' + rd('CGST', g / 2) + rd('SGST/UTGST', g / 2) + rd('IGST', g) +
+    '<RATEDETAILS.LIST><GSTRATEDUTYHEAD>Cess</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Not Applicable</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST></STATEWISEDETAILS.LIST>' : '';
+  const det = (hsn || g > 0) ? '<GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>' +
+    '<GSTDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><CALCULATIONTYPE>On Value</CALCULATIONTYPE>' + (hsn ? '<HSNCODE>' + tx(hsn) + '</HSNCODE>' : '') +
+    '<TAXABILITY>' + (g > 0 ? 'Taxable' : 'Exempt') + '</TAXABILITY><SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS>' + rates + '</GSTDETAILS.LIST>' +
+    (hsn ? '<HSNDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><HSNCODE>' + tx(hsn) + '</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>' : '') : '';
   return '<TALLYMESSAGE xmlns:UDF="TallyUDF"><STOCKITEM NAME="' + tx(name) + '" ACTION="' + (k ? 'Alter' : 'Create') + '"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST>' +
-    (k ? '' : '<BASEUNITS>' + tx(unit) + '</BASEUNITS>') + hs + '</STOCKITEM></TALLYMESSAGE>';
+    (k ? '' : '<BASEUNITS>' + tx(unit) + '</BASEUNITS>') + det + '</STOCKITEM></TALLYMESSAGE>';
 }
 // remember the stock items (and their HSN) Nexus has sent, so they are not sent again
 function tallyRememberItems(list) {
@@ -142,7 +147,7 @@ function tallyMastersXml(V) {
   const led = (name, parent, extra) => tallyHasLedger(name) ? '' : msg('<LEDGER NAME="' + tx(name) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(name) + '</NAME></NAME.LIST><PARENT>' + tx(parent) + '</PARENT>' + (extra || '') + '</LEDGER>');
   return tEnv('All Masters',
     units.map(u => msg('<UNIT NAME="' + tx(u) + '" ACTION="Create"><NAME>' + tx(u) + '</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>3</DECIMALPLACES></UNIT>')).join('') +
-    Array.from(new Map(V.lines.map(x => [tKey(x.name), x])).values()).map(x => tStockItemXml(x.name, x.unit, x.hsn)).join('') +
+    Array.from(new Map(V.lines.map(x => [tKey(x.name), x])).values()).map(x => tStockItemXml(x.name, x.unit, x.hsn, x.gst)).join('') +
     (V.partyNew ? led(V.v.name, c.party_group, tallyPartyXml(V)) : '') +
     led(c.purchase, 'Purchase Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') +
     (V.extra || []).filter(x => Math.abs(x.amt) >= 0.005).map(x => led(x.ledger, x.parent)).join('') +

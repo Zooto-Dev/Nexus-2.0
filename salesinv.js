@@ -93,7 +93,7 @@ function siVoucher(v) {
     (party.gstin ? '<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20170401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>' + (party.state ? '<PLACEOFSUPPLY>' + tx(party.state) + '</PLACEOFSUPPLY>' : '') + '<GSTIN>' + tx(party.gstin) + '</GSTIN></LEDGSTREGDETAILS.LIST>' : '');
   const masters = tEnv('All Masters',
     ((tMast().units || []).some(u => tKey(u) === tKey('PRS')) ? '' : msg('<UNIT NAME="PRS" ACTION="Create"><NAME>PRS</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>0</DECIMALPLACES></UNIT>')) +
-    (v.lines || []).map(l => tStockItemXml(l.name, 'PRS', l.hsn)).join('') +
+    (v.lines || []).map(l => tStockItemXml(l.name, 'PRS', l.hsn, l.gst)).join('') +
     msg('<VOUCHERTYPE NAME="' + tx(c.vch_type) + '" ACTION="Create"><NAME.LIST><NAME>' + tx(c.vch_type) + '</NAME></NAME.LIST><PARENT>Sales</PARENT><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD><PREVENTDUPLICATES>Yes</PREVENTDUPLICATES><ISACTIVE>Yes</ISACTIVE><AFFECTSSTOCK>Yes</AFFECTSSTOCK><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE></VOUCHERTYPE>') +
     led(party.name, c.debtor_group, partyX) + led(sales, 'Sales Accounts', '<AFFECTSSTOCK>Yes</AFFECTSSTOCK>') + led(c.round, 'Indirect Expenses') +
     (v.inter ? led(c.igst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>') : led(c.cgst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>') + led(c.sgst_out, 'Duties & Taxes', '<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>')));
