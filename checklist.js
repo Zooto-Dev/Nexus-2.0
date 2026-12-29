@@ -142,6 +142,8 @@ function clAbsent(doer, ymd) {
 setInterval(() => { try { clPresLoad(); } catch (e) { } }, 5 * 60000);
 function clPlanned(t, ymd) {
   if (t.planned && (t.freq === 'Once' || t.type === 'Delegation')) return new Date(t.planned);
+  // a task with a TAT in working hours (e.g. "give the plan date" within 3 hours): due that long after it was given
+  if (t.tat_hours && t.created_at) { try { return calInfo().addTat(new Date(t.created_at), { value: num(t.tat_hours), unit: 'hours' }); } catch (e) { return new Date(new Date(t.created_at).getTime() + num(t.tat_hours) * 3600000); } }
   const hm = t.time || CL_SHIFTS[t.shift || 'G'] || '17:30';
   return new Date(ymd + 'T' + hm + ':00');
 }
@@ -247,6 +249,7 @@ function clGotDate(t, ymd) {
   audit('delegation.date', d.title, d.doer + ' · plan date ' + fmtD(ymd) + ' (taken by ' + ME.name + ')');
   if (typeof pushTask === 'function') pushTask(d.id);
   if (typeof alarmFor === 'function') alarmFor('task', d);
+  if (norm(d.doer) !== norm(ME.doer || '') && typeof delMail === 'function') delMail(d);   // the task now reaches the doer: mail them
   flash('Plan date ' + fmtD(ymd) + ' set on the delegation for ' + esc(d.doer) + '.');
 }
 // debit note mail to the vendor (as in the old code): PDF attached, Purchase + Store team in CC, no-reply sender

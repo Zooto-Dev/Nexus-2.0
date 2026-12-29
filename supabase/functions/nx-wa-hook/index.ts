@@ -255,6 +255,22 @@ async function flowGet(db: any, me: string): Promise<Doc | null> {
 const flowPut = (db: any, me: string, f: Doc) => db.from('nx_docs').upsert({ collection: 'wa_flow', id: 'sa_' + me, data: { ...f, at: new Date().toISOString() }, updated_at: new Date().toISOString() }, { onConflict: 'collection,id' });
 const flowEnd = (db: any, me: string) => db.from('nx_docs').delete().eq('collection', 'wa_flow').eq('id', 'sa_' + me);
 const putDoc = (db: any, col: string, d: Doc) => db.from('nx_docs').insert({ collection: col, id: d.id, data: { ...d, rev: 1, updated_at: new Date().toISOString(), updated_by: d.by }, updated_at: new Date().toISOString() });
+// a mail to the doer through the company mailer (Apps Script, same secrets as nx-mail); logged in mail_queue like every Nexus mail
+async function mailTo(db: any, u: Doc, subject: string, body: string, ref: string) {
+  const to = String(u.email || '').trim().toLowerCase(); if (!/^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+$/.test(to)) return;
+  const url = Deno.env.get('GAS_MAIL_URL') || '', secret = Deno.env.get('GAS_MAIL_SECRET') || '';
+  const row: Doc = { id: newId('mq'), to, cc: '', subject: subject.slice(0, 250), body: body.slice(0, 20000), ref: ref.slice(0, 120), name: 'Nexus 2.0', no_reply: true, status: 'queued', at: new Date().toISOString(), kind: 'delegation' };
+  if (!/^https:\/\/script\.google\.com\//.test(url) || !secret) { row.status = 'failed'; row.error = 'Mail is not set up (GAS_MAIL_URL / GAS_MAIL_SECRET)'; }
+  else {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, to, cc: '', subject: row.subject, body: row.body, ref: row.ref, name: row.name, noReply: true }), redirect: 'follow' });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) { row.status = 'sent'; row.sent_at = new Date().toISOString(); } else { row.status = 'failed'; row.error = String(j.error || 'Apps Script answered ' + r.status).slice(0, 300); }
+    } catch (e) { row.status = 'failed'; row.error = String((e as Error).message || e).slice(0, 300); }
+  }
+  await db.from('nx_docs').insert({ collection: 'mail_queue', id: row.id, data: row, updated_at: new Date().toISOString() }).then(() => {}, () => {});
+}
+const APP = 'https://zooto-dev.github.io/Nexus-2.0/';
 const auditIt = (db: any, u: Doc, action: string, ref: string, detail: string) => db.from('nx_docs').insert({ collection: 'audit', id: newId('awt'), data: { at: new Date().toISOString(), user: u.name || '', user_id: u.id || '', action, ref: ref.slice(0, 120), detail } }).then(() => {}, () => {});
 
 const doerUsers = (users: Doc[]) => users.filter((u) => String(u.doer || '').trim()).sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -342,7 +358,19 @@ async function saMakeDelegation(db: any, to: string, sa: Doc, users: Doc[], job:
   if (how === 'get') d.date_pending = true;
   await putDoc(db, 'checklist', d);
   await auditIt(db, sa, 'delegation.create', d.title, d.doer + ' · ' + (ymd ? ymd + (job.time ? ' ' + job.time : '') : 'date to be taken') + ' · from WhatsApp');
-  if (how === 'date') { await waSend(db, to, text('✅ Delegated to ' + u.name + '\n📝 ' + d.title + '\n📅 Plan: ' + whenTxt(ymd, job.time || '') + NEXT), '[task] delegated · ' + u.name); return; }
+  if (how === 'date') {
+    await mailTo(db, u, 'New task from ' + (sa.name || 'Nexus') + ': ' + d.title, 'Dear ' + String(u.name || '').split(' ')[0] + ',\n\n' + (sa.name || 'Nexus') + ' has given you a task:\n\nTask: ' + d.title + '\nPlan: ' + whenTxt(ymd, job.time || '') + '\n\nPlease finish it by the plan time and mark it Done in Nexus (My Tasks):\n' + APP + '\n\nRegards,\nNexus 2.0', d.title);
+    await waSend(db, to, text('✅ Delegated to ' + u.name + '\n📝 ' + d.title + '\n📅 Plan: ' + whenTxt(ymd, job.time || '') + '\n✉ Mail sent to ' + u.name + NEXT), '[task] delegated · ' + u.name); return;
+  }
+  // "Get the date" by anyone but a Super Admin: the doer gives the plan date, within 3 working hours
+  if (!sa._sa) {
+    const g: Doc = { id: newId('wg'), type: 'Delegation', title: 'Give the plan date for: ' + job.title + ' (from ' + (sa.name || '') + ')', doer: u.doer, dept: u.department || '', email: u.email || '', shift: 'G', start: today, due: today, freq: 'Once', frequency: '', active: true, by: sa.name || '', done: {}, src: 'wa_date', kind: 'wa_getdate', del_id: d.id, ref: sa.doer || '', tat_hours: 3, need: { date: true, date_label: 'Plan date' }, created_at: now };
+    await putDoc(db, 'checklist', g);
+    await auditIt(db, sa, 'delegation.date_ask', d.title, d.doer + ' gives the plan date (3 working hours)');
+    await mailTo(db, u, 'Give the plan date: ' + job.title, 'Dear ' + String(u.name || '').split(' ')[0] + ',\n\n' + (sa.name || 'Nexus') + ' has given you a task:\n\nTask: ' + job.title + '\n\nPlease give its plan date within 3 working hours: Nexus → My Tasks → "Give the plan date for …" → Done, and enter the date.\n' + APP + '\n\nRegards,\nNexus 2.0', job.title);
+    await waSend(db, to, text('✅ Delegated to ' + u.name + '\n📝 ' + d.title + '\n📅 ' + u.name + ' has to give the plan date within 3 working hours (task + mail sent).' + NEXT), '[task] delegated · date by doer');
+    return;
+  }
   const { data: sRow } = await db.from('nx_docs').select('data').eq('collection', 'settings').eq('id', 'main').maybeSingle();
   const takerName = String(((sRow?.data || {}) as Doc).wa_date_taker || 'JYOTI');
   const tk = users.find((x) => String(x.doer || '').toLowerCase() === takerName.toLowerCase()) || users.find((x) => String(x.name || '').toLowerCase().includes(takerName.toLowerCase()));

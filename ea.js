@@ -26,7 +26,19 @@ function eaDelegate(task, doer, date, src, ref, need) {
   audit('delegation.create', r.title, r.doer + ' · ' + fmtD(date) + (ref ? ' · ' + ref : ''));
   if (typeof pushTask === 'function') pushTask(r.id);   // the doer's phone gets told at once
   if (typeof alarmFor === 'function') alarmFor('task', r);   // and it rings again when the planned time arrives
+  if (['ea', 'mom', 'decision'].includes(r.src)) delMail(r);   // a delegation a person gave: the doer gets a mail too
   return r;
+}
+// mail to the doer of a delegation (Nexus's own tasks like material inwarding do not mail)
+function delMail(r) {
+  if (!CLOUD || DEMO || !r) return;
+  const u = clUserOf(r.doer); const to = String(u.email || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) || /@nexus\.local$/i.test(to)) return;
+  const by = r.by || ME.name; const when = r.planned ? fmtDT(r.planned) : r.start ? fmtD(r.start) : '';
+  const body = 'Dear ' + String(u.name || r.doer).split(' ')[0] + ',\n\n' + by + ' has given you a task:\n\nTask: ' + r.title + (when ? '\nPlan: ' + when : '') + (r.ref ? '\nReference: ' + r.ref : '') +
+    '\n\nPlease finish it by the plan date and mark it Done in Nexus (My Tasks):\n' + location.origin + location.pathname.replace(/[^/]*$/, '') + '\n\nRegards,\nNexus 2.0';
+  const mq = Store.put('mail_queue', { id: uid(), to, subject: 'New task from ' + by + ': ' + r.title, body, ref: r.title.slice(0, 120), name: 'Nexus 2.0', no_reply: true, status: 'queued', at: nowIso(), by: ME.name, kind: 'delegation' });
+  if (typeof mailSend === 'function') mailSend(mq.id);
 }
 const eaPointStatus = cl => { if (!cl) return { status: 'Pending', by: '', at: '' }; const dn = clDoneOf(cl, cl.start); if (dn && dn.at) return { status: 'Done', by: dn.by, at: dn.at }; return { status: clPlanned(cl, cl.start) < new Date() ? 'Overdue' : 'Pending' }; };
 

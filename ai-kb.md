@@ -1672,7 +1672,9 @@ Keywords: whatsapp task, delegate on whatsapp, to-do whatsapp, get the date, pla
 - A Super Admin, or anyone ticked in Settings → AI access, from the mobile number saved on their Nexus login, to the company WhatsApp number.
 - Send **Hi** → Super Admin gets three buttons: **Delegation**, **To-do**, **Ask Nexus**; anyone else with AI access gets **Delegation** and **Ask Nexus**. The mode picked stays for an hour, so several tasks can be sent one after another; "Hi" again brings the menu.
 - **Delegation**: write it the normal way, e.g. "Need Beluga details till 6:30 today by Hadmat". The AI reads the task, the doer and the plan date / time. Only what is missing is asked: the doer (type the name in any spelling; when more than one person fits, their names come as buttons) and the date (**Today** or **Get the date**).
-- **Get the date**: the delegation waits (EA › Delegation shows it under "Waiting for the plan date") and Jyoti gets a task "Get the plan date from <doer> for: <task>". When she marks it done she must enter the date; the delegation then gets that plan date and goes to the doer.
+- **Get the date** by a Super Admin: the delegation waits (EA › Delegation shows it under "Waiting for the plan date") and Jyoti gets a task "Get the plan date from <doer> for: <task>". When she marks it done she must enter the date; the delegation then gets that plan date and goes to the doer.
+- **Get the date** by anyone else: the doer gets the task "Give the plan date for: <task>" with a TAT of 3 working hours (and a mail). At Done they enter the date and the delegation gets it. Not done in time = delayed like any task (score, escalation).
+- **Mail**: every delegation mails the doer (WhatsApp, EA, MOM, CEO decision) — at once when it has a date, or when the date gets entered.
 - **To-do**: e.g. "Call Bata tomorrow 11 am" goes to the Super Admin's own To-do list. No day in the message → Today / Tomorrow / Other date. No time → 6:00 PM.
 - **Ask Nexus**: questions about orders, POs, stock … are answered from Nexus data.
 - A message sent without picking a mode gets the menu, and is done in the mode then picked. Type `cancel` to drop a half-done step.
