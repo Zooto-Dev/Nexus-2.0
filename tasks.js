@@ -37,8 +37,9 @@ const CL_PROC = { po_inw: 'Material Inwarding', ppt: 'Packaging PPT upload', mom
 function clProcOf(t, title) { if (t.src && CL_PROC[t.src]) return CL_PROC[t.src]; if (t.kind && CL_PROC[t.kind]) return CL_PROC[t.kind]; if (/^material inwarding/i.test(String(title || t.title || ''))) return 'Material Inwarding'; if (t.auto || t.src) return String(title || t.title || '').split(/ — | for | · |: /)[0].trim() || String(title || ''); return String(title || t.title || ''); }
 /* Payroll Admin / HR tickets: loaded through nx-hr every 5 minutes (Admin gets all, others their own), kept in memory only. */
 const HRT = { at: 0, busy: false, list: null, err: '' };
-const hrtCfg = () => Object.assign({ from: '2026-12-29T09:30:00+05:30', tat: { URGENT: { value: 4, unit: 'hours' }, HIGH: { value: 1, unit: 'days' }, NORMAL: { value: 2, unit: 'days' }, LOW: { value: 3, unit: 'days' } } }, settings().hr_tickets || {});
-const hrtTat = p => (hrtCfg().tat || {})[String(p || '').toUpperCase()] || { value: 2, unit: 'days' };
+const hrtCfg = () => Object.assign({ from: '2026-12-29T09:30:00+05:30', tat: {}, tat_all: { value: 3, unit: 'days' } }, settings().hr_tickets || {});
+// 3 working days for every ticket (settings.hr_tickets.tat can still set one priority apart)
+const hrtTat = p => (hrtCfg().tat || {})[String(p || '').toUpperCase()] || hrtCfg().tat_all || { value: 3, unit: 'days' };
 function hrtRows() {
   if (!HRT.list && !HRT.busy && Date.now() - HRT.at > 60000) setTimeout(hrtLoad, 0);
   return HRT.list || [];
@@ -775,11 +776,42 @@ function escL1Card(who) {
   const ready = mine.filter(escCanUp).length;
   return '<div class="sa-lbl">Tickets — yours to follow up</div>' + saCard({ title: 'Tickets', n: mine.length, tone: 'bad', ico: 'alert', link: '#/pcdesk', linkText: 'PC Desk', empty: 'No open ticket', sub: ready ? ready + ' can be escalated now' : '', body: escTable(mine.slice(0, 15), false) });
 }
+/* Super Admin home → Delegation: what I gave, to whom, and how far it is. Mine = delegated by my name; the toggle
+   shows everyone's delegations. Waiting for a date = sent with "Get the date", not yet dated. */
+const SD_UI = { who: 'me', f: 'open' };
+function saDelHtml() {
+  const mine = t => SD_UI.who === 'all' || norm(t.by || '') === norm(ME.name || '');
+  const rows = (typeof eaDelegations === 'function' ? eaDelegations() : []).filter(r => mine(r.t));
+  const wait = Store.all('checklist').filter(t => t.date_pending && t.active !== false && !t.demo && mine(t));
+  const done = rows.filter(r => r.status === 'Done'), late = done.filter(r => r.delay > 0), over = rows.filter(r => r.status === 'Overdue');
+  const open = rows.filter(r => r.status !== 'Done' && r.status !== 'Excused' && r.status !== 'Not done');
+  const pct = rows.length ? Math.round(done.length * 100 / rows.length) : 0;
+  const k = (l, v, cls, sub) => '<div class="dk-c"><span class="l">' + l + '</span><span class="v ' + (cls || '') + '">' + v + '</span><span class="s">' + (sub || '') + '</span></div>';
+  let h = '<div class="toolbar">' + seg('sdWho', [{ v: 'me', l: 'Given by me' }, { v: 'all', l: 'All delegations' }], SD_UI.who) + '<span class="grow"></span>' +
+    seg('sdF', [{ v: 'open', l: 'Open' }, { v: 'over', l: 'Overdue' }, { v: 'done', l: 'Done' }, { v: 'all', l: 'All' }], SD_UI.f) + '<a class="btn sm" href="#/ea">EA › Delegation</a></div>';
+  h += '<div class="dk">' + k('Given', rows.length + wait.length, '', 'all delegations') + k('Done', done.length, 'done-txt', pct + '% of given') +
+    k('Done late', late.length, late.length ? 'late-txt' : '', 'after the plan date') + k('Open', open.length, 'pend-txt', 'not done yet') +
+    k('Overdue', over.length, over.length ? 'late-txt' : '', 'past the plan date') + k('Waiting for date', wait.length, '', '"Get the date"') + '</div>';
+  // by doer: how each person is doing with what was given
+  const by = new Map(); rows.forEach(r => { const d = r.doer || '-'; const x = by.get(d) || { d, n: 0, done: 0, late: 0, over: 0, open: 0 }; x.n++; if (r.status === 'Done') { x.done++; if (r.delay > 0) x.late++; } else if (r.status === 'Overdue') x.over++; else x.open++; by.set(d, x); });
+  const doers = Array.from(by.values()).sort((a, b) => b.over - a.over || b.n - a.n);
+  h += '<div class="sa-lbl">By person</div><div class="tbl-wrap"><table class="nofilter nopage sa-tb"><tr><th>Doer</th><th class="num">Given</th><th class="num">Done</th><th class="num">On time</th><th class="num">Done late</th><th class="num">Overdue</th><th class="num">Open</th></tr>' +
+    (doers.length ? doers.map(x => '<tr><td><b>' + esc(x.d) + '</b></td><td class="num">' + x.n + '</td><td class="num">' + x.done + '</td><td class="num">' + (x.done ? Math.round((x.done - x.late) * 100 / x.done) + '%' : '—') + '</td><td class="num' + (x.late ? ' late-txt' : '') + '">' + x.late + '</td><td class="num' + (x.over ? ' late-txt' : '') + '">' + x.over + '</td><td class="num">' + x.open + '</td></tr>').join('') : '<tr><td colspan="7" class="empty">No delegations yet</td></tr>') + '</table></div>';
+  // the tasks themselves
+  const list = (SD_UI.f === 'open' ? open : SD_UI.f === 'over' ? over : SD_UI.f === 'done' ? done : rows).slice().sort((a, b) => (a.status === 'Done') - (b.status === 'Done') || (b.delay || 0) - (a.delay || 0) || a.planned - b.planned);
+  const st = r => r.status === 'Done' ? (r.delay > 0 ? '<span class="st Late">Done late</span>' : '<span class="st Done">Done on time</span>') : r.status === 'Overdue' ? '<span class="st Late">Overdue</span>' : '<span class="st Pending">' + esc(r.status) + '</span>';
+  h += '<div class="sa-lbl">Tasks</div><div class="tbl-wrap"><table class="nofilter sa-tb" data-pg="sa_del"><tr><th>Task</th><th>Doer</th><th>From</th>' + (SD_UI.who === 'all' ? '<th>Given by</th>' : '') + '<th>Plan</th><th>Status</th><th>Done on</th><th class="num">Delay</th><th>Remark</th></tr>' +
+    (wait.length && SD_UI.f !== 'done' ? wait.map(t => '<tr><td>' + esc(t.title) + '</td><td>' + esc(t.doer) + '</td><td>' + esc(CL_SRC[t.src] || 'Delegation') + '</td>' + (SD_UI.who === 'all' ? '<td>' + esc(t.by || '') + '</td>' : '') + '<td class="muted">date being taken</td><td><span class="st Waiting">Waiting for date</span></td><td></td><td></td><td></td></tr>').join('') : '') +
+    (list.length ? list.map(r => '<tr><td>' + esc(r.task) + '</td><td>' + esc(r.doer) + '</td><td>' + esc(CL_SRC[r.t.src] || 'EA delegation') + '</td>' + (SD_UI.who === 'all' ? '<td>' + esc(r.t.by || '') + '</td>' : '') +
+      '<td class="nowrap">' + fmtDT(r.planned) + '</td><td>' + st(r) + '</td><td class="nowrap">' + (r.actual ? fmtDT(r.actual) : '') + '</td><td class="num' + (r.delay ? ' late-txt' : '') + '">' + (r.delay ? fmtDelay(r.delay) : '') + '</td><td>' + esc(r.remark || '') + '</td></tr>').join('')
+      : (wait.length && SD_UI.f !== 'done' ? '' : '<tr><td colspan="9" class="empty">Nothing here</td></tr>')) + '</table></div>';
+  return h;
+}
 /* ================= The Super Admin home: one tab bar, one section per tab =================
    Every section lives in exactly one tab, so nothing mixes. SX_UI.tab says which tab is open;
    a doer row elsewhere can deep-link into the Score tab by setting it to 'score'. */
 const SA_TABS = [{ v: 'apr', l: 'Approvals' }, { v: 'esc', l: 'Escalations' }, { v: 'mny', l: 'COGS' },
-  { v: 'exc', l: 'Excess' }, { v: 'dly', l: 'Delay' }, { v: 'score', l: 'Score' }, { v: 'tkt', l: 'Tickets' }, { v: 'req', l: 'My requests' }];
+  { v: 'exc', l: 'Excess' }, { v: 'dly', l: 'Delay' }, { v: 'score', l: 'Score' }, { v: 'del', l: 'Delegation' }, { v: 'tkt', l: 'Tickets' }, { v: 'req', l: 'My requests' }];
 function saTabBar(tab, n) {
   return '<div class="sa-lbl">Section</div><div class="sa-tabbar">' + SA_TABS.map(t => '<button type="button" class="sa-tb-b' + (t.v === tab ? ' on' : '') +
     '" data-act="sx-tab" data-v="' + t.v + '">' + esc(t.l) + (n[t.v] ? '<span class="sa-tb-n">' + qtyFmt(n[t.v]) + '</span>' : '') + '</button>').join('') + '</div>';
@@ -814,6 +846,8 @@ function saHomeHtml(names) {
   const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="' + (pg === 'sa_proc' ? '' : 'nofilter ') + 'nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
   const dl = m => m ? '<span class="late-txt">' + fmtDelay(m) + '</span>' : '';
 
+  // ---- Delegation: the tasks this Super Admin gave (EA, MOM, CEO decision, WhatsApp) and how far each one is ----
+  if (tab === 'del') return h + saDelHtml();
   // ---- Tickets: every ticket not yet closed ----
   if (tab === 'tkt') return h + '<div class="sa-lbl">Open tickets</div>' + tktHomeCard();
 

@@ -57,7 +57,7 @@ if (window.NX_APP === 'mobile') (function () {
         .sort((a, b) => { const o = { Delayed: 0, 'Not done': 1, Pending: 2, Upcoming: 3, Completed: 4, Excused: 5 }; return (o[a.status] - o[b.status]) || (b.delay || 0) - (a.delay || 0) || (a.planned || 0) - (b.planned || 0); });
       const chip = (v, l) => '<a class="mb-chip' + (MOB.f === v ? ' on' : '') + '" data-act="mb-f" data-v="' + v + '">' + l + ' ' + n(v) + '</a>';
       if (MOB.push === '') mobPushRead();
-      setMain(mobNudge() + '<div class="mb-chips">' + chip('open', 'Open') + chip('Delayed', 'Late') + chip('Pending', 'Today') + chip('Upcoming', 'Later') + chip('Completed', 'Done') + '</div>' +
+      setMain(mobNudge() + '<div style="display:flex;justify-content:flex-end;margin:4px 0"><button class="btn sm" data-act="find-email">✉ Find email</button></div><div class="mb-chips">' + chip('open', 'Open') + chip('Delayed', 'Late') + chip('Pending', 'Today') + chip('Upcoming', 'Later') + chip('Completed', 'Done') + '</div>' +
         (list.length ? list.map(t => '<div class="mb-card' + (t.status === 'Delayed' || t.status === 'Not done' ? ' late' : '') + '">' +
           '<div class="mb-t">' + esc(t.task) + '</div>' +
           '<div class="mb-m">' + esc([t.src, t.ref, t.party].filter(Boolean).join(' · ')) + '</div>' +

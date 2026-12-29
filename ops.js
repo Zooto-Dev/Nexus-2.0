@@ -177,6 +177,7 @@ VIEWS.home = {
     // header
     let h = '<div class="dhd"><div><h1>Good ' + (new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening') + ', ' + esc(ME.name.split(' ')[0]) + '</h1><div class="muted small">' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + esc(settings().company || '') + '</div></div><span class="grow"></span>' +
       (pick ? '<label class="small muted">Showing <select id="htWho">' + doers.map(d => '<option' + (norm(d) === norm(who) ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select></label>' + (who && !self ? '<button class="btn sm primary" data-act="sx-open" data-t="doer" data-k="' + esc(who) + '">Full summary</button>' : '') : '') +
+      '<button class="btn sm" data-act="find-email">✉ Find email</button>' +
       '<button class="btn sm" data-act="home-feedback">Feedback</button>' +
       '<button class="btn sm primary" data-act="home-ticket">+ Raise Ticket</button>' +
       (sa && Store.all('checklist').some(t => t.demo) ? '<button class="btn sm danger" data-act="ht-demo-del" data-confirm="Remove all demo tasks?">Remove demo tasks</button>' : '') + '</div>';
@@ -187,6 +188,7 @@ VIEWS.home = {
       setMain(h);
       onSeg(e => { const k = e.target.dataset.seg;
         if (k === 'sxTab') { if (e.detail !== 'score') SX_UI.open = null; SX_UI.tab = e.detail; VIEWS.home.render(); window.scrollTo(0, 0); return; }
+        if (k === 'sdWho') SD_UI.who = e.detail; else if (k === 'sdF') SD_UI.f = e.detail; else
         if (k === 'mrf') MR_UI.f = e.detail; else if (k === 'sxView') SX_UI.view = e.detail; else if (k === 'sxGran') SX_UI.gran = e.detail; else if (k === 'sxMx') SX_UI.mx = e.detail;
         else if (k === 'pfPer') PF_UI.per = e.detail; else if (k === 'pfSort') PF_UI.sort = e.detail; else return;
         VIEWS.home.render(); });
@@ -1011,3 +1013,31 @@ function tktHomeCard() {
       '<td class="' + (/High|Critical|Urgent/.test(t.priority || '') ? 'late-txt' : '') + '">' + esc(t.priority || '') + '</td><td>' + esc(t.status || '') + (late(t) ? ' <span class="late-txt small">· overdue</span>' : '') + '</td>' +
       '<td>' + esc(t.assignee || '—') + '</td><td class="num">' + ago(t.at) + '</td></tr>').join('') + '</table></div></div>';
 }
+
+/* Find email: anyone in Nexus can look up a colleague's email by name, department, designation or employee code. */
+ACTIONS['find-email'] = () => {
+  document.querySelectorAll('#feDlg').forEach(x => x.remove());
+  const d = document.createElement('div'); d.className = 'dlg-back'; d.id = 'feDlg';
+  d.innerHTML = '<div class="dlg" style="max-width:760px;width:96vw"><div class="dlg-h" style="display:flex;align-items:center;gap:8px"><b>Find email</b><span class="grow"></span><button class="btn ghost sm" data-fe-x>✕</button></div>' +
+    '<input id="feQ" autocomplete="off" placeholder="Type a name, department, designation or employee code" style="width:calc(100% - 40px);box-sizing:border-box">' +
+    '<div id="feOut" style="max-height:60vh;overflow:auto"></div></div>';
+  document.body.appendChild(d);
+  const people = Store.all('users').filter(u => u.active !== false && String(u.email || '').includes('@') && !/@nexus\.local$/i.test(u.email || ''))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  const draw = () => {
+    const w = norm($('#feQ', d).value).split(/\s+/).filter(Boolean);
+    const hit = people.filter(u => { const s = norm([u.name, u.doer, u.department, u.designation, u.emp_code, u.email].join(' ')); return w.every(x => s.includes(x)); });
+    $('#feOut', d).innerHTML = hit.length ? '<table class="bomflat nofilter nopage"><tr><th>Name</th><th>Department</th><th>Email</th><th></th></tr>' + hit.slice(0, 60).map(u =>
+      '<tr><td><b>' + esc(u.name || u.doer) + '</b><div class="small muted">' + esc([u.designation, u.emp_code].filter(Boolean).join(' · ')) + '</div></td><td>' + esc(u.department || '') + '</td>' +
+      '<td><a href="mailto:' + esc(u.email) + '">' + esc(u.email) + '</a></td><td><button class="btn sm" data-fe-copy="' + esc(u.email) + '">Copy</button></td></tr>').join('') + '</table>'
+      : '<div class="empty" style="padding:14px">Nobody found</div>';
+  };
+  d.addEventListener('input', e => { if (e.target.id === 'feQ') draw(); });
+  d.addEventListener('click', e => {
+    if (e.target === d || e.target.closest('[data-fe-x]')) { d.remove(); return; }
+    const c = e.target.closest('[data-fe-copy]'); if (!c) return;
+    const v = c.dataset.feCopy;
+    (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => flash('Copied ' + esc(v)), () => { const t = document.createElement('textarea'); t.value = v; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); flash('Copied ' + esc(v)); });
+  });
+  draw(); setTimeout(() => { const q = $('#feQ', d); if (q) q.focus(); }, 30);
+};
