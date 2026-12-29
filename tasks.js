@@ -323,7 +323,8 @@ function scoreRows(from, to, rowsIn, withDemo) {
   const f = from ? new Date(from + 'T00:00:00') : null, tt = to ? new Date(to + 'T23:59:59') : null; const now = new Date();
   // a DONE task counts on the day it was done (also when done before its plan date); an open one on its plan date, once that has come
   const when = t => t.done ? t.actual : t.planned;
-  const rows = (rowsIn || allTasks()).filter(t => t.planned && t.doer && t.doer !== 'SYSTEM' && (withDemo || !t.demo) && (t.done || t.planned <= now) && (!f || when(t) >= f) && (!tt || when(t) <= tt));
+  // tickets are not scored (they show in the task lists, but do not count for or against anyone)
+  const rows = (rowsIn || allTasks()).filter(t => t.planned && t.doer && t.doer !== 'SYSTEM' && t.src0 !== 'Ticket' && !String(t.key || '').startsWith('tk|') && (withDemo || !t.demo) && (t.done || t.planned <= now) && (!f || when(t) >= f) && (!tt || when(t) <= tt));
   const m = {};
   rows.forEach(t => {
     const k = t.doer; const s = m[k] || (m[k] = { doer: k, dept: t.dept, total: 0, completed: 0, pending: 0, overdue: 0, onTime: 0, late: 0, monthly: {}, tasks: [] });
