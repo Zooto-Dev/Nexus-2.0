@@ -6,7 +6,7 @@
 // checks the brand against the sender's number again. Sending uses WA_TOKEN / WA_PHONE_ID.
 // Ask Nexus on WhatsApp: a text from the mobile of a user ticked in Settings → AI access (settings.ai_users) is answered
 // by the AI from Nexus data (read only; contact fields stripped). Needs ANTHROPIC_API_KEY. Nobody else gets an AI answer.
-// Super Admin on WhatsApp: "Hi" gives the menu Delegation / To-do / Ask Nexus; a message in Delegation or To-do is read by
+// WhatsApp menu (Super Admin, or a user with AI access): "Hi" gives Delegation / To-do / Ask Nexus (To-do for Super Admins only); a message in Delegation or To-do is read by
 // the AI for the task, doer and plan date / time, and only what is missing is asked (see saTask).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import Anthropic from 'npm:@anthropic-ai/sdk';
@@ -206,7 +206,8 @@ async function orderBot(db: any, m: Doc) {
 }
 
 /* ---------------- Super Admin on WhatsApp: Delegation / To-do / Ask Nexus ----------------
-   Only a Super Admin (role = the system role) whose Nexus mobile matches the sender. "Hi" brings the menu. The picked mode
+   A Super Admin (role = the system role) or a user ticked in Settings → AI access, whose Nexus mobile matches the sender.
+   "Hi" brings the menu: Super Admin Delegation / To-do / Ask Nexus; anyone else Delegation / Ask Nexus. The picked mode
    stays for an hour, so several tasks can be sent one after another. In Delegation / To-do each message is read by the AI:
    the task, the doer (by / to / ko …) and the plan date and time. Only what is missing is asked: the doer (typed, any
    spelling; several matches come as buttons) and the date (Delegation: Today or "Get the date"; To-do: Today / Tomorrow /
@@ -235,11 +236,14 @@ function parseYmd(t0: string): string | null {
   if (isNaN(dt.getTime()) || dt.getUTCDate() !== d || dt.getUTCMonth() !== m - 1) return null;
   return dt.toISOString().slice(0, 10);
 }
+// who may use the WhatsApp menu: a Super Admin (all of it), or a user ticked in Settings → AI access (Delegation + Ask Nexus)
 async function saUserOf(db: any, me: string) {
-  const [{ data: rr }, { data: ur }] = await Promise.all([db.from('nx_docs').select('data').eq('collection', 'roles'), db.from('nx_docs').select('data').eq('collection', 'users')]);
+  const [{ data: rr }, { data: ur }, { data: sRow }] = await Promise.all([db.from('nx_docs').select('data').eq('collection', 'roles'), db.from('nx_docs').select('data').eq('collection', 'users'), db.from('nx_docs').select('data').eq('collection', 'settings').eq('id', 'main').maybeSingle()]);
   const sys = new Set((rr || []).map((r: Doc) => r.data).filter((r: Doc) => r && r.system).map((r: Doc) => String(r.id)));
+  const ai: string[] = ((sRow?.data || {}) as Doc).ai_users || [];
   const users = (ur || []).map((r: Doc) => r.data).filter((u: Doc) => u && u.active !== false);
-  const sa = users.find((u: Doc) => sys.has(String(u.role_id || u.role || '')) && last10(u.mobile) === me);
+  const u = users.find((x: Doc) => last10(x.mobile) === me && (sys.has(String(x.role_id || x.role || '')) || ai.includes(String(x.id))));
+  const sa = u ? { ...u, _sa: sys.has(String(u.role_id || u.role || '')) } : null;
   return { sa, users };
 }
 async function flowGet(db: any, me: string): Promise<Doc | null> {
@@ -349,7 +353,8 @@ async function saMakeDelegation(db: any, to: string, sa: Doc, users: Doc[], job:
   await waSend(db, to, text('✅ Delegated to ' + u.name + '\n📝 ' + d.title + '\n📅 Plan date: ' + tk.name + ' will take it from ' + u.name + '. The task reaches ' + u.name + ' as soon as the date is entered.' + NEXT), '[task] delegated · date by ' + tk.name);
 }
 const MODE_NAME: Record<string, string> = { del: 'Delegation', todo: 'To-do', ask: 'Ask Nexus' };
-const menuBtns = (n: string): [string, string][] => [['wd|' + n + '|m|del', 'Delegation'], ['wd|' + n + '|m|todo', 'To-do'], ['wd|' + n + '|m|ask', 'Ask Nexus']];
+// Super Admin: Delegation / To-do / Ask Nexus; anyone else with AI access: Delegation / Ask Nexus
+const menuBtns = (n: string, full = true): [string, string][] => full ? [['wd|' + n + '|m|del', 'Delegation'], ['wd|' + n + '|m|todo', 'To-do'], ['wd|' + n + '|m|ask', 'Ask Nexus']] : [['wd|' + n + '|m|del', 'Delegation'], ['wd|' + n + '|m|ask', 'Ask Nexus']];
 const askPlanDate = (db: any, to: string, f: Doc, u: Doc) => waSend(db, to, buttons('Doer: ' + u.name + (u.department ? ' (' + u.department + ')' : '') + '\n📝 ' + f.job.title + '\n\nPlan date?', [['wd|' + f.nonce + '|dd|today', 'Today'], ['wd|' + f.nonce + '|dd|get', 'Get the date'], ['wd|' + f.nonce + '|del', 'Change doer']]), '[task] plan date');
 // the doer is known: finish with the date from the message, or ask for it
 async function delWithDoer(db: any, to: string, me: string, sa: Doc, users: Doc[], f: Doc, u: Doc) {
@@ -392,10 +397,10 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
   if (pick) {
     await logIn(String(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || ''), 'interactive');
     const p = pick.split('|');
-    if (!f || p[1] !== f.nonce) { await waSend(db, from, buttons('That choice has expired. What do you want to do?', menuBtns((await newMenu(db, me)).nonce)), '[task] expired → menu'); return true; }
+    if (!f || p[1] !== f.nonce) { await waSend(db, from, buttons('That choice has expired. What do you want to do?', menuBtns((await newMenu(db, me)).nonce, sa._sa)), '[task] expired → menu'); return true; }
     const what = p[2], arg = p[3] || '';
     if (what === 'm') {
-      const mode = ['del', 'todo', 'ask'].includes(arg) ? arg : 'ask';
+      const mode = ['del', 'todo', 'ask'].includes(arg) && (arg !== 'todo' || sa._sa) ? arg : 'ask';   // To-do is for Super Admins only
       const nf: Doc = { nonce: f.nonce, mode, step: 'mode' }; await flowPut(db, me, nf);
       if (f.pending) {   // the message sent before the menu is done in the mode just picked
         if (mode === 'ask') { const ok = await staffAi(db, { id: 'p' + f.nonce + Date.now().toString(36), from, type: 'text', text: { body: f.pending } }); if (!ok) await waSend(db, from, text('Ask Nexus is not switched on for your login (Settings → AI access).'), '[task] no ai'); return true; }
@@ -405,7 +410,7 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
       await waSend(db, from, text('*' + MODE_NAME[mode] + '* ✔\n' + hint + '\n\n("Hi" any time for the menu)'), '[task] mode ' + mode);
       return true;
     }
-    if (!f.job) { await waSend(db, from, buttons('That choice has expired. What do you want to do?', menuBtns((await newMenu(db, me)).nonce)), '[task] expired → menu'); return true; }
+    if (!f.job) { await waSend(db, from, buttons('That choice has expired. What do you want to do?', menuBtns((await newMenu(db, me)).nonce, sa._sa)), '[task] expired → menu'); return true; }
     if (what === 'td') {
       if (arg === 'other') { await flowPut(db, me, { ...f, step: 'todo_date_text' }); await waSend(db, from, text('Type the date, e.g. 31-12 or 5 Jan.'), '[task] type date'); return true; }
       const ymd = arg === 'tom' ? istYmd(new Date(istNow().getTime() + 86400000)) : istYmd();
@@ -427,7 +432,7 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
   // Hi (or any greeting): the menu
   if (/^(hi+|hello+|hey+|hii+|helo|namaste|namaskar|menu|start)[\s!.]*$/i.test(q)) {
     await logIn(q, 'text'); const nf = await newMenu(db, me);
-    await waSend(db, from, buttons('Hello ' + String(sa.name || '').split(' ')[0] + '! What do you want to do?', menuBtns(nf.nonce)), '[task] menu');
+    await waSend(db, from, buttons('Hello ' + String(sa.name || '').split(' ')[0] + '! What do you want to do?', menuBtns(nf.nonce, sa._sa)), '[task] menu');
     return true;
   }
   if (/^(cancel|stop|chhodo|rehne do)$/i.test(q) && f) { await logIn(q, 'text'); await flowEnd(db, me); await waSend(db, from, text('Cancelled. "Hi" for the menu.'), '[task] cancelled'); return true; }
@@ -440,11 +445,11 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
   if (f && f.step === 'doer' && f.job && q.split(/\s+/).length <= 4) { await logIn(q, 'text'); await delFindDoer(db, from, me, sa, users, f, q, true); return true; }
   // the mode picked from the menu
   if (f && f.mode === 'ask') { await flowPut(db, me, { nonce: f.nonce, mode: 'ask', step: 'mode' }); return false; }   // Ask Nexus answers it (staffAi)
-  if (f && (f.mode === 'del' || f.mode === 'todo')) { await logIn(q, 'text'); await saJob(db, from, me, sa, users, f, q); return true; }
+  if (f && (f.mode === 'del' || (f.mode === 'todo' && sa._sa))) { await logIn(q, 'text'); await saJob(db, from, me, sa, users, f, q); return true; }
   // no mode yet: the menu, and the message is kept for the choice
   await logIn(q, 'text');
   const nf = await newMenu(db, me, q);
-  await waSend(db, from, buttons('📩 "' + cut(q, 200) + '"\n\nWhat should I do with this?', menuBtns(nf.nonce)), '[task] menu for message');
+  await waSend(db, from, buttons('📩 "' + cut(q, 200) + '"\n\nWhat should I do with this?', menuBtns(nf.nonce, sa._sa)), '[task] menu for message');
   return true;
 }
 async function newMenu(db: any, me: string, pending?: string) {

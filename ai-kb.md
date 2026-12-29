@@ -1669,8 +1669,8 @@ Keywords: hsn tally, hsn missing in tally, tally helper removed
 
 ## Task from WhatsApp (Super Admin) — Delegation, To-do, Ask Nexus
 Keywords: whatsapp task, delegate on whatsapp, to-do whatsapp, get the date, plan date, Jyoti, hi menu
-- Only a Super Admin, from the mobile number saved on their Nexus login, to the company WhatsApp number.
-- Send **Hi** → three buttons: **Delegation**, **To-do**, **Ask Nexus**. The mode picked stays for an hour, so several tasks can be sent one after another; "Hi" again brings the menu.
+- A Super Admin, or anyone ticked in Settings → AI access, from the mobile number saved on their Nexus login, to the company WhatsApp number.
+- Send **Hi** → Super Admin gets three buttons: **Delegation**, **To-do**, **Ask Nexus**; anyone else with AI access gets **Delegation** and **Ask Nexus**. The mode picked stays for an hour, so several tasks can be sent one after another; "Hi" again brings the menu.
 - **Delegation**: write it the normal way, e.g. "Need Beluga details till 6:30 today by Hadmat". The AI reads the task, the doer and the plan date / time. Only what is missing is asked: the doer (type the name in any spelling; when more than one person fits, their names come as buttons) and the date (**Today** or **Get the date**).
 - **Get the date**: the delegation waits (EA › Delegation shows it under "Waiting for the plan date") and Jyoti gets a task "Get the plan date from <doer> for: <task>". When she marks it done she must enter the date; the delegation then gets that plan date and goes to the doer.
 - **To-do**: e.g. "Call Bata tomorrow 11 am" goes to the Super Admin's own To-do list. No day in the message → Today / Tomorrow / Other date. No time → 6:00 PM.
