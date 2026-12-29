@@ -895,7 +895,10 @@ function fmsAutoRun(force) {
       if (!def.status || def.status.type !== 'auto') return;
       const s = r.steps[def.id]; if (!s || !(s.status === 'Pending' || s.status === 'Late') || !stepShown(s)) return;
       const rule = FMS_RULES.find(x => x.id === def.status.rule); if (!rule) return;
-      const at = rule.check(o, def.status.field);
+      let at = rule.check(o, def.status.field);
+      // a repeat order: the BOM was made (or approved) before this step was even due, so the step is done at its own
+      // planned time — plan = actual — and the next steps are planned from there, never from the old BOM date
+      if (at && s.planned && new Date(at) < new Date(s.planned)) at = new Date(s.planned).toISOString();
       if (at) { o.actuals = o.actuals || {}; o.actuals[def.id] = at; o.done_by = o.done_by || {}; o.done_by[def.id] = 'System'; changed = true; }
     });
     // self-heal: a BOM step the system closed although this line's own colour has no such BOM (an older build closed it
@@ -905,6 +908,12 @@ function fmsAutoRun(force) {
       if (!(o.actuals || {})[def.id] || (o.done_by || {})[def.id] !== 'System') return;
       const rule = FMS_RULES.find(x => x.id === def.status.rule);
       if (!rule.check(o, def.status.field)) { delete o.actuals[def.id]; delete o.done_by[def.id]; changed = true; audit('fms.reopen', o.no, def.name + ' reopened — no BOM of this colour (' + ((o.line || {}).colour || '') + ')'); }
+      // self-heal: a BOM step the system closed with a BOM date older than the step's own plan (a repeat order closed by
+      // an older build) gets plan = actual, so the job card and later steps are planned from the order, not the old BOM
+      else { const st = r.steps[def.id]; const a = o.actuals[def.id];
+        if (st && st.planned && a && new Date(a) < new Date(st.planned)) {
+          o.actuals[def.id] = new Date(st.planned).toISOString(); changed = true;
+          audit('fms.repeat', o.no, def.name + ': actual ' + fmtDT(a) + ' → ' + fmtDT(st.planned) + ' (BOM was made before the order — plan = actual)'); } }
     });
     if (changed) { fmsPut(o); RES_CACHE.clear(); }
   });
