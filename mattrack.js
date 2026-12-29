@@ -63,7 +63,8 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
   if (RES_CACHE.has('mtAll|' + (excludePo || ''))) return RES_CACHE.get('mtAll|' + (excludePo || ''));
   const jcs = mtOpenJcs().map(j => ({ j, plan: mtPlanDate(j) })).sort(mtOrder);
   // a PO that is saved but not yet approved already covers the need: it shows as 'PO awaiting approval', never as To order
-  const pos = Store.all('purchase_orders').filter(p => !p.cancelled && ['Approved', 'Pending', 'Amend'].includes(p.approval) && p.id !== excludePo);
+  // a test PO (p.test) never counts as material on its way to any job card
+  const pos = Store.all('purchase_orders').filter(p => !p.cancelled && !p.test && ['Approved', 'Pending', 'Amend'].includes(p.approval) && p.id !== excludePo);
   const today = todayYmd(); const now = Date.now();
   // open PO lines per item, with how much is still to come on each
   const poByMat = {};
