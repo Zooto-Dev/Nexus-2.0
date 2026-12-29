@@ -377,6 +377,8 @@ async function saTask(db: any, m: Doc): Promise<boolean> {
     if (!ymd && q.length <= 20) { await waSend(db, from, text('Could not read that date. Type it like 31-12 or 5 Jan (or "cancel").'), '[task] bad date'); return true; }
     if (ymd) { await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {}); await flowEnd(db, me); await saMakeTodo(db, from, sa, f, ymd); return true; }
   }
+  // a greeting or a menu word while the doer is asked is not a name: the half-done task is dropped and the message is read afresh
+  if (f && f.step === 'doer' && /^(hi+|hello+|hey+|hii+|helo|namaste|namaskar|delegate|delegation|todo|to-do|menu|start|ok|okay|thanks?|thank you)[\s!.]*$/i.test(q)) { await flowEnd(db, me); f = null; }
   // a short reply while the doer is asked is a name; a longer one, or one starting with task:, is a new task
   if (f && f.step === 'doer' && q.split(/\s+/).length <= 4 && !/^(task|todo|to-do|kaam)\s*[:\-]/i.test(q)) {
     await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
