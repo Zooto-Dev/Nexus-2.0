@@ -778,16 +778,19 @@ function escL1Card(who) {
 }
 /* Super Admin home → Delegation: what I gave, to whom, and how far it is. Mine = delegated by my name; the toggle
    shows everyone's delegations. Waiting for a date = sent with "Get the date", not yet dated. */
-const SD_UI = { who: 'me', f: 'open' };
+const SD_UI = { who: 'sa', f: 'open' };
+// the names of every Super Admin (role = the system role): their delegations show together by default
+const saNames = () => new Set(Store.all('users').filter(u => u.active !== false && (Store.get('roles', u.role_id) || {}).system).map(u => norm(u.name || '')));
 function saDelHtml() {
-  const mine = t => SD_UI.who === 'all' || norm(t.by || '') === norm(ME.name || '');
+  const sas = saNames();
+  const mine = t => SD_UI.who === 'all' || (SD_UI.who === 'sa' ? sas.has(norm(t.by || '')) : norm(t.by || '') === norm(ME.name || ''));
   const rows = (typeof eaDelegations === 'function' ? eaDelegations() : []).filter(r => mine(r.t));
   const wait = Store.all('checklist').filter(t => t.date_pending && t.active !== false && !t.demo && mine(t));
   const done = rows.filter(r => r.status === 'Done'), late = done.filter(r => r.delay > 0), over = rows.filter(r => r.status === 'Overdue');
   const open = rows.filter(r => r.status !== 'Done' && r.status !== 'Excused' && r.status !== 'Not done');
   const pct = rows.length ? Math.round(done.length * 100 / rows.length) : 0;
   const k = (l, v, cls, sub) => '<div class="dk-c"><span class="l">' + l + '</span><span class="v ' + (cls || '') + '">' + v + '</span><span class="s">' + (sub || '') + '</span></div>';
-  let h = '<div class="toolbar">' + seg('sdWho', [{ v: 'me', l: 'Given by me' }, { v: 'all', l: 'All delegations' }], SD_UI.who) + '<span class="grow"></span>' +
+  let h = '<div class="toolbar">' + seg('sdWho', [{ v: 'sa', l: 'Super Admins' }, { v: 'me', l: 'Given by me' }, { v: 'all', l: 'All delegations' }], SD_UI.who) + '<span class="grow"></span>' +
     seg('sdF', [{ v: 'open', l: 'Open' }, { v: 'over', l: 'Overdue' }, { v: 'done', l: 'Done' }, { v: 'all', l: 'All' }], SD_UI.f) + '<a class="btn sm" href="#/ea">EA › Delegation</a></div>';
   h += '<div class="dk">' + k('Given', rows.length + wait.length, '', 'all delegations') + k('Done', done.length, 'done-txt', pct + '% of given') +
     k('Done late', late.length, late.length ? 'late-txt' : '', 'after the plan date') + k('Open', open.length, 'pend-txt', 'not done yet') +
@@ -800,9 +803,9 @@ function saDelHtml() {
   // the tasks themselves
   const list = (SD_UI.f === 'open' ? open : SD_UI.f === 'over' ? over : SD_UI.f === 'done' ? done : rows).slice().sort((a, b) => (a.status === 'Done') - (b.status === 'Done') || (b.delay || 0) - (a.delay || 0) || a.planned - b.planned);
   const st = r => r.status === 'Done' ? (r.delay > 0 ? '<span class="st Late">Done late</span>' : '<span class="st Done">Done on time</span>') : r.status === 'Overdue' ? '<span class="st Late">Overdue</span>' : '<span class="st Pending">' + esc(r.status) + '</span>';
-  h += '<div class="sa-lbl">Tasks</div><div class="tbl-wrap"><table class="nofilter sa-tb" data-pg="sa_del"><tr><th>Task</th><th>Doer</th><th>From</th>' + (SD_UI.who === 'all' ? '<th>Given by</th>' : '') + '<th>Plan</th><th>Status</th><th>Done on</th><th class="num">Delay</th><th>Remark</th></tr>' +
-    (wait.length && SD_UI.f !== 'done' ? wait.map(t => '<tr><td>' + esc(t.title) + '</td><td>' + esc(t.doer) + '</td><td>' + esc(CL_SRC[t.src] || 'Delegation') + '</td>' + (SD_UI.who === 'all' ? '<td>' + esc(t.by || '') + '</td>' : '') + '<td class="muted">date being taken</td><td><span class="st Waiting">Waiting for date</span></td><td></td><td></td><td></td></tr>').join('') : '') +
-    (list.length ? list.map(r => '<tr><td>' + esc(r.task) + '</td><td>' + esc(r.doer) + '</td><td>' + esc(CL_SRC[r.t.src] || 'EA delegation') + '</td>' + (SD_UI.who === 'all' ? '<td>' + esc(r.t.by || '') + '</td>' : '') +
+  h += '<div class="sa-lbl">Tasks</div><div class="tbl-wrap"><table class="nofilter sa-tb" data-pg="sa_del"><tr><th>Task</th><th>Doer</th><th>From</th>' + (SD_UI.who !== 'me' ? '<th>Given by</th>' : '') + '<th>Plan</th><th>Status</th><th>Done on</th><th class="num">Delay</th><th>Remark</th></tr>' +
+    (wait.length && SD_UI.f !== 'done' ? wait.map(t => '<tr><td>' + esc(t.title) + '</td><td>' + esc(t.doer) + '</td><td>' + esc(CL_SRC[t.src] || 'Delegation') + '</td>' + (SD_UI.who !== 'me' ? '<td>' + esc(t.by || '') + '</td>' : '') + '<td class="muted">date being taken</td><td><span class="st Waiting">Waiting for date</span></td><td></td><td></td><td></td></tr>').join('') : '') +
+    (list.length ? list.map(r => '<tr><td>' + esc(r.task) + '</td><td>' + esc(r.doer) + '</td><td>' + esc(CL_SRC[r.t.src] || 'EA delegation') + '</td>' + (SD_UI.who !== 'me' ? '<td>' + esc(r.t.by || '') + '</td>' : '') +
       '<td class="nowrap">' + fmtDT(r.planned) + '</td><td>' + st(r) + '</td><td class="nowrap">' + (r.actual ? fmtDT(r.actual) : '') + '</td><td class="num' + (r.delay ? ' late-txt' : '') + '">' + (r.delay ? fmtDelay(r.delay) : '') + '</td><td>' + esc(r.remark || '') + '</td></tr>').join('')
       : (wait.length && SD_UI.f !== 'done' ? '' : '<tr><td colspan="9" class="empty">Nothing here</td></tr>')) + '</table></div>';
   return h;

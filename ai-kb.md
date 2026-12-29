@@ -1693,4 +1693,4 @@ Keywords: email id, mail id, find email, colleague email, contact
 
 ## Super Admin Home → Delegation tab
 Keywords: delegation tab, my delegations, delegated tasks status
-- Home → Section **Delegation**: the tasks the Super Admin gave (EA, MOM, CEO decision, WhatsApp). Cards: Given, Done, Done late, Open, Overdue, Waiting for date. "By person" shows each doer's given / done / on-time % / overdue. The task list filters Open / Overdue / Done / All; "All delegations" shows everyone's, not only mine.
+- Home → Section **Delegation**: the tasks the Super Admins gave (EA, MOM, CEO decision, WhatsApp) — by default every Super Admin's (Pankaj, Kartik, Priyanka), with a "Given by" column; "Given by me" shows only mine. Cards: Given, Done, Done late, Open, Overdue, Waiting for date. "By person" shows each doer's given / done / on-time % / overdue. The task list filters Open / Overdue / Done / All; "All delegations" shows everyone's, not only mine.
