@@ -1,9 +1,9 @@
 ;; =====================================================================================================
-;; Zooto Fashion - own print format (A4 portrait, black & white, style 6 "dark table head")
+;; Zooto Fashion - own print format, laid out like the Zooto HTML invoice (style 6, A4 portrait, black & white)
 ;; Only for the voucher types "Nexus Sales" and "Nexus Debit Note". Every other voucher prints as before.
 ;; Layout only: no export, no file, no function with actions. Remove the file from F1 > TDLs & Add-Ons
 ;; and Tally prints as it did before.
-;; Version 5 - 29-Dec-2026
+;; Version 6 - 29-Dec-2026  (all widths kept within 19.2 cm so A4 portrait is not turned to landscape)
 ;; =====================================================================================================
 
 [#Report: Printed Invoice]
@@ -16,10 +16,10 @@
 [System: Formula]
 	NxZMine		: (##SVVoucherType = "Nexus Sales") OR (##SVVoucherType = "Nexus Debit Note") OR ($VoucherTypeName = "Nexus Sales") OR ($VoucherTypeName = "Nexus Debit Note")
 	NxZIsDN		: (##SVVoucherType = "Nexus Debit Note") OR ($VoucherTypeName = "Nexus Debit Note")
-	NxZNotParty	: NOT $IsPartyLedger
 	NxZIsParty	: $IsPartyLedger
 	NxZGrand	: $$Abs:$$FilterAmtTotal:LedgerEntries:NxZIsParty:$Amount
-	NxZQty		: $$CollQtyTotal:InventoryEntries:$BilledQty
+	NxZShip		: $$CollQtyTotal:InventoryEntries:$ActualQty
+	NxZBill		: $$CollQtyTotal:InventoryEntries:$BilledQty
 
 ;; ---------------- page ----------------
 [Form: NxZForm]
@@ -29,16 +29,42 @@
 	Space Right	: 0.7 cms
 	Parts		: NxZHead, NxZParties, NxZColHead, NxZItems, NxZLedgers
 	Bottom Parts	: NxZTotal, NxZWords, NxZFoot, NxZGen
-	Background	: White
 
-;; ---------------- header: company (left) + title and number (right) ----------------
+;; =============== common fields ===============
+[Field: NxZSmall]
+	Use		: Name Field
+	Style		: Small
+	Full Width	: Yes
+	Set Always	: Yes
+[Field: NxZBold]
+	Use		: Name Field
+	Style		: Normal Bold
+	Full Width	: Yes
+	Set Always	: Yes
+[Field: NxZLbl]
+	Use		: Name Field
+	Style		: Small
+	Width		: 1.9 cms
+	Set Always	: Yes
+[Field: NxZVal]
+	Use		: Name Field
+	Style		: Normal Bold
+	Width		: 2.25 cms
+	Set Always	: Yes
+[Field: NxZValW]
+	Use		: Name Field
+	Style		: Normal Bold
+	Full Width	: Yes
+	Set Always	: Yes
+
+;; =============== header: company (left) + invoice box (right) ===============
 [Part: NxZHead]
 	Parts		: NxZCo, NxZMeta
 	Border		: Thin Box
 
 [Part: NxZCo]
 	Lines		: NxZCoName, NxZCoAdr, NxZCoMail, NxZCoGst
-	Width		: 11.5 cms
+	Width		: 10.9 cms
 
 [Line: NxZCoName]
 	Field		: NxZCoNameF
@@ -47,22 +73,16 @@
 	Set as		: "ZOOTO FASHION PRIVATE LIMITED"
 	Style		: Large Bold
 	Full Width	: Yes
-
+	Set Always	: Yes
 [Line: NxZCoAdr]
 	Field		: NxZSmall
 	Local		: Field : NxZSmall : Set as : "Plot No. 300, Sector-6, IMT Manesar, Gurugram, Haryana"
 [Line: NxZCoMail]
 	Field		: NxZSmall
-	Local		: Field : NxZSmall : Set as : "www.zootofashion.com"
+	Local		: Field : NxZSmall : Set as : "E-Mail: www.zootofashion.com"
 [Line: NxZCoGst]
 	Field		: NxZSmall
 	Local		: Field : NxZSmall : Set as : "GSTIN: " + (if $$IsEmpty:$CmpGSTIN then "06AABCZ8788J1ZI" else $CmpGSTIN) + "   State: Haryana (06)"
-
-[Field: NxZSmall]
-	Use		: Name Field
-	Style		: Small
-	Full Width	: Yes
-	Set Always	: Yes
 
 [Part: NxZMeta]
 	Lines		: NxZTitle, NxZNo, NxZRef
@@ -76,54 +96,57 @@
 	Style		: Large Bold
 	Align		: Right
 	Full Width	: Yes
+	Set Always	: Yes
 
 [Line: NxZNo]
-	Fields		: NxZLbl, NxZVal, NxZLbl2, NxZVal2
-	Local		: Field : NxZLbl  : Set as : if @@NxZIsDN then "Debit Note No." else "Invoice No."
-	Local		: Field : NxZVal  : Set as : $VoucherNumber
-	Local		: Field : NxZLbl2 : Set as : "Dated"
-	Local		: Field : NxZVal2 : Set as : $$String:$Date
+	Fields		: NxZnLbl1, NxZnVal1, NxZnLbl2, NxZnVal2
 	Border		: Thin Top
+[Field: NxZnLbl1]
+	Use		: NxZLbl
+	Set as		: if @@NxZIsDN then "Debit Note No." else "Invoice No."
+[Field: NxZnVal1]
+	Use		: NxZVal
+	Width		: 3.1 cms
+	Set as		: $VoucherNumber
+[Field: NxZnLbl2]
+	Use		: NxZLbl
+	Width		: 1.1 cms
+	Set as		: "Dated"
+[Field: NxZnVal2]
+	Use		: NxZVal
+	Width		: 2.1 cms
+	Set as		: $$String:$Date
 
 [Line: NxZRef]
-	Fields		: NxZLbl, NxZValW
-	Local		: Field : NxZLbl  : Set as : if @@NxZIsDN then "Against Invoice" else "Reference"
-	Local		: Field : NxZValW : Set as : $Reference
+	Fields		: NxZrLbl, NxZrVal
 	Border		: Thin Top
-
-[Field: NxZLbl]
-	Use		: Name Field
-	Style		: Small
-	Width		: 2.4 cms
-	Set Always	: Yes
-[Field: NxZLbl2]
+[Field: NxZrLbl]
 	Use		: NxZLbl
-	Width		: 1.2 cms
-[Field: NxZVal]
-	Use		: Name Field
-	Style		: Normal Bold
-	Width		: 3.6 cms
-	Set Always	: Yes
-[Field: NxZVal2]
-	Use		: NxZVal
-	Width		: 2 cms
-[Field: NxZValW]
-	Use		: NxZVal
-	Full Width	: Yes
+	Set as		: if @@NxZIsDN then "Against Invoice" else "Reference No."
+[Field: NxZrVal]
+	Use		: NxZValW
+	Set as		: $Reference
 
-;; ---------------- parties: buyer / consignee (left) + dispatch details (right) ----------------
+;; =============== parties: consignee + buyer (left), dispatch details (right) ===============
 [Part: NxZParties]
-	Parts		: NxZBuyer, NxZDisp
+	Parts		: NxZPartyL, NxZDisp
 	Border		: Thin Left Right Bottom
 
-[Part: NxZBuyer]
-	Lines		: NxZBuyLbl, NxZBuyName, NxZBuyAdr, NxZBuyGst, NxZShipLbl, NxZShipName
+[Part: NxZPartyL]
+	Lines		: NxZShipLbl, NxZShipName, NxZBuyLbl, NxZBuyName, NxZBuyAdr, NxZBuyGst
 	Repeat		: NxZBuyAdr : Address
-	Width		: 11.5 cms
+	Width		: 10.9 cms
 
+[Line: NxZShipLbl]
+	Field		: NxZSmall
+	Local		: Field : NxZSmall : Set as : if @@NxZIsDN then "SUPPLIER" else "CONSIGNEE (SHIP TO)"
+[Line: NxZShipName]
+	Field		: NxZBold
+	Local		: Field : NxZBold : Set as : if @@NxZIsDN then $PartyLedgerName else (if $$IsEmpty:$BasicBuyerName then $PartyLedgerName else $BasicBuyerName)
 [Line: NxZBuyLbl]
 	Field		: NxZSmall
-	Local		: Field : NxZSmall : Set as : if @@NxZIsDN then "SUPPLIER (Debit to)" else "BUYER (Bill to)"
+	Local		: Field : NxZSmall : Set as : if @@NxZIsDN then "DEBIT TO" else "BUYER (BILL TO)"
+	Border		: Thin Top
 [Line: NxZBuyName]
 	Field		: NxZBold
 	Local		: Field : NxZBold : Set as : $PartyLedgerName
@@ -133,197 +156,295 @@
 [Line: NxZBuyGst]
 	Field		: NxZSmall
 	Local		: Field : NxZSmall : Set as : "GSTIN: " + $PartyGSTIN + "   State: " + $StateName + "   Place of Supply: " + $PlaceOfSupply
-[Line: NxZShipLbl]
-	Field		: NxZSmall
-	Local		: Field : NxZSmall : Set as : if @@NxZIsDN then "" else "CONSIGNEE (Ship to)"
-	Border		: Thin Top
-[Line: NxZShipName]
-	Field		: NxZBold
-	Local		: Field : NxZBold : Set as : if @@NxZIsDN then "" else $BasicBuyerName
-
-[Field: NxZBold]
-	Use		: Name Field
-	Style		: Normal Bold
-	Full Width	: Yes
-	Set Always	: Yes
 
 [Part: NxZDisp]
-	Lines		: NxZD1, NxZD2, NxZD3
+	Lines		: NxZD1, NxZD2, NxZD3, NxZD4, NxZD5
 	Border		: Thin Left
 
 [Line: NxZD1]
-	Fields		: NxZLbl, NxZValW
-	Local		: Field : NxZLbl  : Set as : "Buyer's Order"
-	Local		: Field : NxZValW : Set as : if @@NxZIsDN then "" else $Reference
-[Line: NxZD2]
-	Fields		: NxZLbl, NxZValW
-	Local		: Field : NxZLbl  : Set as : "Terms"
-	Local		: Field : NxZValW : Set as : ""
-	Border		: Thin Top
-[Line: NxZD3]
-	Fields		: NxZLbl, NxZValW
-	Local		: Field : NxZLbl  : Set as : "Destination"
-	Local		: Field : NxZValW : Set as : $StateName
-	Border		: Thin Top
+	Fields		: NxZd1a, NxZd1b, NxZd1c, NxZd1d
+[Field: NxZd1a]
+	Use		: NxZLbl
+	Set as		: "Delivery Note"
+[Field: NxZd1b]
+	Use		: NxZVal
+	Set as		: "-"
+[Field: NxZd1c]
+	Use		: NxZLbl
+	Set as		: "Mode/Terms of Pay"
+[Field: NxZd1d]
+	Use		: NxZVal
+	Set as		: "-"
 
-;; ---------------- item table: dark head, items, tax / ledger lines ----------------
+[Line: NxZD2]
+	Fields		: NxZd2a, NxZd2b, NxZd2c, NxZd2d
+	Border		: Thin Top
+[Field: NxZd2a]
+	Use		: NxZLbl
+	Set as		: "Buyer's Order No."
+[Field: NxZd2b]
+	Use		: NxZVal
+	Set as		: if @@NxZIsDN then "-" else $Reference
+[Field: NxZd2c]
+	Use		: NxZLbl
+	Set as		: "Dated"
+[Field: NxZd2d]
+	Use		: NxZVal
+	Set as		: if @@NxZIsDN then "-" else $$String:$Date
+
+[Line: NxZD3]
+	Fields		: NxZd3a, NxZd3b, NxZd3c, NxZd3d
+	Border		: Thin Top
+[Field: NxZd3a]
+	Use		: NxZLbl
+	Set as		: "Dispatch Doc No."
+[Field: NxZd3b]
+	Use		: NxZVal
+	Set as		: "-"
+[Field: NxZd3c]
+	Use		: NxZLbl
+	Set as		: "Delivery Note Dt."
+[Field: NxZd3d]
+	Use		: NxZVal
+	Set as		: "-"
+
+[Line: NxZD4]
+	Fields		: NxZd4a, NxZd4b, NxZd4c, NxZd4d
+	Border		: Thin Top
+[Field: NxZd4a]
+	Use		: NxZLbl
+	Set as		: "Dispatched through"
+[Field: NxZd4b]
+	Use		: NxZVal
+	Set as		: "-"
+[Field: NxZd4c]
+	Use		: NxZLbl
+	Set as		: "Destination"
+[Field: NxZd4d]
+	Use		: NxZVal
+	Set as		: $StateName
+
+[Line: NxZD5]
+	Fields		: NxZd5a, NxZd5b
+	Border		: Thin Top
+[Field: NxZd5a]
+	Use		: NxZLbl
+	Set as		: "Terms of Delivery"
+[Field: NxZd5b]
+	Use		: NxZValW
+	Set as		: "-"
+
+;; =============== item table (columns as the HTML: Sl, Description, Shipped, Billed, Rate, per, Amount) ===============
+[Field: NxZcSl]
+	Use		: Name Field
+	Width		: 0.9 cms
+	Align		: Centre
+	Border		: Thin Right
+	Set Always	: Yes
+[Field: NxZcDesc]
+	Use		: Name Field
+	Width		: 8.6 cms
+	Border		: Thin Right
+	Set Always	: Yes
+[Field: NxZcShip]
+	Use		: Name Field
+	Width		: 2 cms
+	Align		: Right
+	Border		: Thin Right
+	Set Always	: Yes
+[Field: NxZcBill]
+	Use		: NxZcShip
+[Field: NxZcRate]
+	Use		: Name Field
+	Width		: 1.9 cms
+	Align		: Right
+	Border		: Thin Right
+	Set Always	: Yes
+[Field: NxZcPer]
+	Use		: Name Field
+	Width		: 1.1 cms
+	Align		: Centre
+	Border		: Thin Right
+	Set Always	: Yes
+[Field: NxZcAmt]
+	Use		: Name Field
+	Width		: 2.6 cms
+	Align		: Right
+	Set Always	: Yes
+
+;; dark table head (style 6): bold, white on black where the printer allows it
 [Part: NxZColHead]
 	Line		: NxZColHeadL
-	Border		: Thin Left Right Bottom
+	Border		: Thin Box
 
 [Line: NxZColHeadL]
-	Fields		: NxZhSl, NxZhDesc, NxZhHsn, NxZhQty, NxZhRate, NxZhPer, NxZhAmt
-
+	Fields		: NxZhSl, NxZhDesc, NxZhShip, NxZhBill, NxZhRate, NxZhPer, NxZhAmt
 [Field: NxZhSl]
 	Use		: NxZcSl
-	Set as		: "SL"
-	Style		: Normal Bold
+	Set as		: "SL NO."
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
-	Align		: Centre
 [Field: NxZhDesc]
 	Use		: NxZcDesc
 	Set as		: "DESCRIPTION OF GOODS"
-	Style		: Normal Bold
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
-[Field: NxZhHsn]
-	Use		: NxZcHsn
-	Set as		: "HSN"
-	Style		: Normal Bold
+[Field: NxZhShip]
+	Use		: NxZcShip
+	Set as		: "SHIPPED"
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
-	Align		: Centre
-[Field: NxZhQty]
-	Use		: NxZcQty
-	Set as		: "QTY"
-	Style		: Normal Bold
+[Field: NxZhBill]
+	Use		: NxZcBill
+	Set as		: "BILLED"
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
 [Field: NxZhRate]
 	Use		: NxZcRate
 	Set as		: "RATE"
-	Style		: Normal Bold
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
 [Field: NxZhPer]
 	Use		: NxZcPer
 	Set as		: "PER"
-	Style		: Normal Bold
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
-	Align		: Centre
 [Field: NxZhAmt]
 	Use		: NxZcAmt
 	Set as		: "AMOUNT"
-	Style		: Normal Bold
+	Style		: Small Bold
 	Color		: White
 	Background	: Black
 
-[Field: NxZcSl]
-	Use		: Name Field
-	Width		: 0.9 cms
-	Border		: Thin Right
-	Set Always	: Yes
-[Field: NxZcDesc]
-	Use		: Name Field
-	Width		: 8.1 cms
-	Border		: Thin Right
-	Set Always	: Yes
-[Field: NxZcHsn]
-	Use		: Name Field
-	Width		: 1.8 cms
-	Border		: Thin Right
-	Set Always	: Yes
-[Field: NxZcQty]
-	Use		: Name Field
-	Width		: 2 cms
-	Border		: Thin Right
-	Align		: Right
-	Set Always	: Yes
-[Field: NxZcRate]
-	Use		: Name Field
-	Width		: 1.9 cms
-	Border		: Thin Right
-	Align		: Right
-	Set Always	: Yes
-[Field: NxZcPer]
-	Use		: Name Field
-	Width		: 1.1 cms
-	Border		: Thin Right
-	Set Always	: Yes
-[Field: NxZcAmt]
-	Use		: Name Field
-	Width		: 2.4 cms
-	Align		: Right
-	Set Always	: Yes
-
+;; item rows
 [Part: NxZItems]
 	Line		: NxZItemL
 	Repeat		: NxZItemL : Inventory Entries
 	Border		: Thin Left Right
+	Common Border	: Yes
 
 [Line: NxZItemL]
-	Fields		: NxZcSl, NxZcDesc, NxZcHsn, NxZcQty, NxZcRate, NxZcPer, NxZcAmt
-	Local		: Field : NxZcSl   : Set as : $$Line
-	Local		: Field : NxZcDesc : Set as : $StockItemName
-	Local		: Field : NxZcDesc : Style  : Normal Bold
-	Local		: Field : NxZcHsn  : Set as : $HSNCode:StockItem:$StockItemName
-	Local		: Field : NxZcQty  : Set as : $$String:$BilledQty
-	Local		: Field : NxZcRate : Set as : $$String:$$Number:$Rate
-	Local		: Field : NxZcPer  : Set as : $BaseUnits:StockItem:$StockItemName
-	Local		: Field : NxZcAmt  : Set as : $$String:$$Abs:$Amount
-	Border		: Thin Bottom
+	Fields		: NxZiSl, NxZiDesc, NxZiShip, NxZiBill, NxZiRate, NxZiPer, NxZiAmt
+[Field: NxZiSl]
+	Use		: NxZcSl
+	Set as		: $$String:$$Line
+[Field: NxZiDesc]
+	Use		: NxZcDesc
+	Set as		: $StockItemName
+	Style		: Normal Bold
+[Field: NxZiShip]
+	Use		: NxZcShip
+	Set as		: $$String:$ActualQty
+[Field: NxZiBill]
+	Use		: NxZcShip
+	Set as		: $$String:$BilledQty
+[Field: NxZiRate]
+	Use		: Rate Field
+	Width		: 1.9 cms
+	Border		: Thin Right
+	Set as		: $Rate
+	Set Always	: Yes
+[Field: NxZiPer]
+	Use		: NxZcPer
+	Set as		: $BaseUnits:StockItem:$StockItemName
+[Field: NxZiAmt]
+	Use		: Amount Field
+	Width		: 2.6 cms
+	Set as		: $$Abs:$Amount
+	Set Always	: Yes
 
+;; tax / other ledger rows (the party line is left out); this part takes the empty space, so the
+;; column lines run down to the total
 [Part: NxZLedgers]
 	Line		: NxZLedL
 	Repeat		: NxZLedL : Ledger Entries
 	Scroll		: Vertical
 	Border		: Thin Left Right
+	Common Border	: Yes
 
 [Line: NxZLedL]
-	Fields		: NxZcSl, NxZcDesc, NxZcHsn, NxZcQty, NxZcRate, NxZcPer, NxZcAmt
+	Fields		: NxZlSl, NxZlDesc, NxZlShip, NxZlBill, NxZlRate, NxZlPer, NxZlAmt
 	Remove If	: $IsPartyLedger
-	Local		: Field : NxZcSl   : Set as : ""
-	Local		: Field : NxZcDesc : Set as : $LedgerName
-	Local		: Field : NxZcDesc : Align  : Right
-	Local		: Field : NxZcHsn  : Set as : ""
-	Local		: Field : NxZcQty  : Set as : ""
-	Local		: Field : NxZcRate : Set as : ""
-	Local		: Field : NxZcPer  : Set as : ""
-	Local		: Field : NxZcAmt  : Set as : $$String:$$Abs:$Amount
+[Field: NxZlSl]
+	Use		: NxZcSl
+	Set as		: ""
+[Field: NxZlDesc]
+	Use		: NxZcDesc
+	Set as		: $LedgerName
+	Style		: Normal Bold
+	Align		: Right
+[Field: NxZlShip]
+	Use		: NxZcShip
+	Set as		: ""
+[Field: NxZlBill]
+	Use		: NxZcShip
+	Set as		: ""
+[Field: NxZlRate]
+	Use		: NxZcRate
+	Set as		: ""
+[Field: NxZlPer]
+	Use		: NxZcPer
+	Set as		: ""
+[Field: NxZlAmt]
+	Use		: Amount Field
+	Width		: 2.6 cms
+	Set as		: $$Abs:$Amount
+	Set Always	: Yes
 
-;; ---------------- pinned to the bottom of the page: total, amount in words, declaration, signatures ----------------
+;; =============== pinned to the bottom of the page ===============
 [Part: NxZTotal]
 	Line		: NxZTotL
 	Border		: Thin Box
 
 [Line: NxZTotL]
-	Fields		: NxZcSl, NxZcDesc, NxZcHsn, NxZcQty, NxZcRate, NxZcPer, NxZcAmt
-	Local		: Field : NxZcSl   : Set as : ""
-	Local		: Field : NxZcDesc : Set as : "TOTAL"
-	Local		: Field : NxZcHsn  : Set as : ""
-	Local		: Field : NxZcQty  : Set as : if @@NxZIsDN then "" else $$String:@@NxZQty
-	Local		: Field : NxZcRate : Set as : ""
-	Local		: Field : NxZcPer  : Set as : ""
-	Local		: Field : NxZcAmt  : Set as : "Rs " + $$String:@@NxZGrand
-	Local		: Field : Default  : Style  : Normal Bold
+	Fields		: NxZtSl, NxZtDesc, NxZtShip, NxZtBill, NxZtRate, NxZtPer, NxZtAmt
+[Field: NxZtSl]
+	Use		: NxZcSl
+	Set as		: ""
+[Field: NxZtDesc]
+	Use		: NxZcDesc
+	Set as		: "Total"
+	Style		: Normal Bold
+[Field: NxZtShip]
+	Use		: NxZcShip
+	Set as		: if @@NxZIsDN then "" else $$String:@@NxZShip
+	Style		: Normal Bold
+[Field: NxZtBill]
+	Use		: NxZcShip
+	Set as		: if @@NxZIsDN then "" else $$String:@@NxZBill
+	Style		: Normal Bold
+[Field: NxZtRate]
+	Use		: NxZcRate
+	Set as		: ""
+[Field: NxZtPer]
+	Use		: NxZcPer
+	Set as		: ""
+[Field: NxZtAmt]
+	Use		: NxZcAmt
+	Set as		: "Rs " + $$String:@@NxZGrand
+	Style		: Normal Bold
 
 [Part: NxZWords]
 	Line		: NxZWordsL
 	Border		: Thin Left Right Bottom
-
 [Line: NxZWordsL]
 	Fields		: NxZWordsF, NxZEoe
 [Field: NxZWordsF]
 	Use		: Name Field
-	Set as		: "Amount (in words): " + $$InWords:@@NxZGrand + " Only"
+	Set as		: "Amount Chargeable (in words): " + $$InWords:@@NxZGrand + " Only"
 	Style		: Normal Bold
 	Full Width	: Yes
 	Set Always	: Yes
 [Field: NxZEoe]
 	Use		: Name Field
 	Set as		: "E. & O.E."
+	Style		: Normal Bold
 	Width		: 2 cms
 	Align		: Right
 	Set Always	: Yes
@@ -333,19 +454,24 @@
 	Border		: Thin Left Right Bottom
 
 [Part: NxZDecl]
-	Lines		: NxZDecl1, NxZDecl2
-	Width		: 8.5 cms
+	Lines		: NxZDecl1, NxZDecl2, NxZDecl3, NxZDecl4
+	Width		: 8.2 cms
 [Line: NxZDecl1]
 	Field		: NxZSmall
-	Local		: Field : NxZSmall : Set as : "Declaration"
+	Local		: Field : NxZSmall : Set as : "DECLARATION"
 [Line: NxZDecl2]
 	Field		: NxZSmall
-	Local		: Field : NxZSmall : Set as : "We declare that this document shows the actual price of the goods described and that all particulars are true and correct."
-	Local		: Field : NxZSmall : Lines : 0
+	Local		: Field : NxZSmall : Set as : "We declare that this invoice shows the actual price"
+[Line: NxZDecl3]
+	Field		: NxZSmall
+	Local		: Field : NxZSmall : Set as : "of the goods described and that all particulars"
+[Line: NxZDecl4]
+	Field		: NxZSmall
+	Local		: Field : NxZSmall : Set as : "are true and correct."
 
 [Part: NxZCust]
-	Lines		: NxZBlank, NxZBlank, NxZCustL
-	Width		: 4.5 cms
+	Lines		: NxZBlank, NxZBlank, NxZBlank, NxZCustL
+	Width		: 4.6 cms
 	Border		: Thin Left
 [Line: NxZCustL]
 	Field		: NxZSmall
@@ -354,7 +480,7 @@
 	Border		: Thin Top
 
 [Part: NxZSign]
-	Lines		: NxZSignFor, NxZBlank, NxZSignL
+	Lines		: NxZSignFor, NxZBlank, NxZBlank, NxZSignL
 	Border		: Thin Left
 [Line: NxZSignFor]
 	Field		: NxZSmall
@@ -373,5 +499,5 @@
 	Line		: NxZGenL
 [Line: NxZGenL]
 	Field		: NxZSmall
-	Local		: Field : NxZSmall : Set as : "This is a computer generated document"
+	Local		: Field : NxZSmall : Set as : if @@NxZIsDN then "This is a Computer Generated Debit Note" else "This is a Computer Generated Invoice"
 	Local		: Field : NxZSmall : Align  : Centre
