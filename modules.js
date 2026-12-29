@@ -825,7 +825,10 @@ ACTIONS['po-cancel'] = el => {
     p.cancelled = true; p.cancel_reason = v.why; p.cancelled_by = ME.name; p.cancelled_at = nowIso(); Store.put('purchase_orders', p);
     try { poInwSync(p); } catch (e) { console.error(e); }
     if (p.approval === 'Approved') poJcRaise(p, -1);
-    audit('po.cancel', p.no, v.why + (p.approval === 'Approved' ? ' · was approved — inform ' + p.vendor : '')); flash(esc(p.no) + ' cancelled.' + (p.approval === 'Approved' ? ' Inform the vendor.' : '')); VIEWS.po.render();
+    audit('po.cancel', p.no, v.why + (p.approval === 'Approved' ? ' · was approved — cancellation mailed to ' + p.vendor : '')); VIEWS.po.render();
+    // the vendor already got the approved PO: the cancellation goes to them by mail too
+    if (p.approval === 'Approved' && typeof poCancelMail === 'function') poCancelMail(p).then(r => { audit('po.cancel_mail', p.no, r); flash(esc(p.no) + ' cancelled · vendor ' + esc(r) + (/^mailed/.test(r) ? '' : ' — inform ' + esc(p.vendor) + ' yourself.'), /^mailed/.test(r) ? '' : 'err'); });
+    else flash(esc(p.no) + ' cancelled.');
   }, true);
 };
 // Short close: the undelivered balance of a partly received PO is closed, so the need can be ordered again

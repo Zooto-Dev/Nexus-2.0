@@ -186,6 +186,24 @@ async function poMailVendor(p, resend) {
     const m2 = Store.get('mail_queue', mq.id) || {}; if (m2.status === 'sent' && !resend) flash('PO ' + esc(p.no) + ' mailed to ' + esc(to) + (purchaseCc() ? ' (CC ' + esc(purchaseCc()) + ')' : '') + '.');
   } catch (e) { flash('PO ' + esc(p.no) + ' approved, but the mail did not go: ' + esc(e.message) + ' — use Mail to vendor on the PO.', 'err'); }
 }
+// a cancelled PO that the vendor already had: the vendor is told by mail (purchase in CC), so nothing is supplied against it
+async function poCancelMail(p) {
+  if (!CLOUD || !SB) return '';
+  const v = vendorBy(p.vendor) || {}; const to = String(v.email || '').trim().toLowerCase();
+  if (!to) return 'no email ID for ' + p.vendor;
+  const co = settings().company || 'Zooto Fashion Pvt Ltd';
+  const body = 'Dear ' + (v.name || p.vendor) + ',\n\nPlease note that our Purchase Order ' + p.no + ' dated ' + fmtD(p.date) + ' stands CANCELLED with immediate effect.\n\n' +
+    'Kindly do not supply any material against this PO. If any material has already been dispatched, please contact us before delivery.\n\n' +
+    'Please acknowledge by replying to this email.\n\nRegards,\nPurchase Department\n' + co + (purchaseCc() ? '\n' + purchaseCc() : '');
+  const mq = Store.put('mail_queue', { id: uid(), to, cc: purchaseCc(), subject: 'Cancellation of Purchase Order ' + p.no + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), from: purchaseCc(), status: 'queued', at: nowIso(), by: ME.name });
+  p.cancel_mail_id = mq.id; Store.put('purchase_orders', p);
+  try {
+    await waSynced();
+    const { data, error } = await SB.functions.invoke('nx-mail', { body: { id: mq.id } });
+    let msg = data && data.error; if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (x) { } }
+    return msg ? 'mail not sent (' + msg + ')' : 'mailed to ' + to + (purchaseCc() ? ' (CC ' + purchaseCc() + ')' : '');
+  } catch (e) { return 'mail not sent (' + e.message + ')'; }
+}
 ACTIONS['po-mail'] = async el => { const p = Store.get('purchase_orders', el.dataset.id); if (!p || p.approval !== 'Approved' || !requirePerm('purchase', 'edit')) return; el.disabled = true; await poMailVendor(p, true); el.disabled = false; audit('po.mail', p.no, 'mailed to vendor again'); };
 function poMarkApproved(p, how) {
   p.approval = 'Approved'; p.approved_by = ME.name; p.approved_at = nowIso(); Store.put('purchase_orders', p);
