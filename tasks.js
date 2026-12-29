@@ -940,6 +940,7 @@ function myRequestsCard(names) {
 }
 ACTIONS['mr-hist'] = el => {
   const x = MR_ROWS[+el.dataset.i]; if (!x) return;
+  if (CLOUD && !LOGS_LOADED) { flash('Loading the history…'); cloudLoadLogs().then(() => ACTIONS['mr-hist'](el)); return; }
   const aud = Store.all('audit').filter(a => a.ref === x.ref).map(a => ({ at: a.at, by: a.user, what: a.action + (a.detail ? ' — ' + a.detail : '') }));
   const seen = new Set(); const list = x.hist.concat(aud).sort((a, b) => a.at < b.at ? -1 : 1).filter(h => { const k = String(h.at).slice(0, 16) + '|' + h.by; if (seen.has(k + h.what)) return false; seen.add(k + h.what); return true; });
   formDialog(x.kind + ' · ' + x.ref, [{ k: 'log', l: 'Log', type: 'static', value: '' }], 'Close', () => {});

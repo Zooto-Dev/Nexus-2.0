@@ -413,7 +413,7 @@ async function cloudLoadLogs() {
       if (!data || data.length < page) break; from += page;
     }
     LOGS_LOADED = true;
-    if (typeof curView === 'function' && ['audit', 'maillog', 'walog', 'tasks'].some(v => curView().v === v) && cloudRefreshOk()) route();
+    if (typeof curView === 'function' && ['audit', 'maillog', 'walog'].some(v => curView().v === v)) route();
   } catch (e) { console.warn('logs load', e); }
   LOGS_BUSY = false;
 }
@@ -442,11 +442,17 @@ async function cloudLoad() {
   snapAll();
   SB.channel(TBL).on('postgres_changes', { event: '*', schema: 'public', table: TBL }, p => {
     const r = p.new && p.new.collection ? p.new : p.old; if (!r || !r.collection) return;
+    // a log row (audit, mail, WhatsApp) never redraws the screen: thousands of them used to slow every open Nexus
+    if (LOG_COLS.includes(r.collection)) {
+      const mine = !!Store.get(r.collection, r.id);   // a mail / message this browser itself queued: its status still comes in
+      if (LOGS_LOADED || mine) cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
+      if (mine && r.collection !== 'audit') rtRefresh();
+      return; }
     cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
     RES_CACHE.clear(); rtRefresh();
   }).subscribe();
   } finally { bootMsg(''); }
-  setTimeout(cloudLoadLogs, 1500);   // the logs come in after the app has opened
+  // the logs (tens of thousands of rows) load only when a log screen opens
 }
 
 let RT_T = null, RT_FIRST = 0;
@@ -1130,6 +1136,7 @@ function route() {
   if (!ME) return;
   if (CLOUD && typeof camListen === 'function') camListen();
   const { v, param } = curView(); const view = VIEWS[v];
+  if (['audit', 'maillog', 'walog'].includes(v) && !LOGS_LOADED) cloudLoadLogs();
   $('#nav').classList.remove('open');
   if (!view) { go('home'); return; }
   if (!(screenMod(v) && navScreens().some(x => x.v === v) ? canScreen(v, view.edit ? 'edit' : 'view') : can(view.mod, view.edit ? 'edit' : 'view'))) { setMain('<div class="panel empty">You do not have access to this screen. Ask an admin to update your role.</div>'); renderNav(); return; }

@@ -92,7 +92,7 @@ function personTasks(doer) {
     });
   });
   clRows(ymdOf(since), ymdOf(new Date(Date.now() + 7 * 86400000)), t => norm(t.doer) === norm(doer)).forEach(r => {
-    const base = { task: r.task, ref: r.t.ref || (r.type === 'Delegation' ? '' : r.freq), party: r.t.party || '', src: r.t.demo ? 'Demo' : r.type, id: r.t.id, planned: r.planned };
+    const base = { task: r.task, ref: r.t.ref || (r.type === 'Delegation' ? '' : r.freq), party: r.t.party || '', src: r.t.demo ? 'Demo' : (r.t.src && typeof clSrcLabel === 'function' ? clSrcLabel(r.t) : r.type), id: r.t.id, planned: r.planned };
     if (r.actual) { if (r.actual >= since) out.push(Object.assign(base, { status: r.kind === 'blocked' ? (r.ok ? 'Excused' : 'Not done') : 'Completed', done: r.actual, delay: r.delay, why: r.remark || '' })); return; }
     const st = r.status === 'Overdue' ? 'Delayed' : r.status;
     out.push(Object.assign(base, { status: st, delay: r.status === 'Overdue' ? r.delay : 0, btn: r.status === 'Upcoming' && !clEarlyOk(r.t) ? '' : clDoneBtn(r.t, r.ymd) }));

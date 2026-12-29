@@ -8,9 +8,10 @@ const EA_UI = { tab: 'delegation', f: 'open', form: false, open: null, pts: [] }
 const eaEdit = () => can('ea', 'edit');
 const eaDoerSel = (id, val) => '<select id="' + id + '">' + doerOpts(clDoerList(), val) + '</select>';
 // every delegation (one-time task) with its live status, newest first
+// Nexus's own tasks (material inwarding, packaging PPT …) are kept as one-time checklist rows too: they are not delegations
 function eaDelegations() {
   const from = ymdOf(new Date(Date.now() - 400 * CL_DAY)), to = ymdOf(new Date(Date.now() + 400 * CL_DAY));
-  return clRows(from, to, t => clRule(t).type === 'Delegation' && !t.demo).sort((a, b) => b.planned - a.planned);
+  return clRows(from, to, t => clRule(t).type === 'Delegation' && !t.demo && !t.src && !t.auto).sort((a, b) => b.planned - a.planned);
 }
 function eaStatusHtml(r) { return '<span class="st ' + (r.status === 'Done' ? 'Done' : r.status === 'Overdue' ? 'Late' : 'Pending') + '">' + (r.status === 'Overdue' ? 'Late' : r.status) + '</span>'; }
 // make one delegation task; returns the checklist record
