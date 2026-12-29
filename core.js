@@ -443,6 +443,7 @@ async function cloudLoad() {
   SB.channel(TBL).on('postgres_changes', { event: '*', schema: 'public', table: TBL }, p => {
     const r = p.new && p.new.collection ? p.new : p.old; if (!r || !r.collection) return;
     // a log row (audit, mail, WhatsApp) never redraws the screen: thousands of them used to slow every open Nexus
+    if (r.collection !== 'settings' && !COLS.includes(r.collection) && !LOG_COLS.includes(r.collection)) return;   // server-only rows (e.g. the WhatsApp task flow)
     if (LOG_COLS.includes(r.collection)) {
       const mine = !!Store.get(r.collection, r.id);   // a mail / message this browser itself queued: its status still comes in
       if (LOGS_LOADED || mine) cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');

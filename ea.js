@@ -8,10 +8,13 @@ const EA_UI = { tab: 'delegation', f: 'open', form: false, open: null, pts: [] }
 const eaEdit = () => can('ea', 'edit');
 const eaDoerSel = (id, val) => '<select id="' + id + '">' + doerOpts(clDoerList(), val) + '</select>';
 // every delegation (one-time task) with its live status, newest first
-// Nexus's own tasks (material inwarding, packaging PPT …) are kept as one-time checklist rows too: they are not delegations
+// Nexus's own tasks (material inwarding, packaging PPT …) are kept as one-time checklist rows too: they are not delegations.
+// Delegations are the ones a person gave: EA, MOM, CEO decision, WhatsApp
+const EA_DEL_SRC = ['ea', 'mom', 'decision', 'wa'];
+const eaIsDelegation = t => !t.auto && (!t.src || EA_DEL_SRC.includes(t.src));
 function eaDelegations() {
   const from = ymdOf(new Date(Date.now() - 400 * CL_DAY)), to = ymdOf(new Date(Date.now() + 400 * CL_DAY));
-  return clRows(from, to, t => clRule(t).type === 'Delegation' && !t.demo && !t.src && !t.auto).sort((a, b) => b.planned - a.planned);
+  return clRows(from, to, t => clRule(t).type === 'Delegation' && !t.demo && eaIsDelegation(t)).sort((a, b) => b.planned - a.planned);
 }
 function eaStatusHtml(r) { return '<span class="st ' + (r.status === 'Done' ? 'Done' : r.status === 'Overdue' ? 'Late' : 'Pending') + '">' + (r.status === 'Overdue' ? 'Late' : r.status) + '</span>'; }
 // make one delegation task; returns the checklist record
@@ -48,6 +51,10 @@ function eaDelHtml() {
     '<tr><td class="k">Date *</td><td class="v"><input id="edDate" type="date" value="' + esc(EA_UI.date || todayYmd()) + '"></td></tr>' +
     '<tr><td class="k">To mark it done, ask for</td><td class="v">' + needChips('ea', EA_UI.need) + '</td></tr></table>' +
     '<div class="toolbar"><button class="btn primary" data-act="ea-del-save">Assign</button><button class="btn" data-act="ea-cancel">Cancel</button><span id="eaMsg" class="small late-txt"></span></div></div>';
+  // sent from WhatsApp with "Get the date": waiting for the date from the doer (it reaches the doer once the date is in)
+  const wait = Store.all('checklist').filter(t => t.date_pending && t.active !== false && !t.demo);
+  if (wait.length && EA_UI.f !== 'done') h += '<div class="tbl-wrap" style="margin-bottom:10px"><table class="bomflat"><tr><th colspan="4">Waiting for the plan date (' + wait.length + ')</th></tr><tr><th>Task</th><th>Doer</th><th>Date being taken by</th><th>Sent on</th></tr>' +
+    wait.map(t => { const g = Store.all('checklist').find(x => x.kind === 'wa_getdate' && x.del_id === t.id); return '<tr><td>' + esc(t.title) + '</td><td>' + esc(t.doer) + '</td><td>' + esc(g ? g.doer : '') + '</td><td class="nowrap">' + (t.created_at ? fmtDT(t.created_at) : '') + '</td></tr>'; }).join('') + '</table></div>';
   h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Date</th><th>Task</th><th>Doer</th><th>Department</th><th>From</th><th>Delegated by</th><th>Needs</th><th>Status</th><th>Done on</th><th class="num">Delay</th><th>Remark</th>' + (eaEdit() ? '<th class="noprint"></th>' : '') + '</tr>' +
     (rows.length ? rows.map(r => '<tr><td class="nowrap">' + fmtD(r.ymd) + '</td><td>' + esc(r.task) + taskExtraHtml(r.t.id) + '</td><td>' + esc(r.doer) + '</td><td>' + esc(r.dept) + '</td><td>' + esc(r.t.ref || '') + '</td><td>' + esc(r.t.by || '') + '</td><td class="small">' + (needAny(r.t.need) ? esc(needText(r.t.need)) : '') + '</td><td>' + eaStatusHtml(r) + '</td><td class="nowrap">' + (r.actual ? fmtDT(r.actual) : '') + '</td><td class="num' + (r.delay ? ' late-txt' : '') + '">' + (r.delay ? fmtDelay(r.delay) : '') + '</td><td>' + esc(r.remark || '') + '</td>' +
       (eaEdit() ? '<td class="noprint nowrap">' + (r.status === 'Done' || r.t.src === 'mom' || r.t.src === 'decision' ? '' : '<button class="btn ghost sm danger" data-act="ea-del-rm" data-id="' + esc(r.t.id) + '" data-confirm="Remove this delegation?">Remove</button>') + '</td>' : '') + '</tr>').join('')

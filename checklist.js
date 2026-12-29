@@ -233,9 +233,21 @@ ACTIONS['cl-done'] = el => {
     t.done_at = at; clPin(t); Store.put('checklist', t);
     audit('checklist.done', t.title, t.doer + ' · ' + ymd + (bag.date ? ' · ' + ((need && need.date_label) || 'date') + ' ' + fmtD(bag.date) : '') + (rem ? ' — ' + rem : '')); d.remove(); renderNav(); route();
     if (isDN) { waSend('debit_note', t.id + '|' + ymd, false, { pdf: dnPdf }); clDnMail(t, dnPdf); const dn = t.dn_id && Store.get('debit_notes', t.dn_id); if (dn) { dn.mailed_at = nowIso(); dn.tally_pdf = true; Store.put('debit_notes', dn); } }
+    if (t.kind === 'wa_getdate' && bag.date) clGotDate(t, bag.date);   // the date taken from the doer becomes the delegation's plan date
     if (t.kind === 'dsp_invoice' && typeof dspInvoiceDone === 'function') dspInvoiceDone(t);   // invoice made: the dispatch person is asked for the details   // the debit note goes to the vendor on WhatsApp and email
   });
 };
+// a WhatsApp delegation sent with "Get the date": the person who asked the doer enters the date at Done, and the
+// delegation then gets that plan date and goes to the doer
+function clGotDate(t, ymd) {
+  const d = t.del_id && Store.get('checklist', t.del_id); if (!d) return;
+  d.start = ymd; d.due = ymd; delete d.date_pending; d.date_by = ME.name; d.date_at = nowIso();
+  Store.put('checklist', d);
+  audit('delegation.date', d.title, d.doer + ' · plan date ' + fmtD(ymd) + ' (taken by ' + ME.name + ')');
+  if (typeof pushTask === 'function') pushTask(d.id);
+  if (typeof alarmFor === 'function') alarmFor('task', d);
+  flash('Plan date ' + fmtD(ymd) + ' set on the delegation for ' + esc(d.doer) + '.');
+}
 // debit note mail to the vendor (as in the old code): PDF attached, Purchase + Store team in CC, no-reply sender
 function clDnMail(t, pdf) {
   let vendor = t.vendor || '', invoice = t.invoice || '';
@@ -396,7 +408,7 @@ ACTIONS['cl-save'] = () => {
 };
 
 /* ---------- Task List: the rules themselves ---------- */
-const CL_SRC = { po_inw: 'PO inwarding', ppt: 'Packaging PPT', mom: 'MOM action', decision: 'CEO decision', ea: 'EA delegation' };
+const CL_SRC = { po_inw: 'PO inwarding', ppt: 'Packaging PPT', mom: 'MOM action', decision: 'CEO decision', ea: 'EA delegation', wa: 'WhatsApp delegation', wa_date: 'Get the date' };
 const clSrcLabel = t => CL_SRC[t.src] || (t.src ? t.src : 'Checklist');
 ACTIONS['cl-edit'] = el => {
   if (!clCanAdd()) { flash('Only Admin or MIS can change a task.', 'err'); return; }

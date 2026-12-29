@@ -6,6 +6,7 @@
 // checks the brand against the sender's number again. Sending uses WA_TOKEN / WA_PHONE_ID.
 // Ask Nexus on WhatsApp: a text from the mobile of a user ticked in Settings → AI access (settings.ai_users) is answered
 // by the AI from Nexus data (read only; contact fields stripped). Needs ANTHROPIC_API_KEY. Nobody else gets an AI answer.
+// Task from WhatsApp: a Super Admin's text that reads like a task gets Delegate / Add to To-do buttons (see saTask).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import Anthropic from 'npm:@anthropic-ai/sdk';
 
@@ -203,6 +204,167 @@ async function orderBot(db: any, m: Doc) {
   }
 }
 
+/* ---------------- Super Admin: a task sent on WhatsApp → Delegate or To-do ----------------
+   Only a Super Admin (a user whose role is the system role) whose Nexus mobile matches the sender. A text that reads like
+   a task gets buttons: Delegate / Add to To-do / Not a task. Anything else (a question, chat) goes on to Ask Nexus.
+   To-do: the plan date is picked (Today / Tomorrow / typed). Delegate: the doer is picked from a list (or typed), then
+   Today, or "Get the date": the delegation waits, and the date taker (settings.wa_date_taker, default JYOTI) gets a task
+   to take the date from the doer; when she marks it done with that date, the delegation gets it and goes to the doer. */
+const istNow = () => new Date(Date.now() + 5.5 * 3600000);
+const istYmd = (d = istNow()) => d.toISOString().slice(0, 10);
+const fmtYmd = (y: string) => { const [a, b, c] = y.split('-').map(Number); return c + ' ' + MON[b - 1] + ' ' + a; };
+const newId = (p: string) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const MONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function parseYmd(t0: string): string | null {
+  const t = String(t0 || '').trim().toLowerCase();
+  const today = istNow();
+  if (/^(today|aaj)\b/.test(t)) return istYmd(today);
+  if (/^(tomorrow|tmrw|kal)\b/.test(t)) return istYmd(new Date(today.getTime() + 86400000));
+  let d = 0, m = 0, y = 0;
+  let r = /^(\d{1,2})\s*[-/. ]\s*(\d{1,2})(?:\s*[-/. ]\s*(\d{2,4}))?$/.exec(t);
+  if (r) { d = +r[1]; m = +r[2]; y = r[3] ? +r[3] : 0; }
+  else if ((r = /^(\d{1,2})\s*([a-z]{3})[a-z]*\.?(?:\s*,?\s*(\d{2,4}))?$/.exec(t)) && MONS.includes(r[2])) { d = +r[1]; m = MONS.indexOf(r[2]) + 1; y = r[3] ? +r[3] : 0; }
+  else return null;
+  if (y && y < 100) y += 2000;
+  const cy = today.getUTCFullYear();
+  if (!y) { y = cy; const tryD = new Date(Date.UTC(y, m - 1, d)); if (tryD.getTime() < today.getTime() - 30 * 86400000) y++; }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (isNaN(dt.getTime()) || dt.getUTCDate() !== d || dt.getUTCMonth() !== m - 1) return null;
+  return dt.toISOString().slice(0, 10);
+}
+async function saUserOf(db: any, me: string) {
+  const [{ data: rr }, { data: ur }] = await Promise.all([db.from('nx_docs').select('data').eq('collection', 'roles'), db.from('nx_docs').select('data').eq('collection', 'users')]);
+  const sys = new Set((rr || []).map((r: Doc) => r.data).filter((r: Doc) => r && r.system).map((r: Doc) => String(r.id)));
+  const users = (ur || []).map((r: Doc) => r.data).filter((u: Doc) => u && u.active !== false);
+  const sa = users.find((u: Doc) => sys.has(String(u.role_id || u.role || '')) && last10(u.mobile) === me);
+  return { sa, users };
+}
+async function flowGet(db: any, me: string): Promise<Doc | null> {
+  const { data } = await db.from('nx_docs').select('data').eq('collection', 'wa_flow').eq('id', 'sa_' + me).maybeSingle();
+  const f = data?.data as Doc | undefined;
+  if (!f || !f.step || Date.now() - new Date(f.at || 0).getTime() > 60 * 60000) return null;   // a choice left for an hour is dropped
+  return f;
+}
+const flowPut = (db: any, me: string, f: Doc) => db.from('nx_docs').upsert({ collection: 'wa_flow', id: 'sa_' + me, data: { ...f, at: new Date().toISOString() }, updated_at: new Date().toISOString() }, { onConflict: 'collection,id' });
+const flowEnd = (db: any, me: string) => db.from('nx_docs').delete().eq('collection', 'wa_flow').eq('id', 'sa_' + me);
+const putDoc = (db: any, col: string, d: Doc) => db.from('nx_docs').insert({ collection: col, id: d.id, data: { ...d, rev: 1, updated_at: new Date().toISOString(), updated_by: d.by }, updated_at: new Date().toISOString() });
+const auditIt = (db: any, u: Doc, action: string, ref: string, detail: string) => db.from('nx_docs').insert({ collection: 'audit', id: newId('awt'), data: { at: new Date().toISOString(), user: u.name || '', user_id: u.id || '', action, ref: ref.slice(0, 120), detail } }).then(() => {}, () => {});
+
+// does the text read like a task? (one small AI call; "task:" in front always means a task)
+async function saIsTask(q: string): Promise<{ task: boolean; title: string; doer: string }> {
+  const forced = /^(task|todo|to-do|kaam)\s*[:\-]\s*/i.exec(q);
+  if (forced) return { task: true, title: q.slice(forced[0].length).trim(), doer: '' };
+  const key = Deno.env.get('ANTHROPIC_API_KEY') || '';
+  if (!key) return { task: false, title: '', doer: '' };
+  try {
+    const ai = new Anthropic({ apiKey: key });
+    const r: any = await ai.messages.create({ model: 'claude-haiku-5-5', max_tokens: 300, thinking: { type: 'disabled' }, output_config: { effort: 'low' },
+      system: 'The company owner sends WhatsApp messages to the company system. Decide if the message is a TASK (work someone has to do: an instruction, a reminder, a follow-up, something to get done) or NOT a task (a question about data, a greeting, chat). Reply with JSON only: {"task": true|false, "title": "the task as a short clear line, same language as the message, without greeting words", "doer": "the person named as the one to do it, else empty"}.',
+      messages: [{ role: 'user', content: q.slice(0, 1000) }] } as any);
+    const txt = (r.content || []).filter((c: Doc) => c.type === 'text').map((c: Doc) => c.text).join('');
+    const j = JSON.parse((/\{[\s\S]*\}/.exec(txt) || ['{}'])[0]);
+    return { task: !!j.task, title: String(j.title || q).trim().slice(0, 300), doer: String(j.doer || '').trim() };
+  } catch (e) { console.error('task check', (e as Error).message); return { task: false, title: '', doer: '' }; }
+}
+const doerUsers = (users: Doc[]) => users.filter((u) => String(u.doer || '').trim()).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+function doerMatch(users: Doc[], q: string) {
+  const w = String(q || '').toLowerCase().split(/\s+/).filter((x) => x.length > 1); if (!w.length) return [];
+  return doerUsers(users).filter((u) => { const s = (String(u.name || '') + ' ' + String(u.doer || '')).toLowerCase(); return w.every((x) => s.includes(x)); });
+}
+async function sendDoerList(db: any, to: string, f: Doc, users: Doc[], page: number, body?: string) {
+  let all = doerUsers(users);
+  if (f.hint) { const h = doerMatch(users, f.hint); all = h.concat(all.filter((u) => !h.includes(u))); }
+  const per = 9, slice = all.slice(page * per, page * per + per);
+  const rows = slice.map((u) => ({ id: 'wd|' + f.nonce + '|d|' + u.id, title: String(u.name || u.doer), description: String(u.department || '') }));
+  if (all.length > (page + 1) * per) rows.push({ id: 'wd|' + f.nonce + '|dp|' + (page + 1), title: 'More people…', description: 'Page ' + (page + 2) + ' · or type a name' });
+  await waSend(db, to, list(body || ('Who should do it?\n📝 ' + f.title + '\n\nPick from the list, or type a name.'), 'Choose doer', rows), '[task] doer list p' + (page + 1));
+}
+async function saMakeTodo(db: any, to: string, sa: Doc, f: Doc, ymd: string) {
+  const t = { id: newId('td'), title: f.title, doer: sa.doer || '', category: 'Other', priority: 'Medium', due_date: ymd, due_time: '18:00', remind: '30', note: 'Added from WhatsApp', active: true, status: 'Open', src: 'wa', by: sa.name || '', created_at: new Date().toISOString() };
+  await putDoc(db, 'todos', t);
+  await auditIt(db, sa, 'todo.create', t.title, t.doer + ' · ' + ymd + ' 18:00 · from WhatsApp');
+  await waSend(db, to, text('✅ Added to your To-do\n📝 ' + t.title + '\n📅 ' + fmtYmd(ymd) + ', 6:00 PM'), '[task] to-do added · ' + t.title);
+}
+async function saMakeDelegation(db: any, to: string, sa: Doc, users: Doc[], f: Doc, how: 'today' | 'get') {
+  const u = users.find((x) => String(x.id) === String(f.doer_id)); if (!u) { await waSend(db, to, text('That person is not found any more. Send the task again.'), '[task] doer missing'); return; }
+  const today = istYmd(); const now = new Date().toISOString();
+  const d: Doc = { id: newId('wa'), type: 'Delegation', title: f.title, doer: u.doer, dept: u.department || '', email: u.email || '', shift: 'G', start: how === 'today' ? today : '', due: how === 'today' ? today : '', freq: 'Once', frequency: '', active: true, by: sa.name || '', done: {}, src: 'wa', ref: '', created_at: now };
+  if (how === 'get') d.date_pending = true;
+  await putDoc(db, 'checklist', d);
+  await auditIt(db, sa, 'delegation.create', d.title, d.doer + ' · ' + (how === 'today' ? today : 'date to be taken') + ' · from WhatsApp');
+  if (how === 'today') { await waSend(db, to, text('✅ Delegated to ' + u.name + '\n📝 ' + d.title + '\n📅 Plan date: today, ' + fmtYmd(today)), '[task] delegated · ' + u.name); return; }
+  const { data: sRow } = await db.from('nx_docs').select('data').eq('collection', 'settings').eq('id', 'main').maybeSingle();
+  const takerName = String(((sRow?.data || {}) as Doc).wa_date_taker || 'JYOTI');
+  const tk = users.find((x) => String(x.doer || '').toLowerCase() === takerName.toLowerCase()) || users.find((x) => String(x.name || '').toLowerCase().includes(takerName.toLowerCase()));
+  if (!tk) { await waSend(db, to, text('✅ Delegated to ' + u.name + ', but the date taker (' + takerName + ') is not found, so nobody was asked to take the date. Set the date in Nexus.'), '[task] delegated · no taker'); return; }
+  const g: Doc = { id: newId('wg'), type: 'Delegation', title: 'Get the plan date from ' + u.name + ' for: ' + f.title, doer: tk.doer, dept: tk.department || '', email: tk.email || '', shift: 'G', start: today, due: today, freq: 'Once', frequency: '', active: true, by: sa.name || '', done: {}, src: 'wa_date', kind: 'wa_getdate', del_id: d.id, ref: u.doer, need: { date: true, date_label: 'Plan date (from ' + u.name + ')' }, created_at: now };
+  await putDoc(db, 'checklist', g);
+  await auditIt(db, sa, 'delegation.date_ask', d.title, tk.doer + ' takes the plan date from ' + d.doer);
+  await waSend(db, to, text('✅ Delegated to ' + u.name + '\n📝 ' + d.title + '\n📅 Plan date: ' + tk.name + ' will take it from ' + u.name + '. The task reaches ' + u.name + ' as soon as the date is entered.'), '[task] delegated · date by ' + tk.name);
+}
+async function saTask(db: any, m: Doc): Promise<boolean> {
+  const from = String(m.from || '').replace(/\D/g, ''); const me = last10(from); if (me.length !== 10) return false;
+  if (m.type !== 'text' && m.type !== 'interactive') return false;
+  const pick = m.type === 'interactive' ? String(m.interactive?.button_reply?.id || m.interactive?.list_reply?.id || '') : '';
+  if (m.type === 'interactive' && !pick.startsWith('wd|')) return false;
+  const { sa, users } = await saUserOf(db, me); if (!sa) return false;
+  const { data: seen } = await db.from('nx_wa_msgs').select('id').eq('id', String(m.id)).maybeSingle(); if (seen) return true;   // Meta sent it again
+  const q = m.type === 'text' ? String(m.text?.body || '').trim() : '';
+  let f = await flowGet(db, me);
+  // a button or list choice
+  if (pick) {
+    await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'interactive', body: String(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '') }).then(() => {}, () => {});
+    const p = pick.split('|');
+    if (!f || p[1] !== f.nonce) { await waSend(db, from, text('This choice has expired. Send the task again.'), '[task] expired'); return true; }
+    const what = p[2], arg = p[3] || '';
+    if (what === 'no') { await flowEnd(db, me); await waSend(db, from, text('Okay, not saved as a task.'), '[task] not a task'); return true; }
+    if (what === 'todo') { await flowPut(db, me, { ...f, step: 'todo_date' }); await waSend(db, from, buttons('When should it be done?\n📝 ' + f.title, [['wd|' + f.nonce + '|td|today', 'Today'], ['wd|' + f.nonce + '|td|tom', 'Tomorrow'], ['wd|' + f.nonce + '|td|other', 'Other date']]), '[task] to-do date'); return true; }
+    if (what === 'td') {
+      if (arg === 'other') { await flowPut(db, me, { ...f, step: 'todo_date_text' }); await waSend(db, from, text('Type the date, e.g. 31-12 or 5 Jan.'), '[task] type date'); return true; }
+      const ymd = arg === 'tom' ? istYmd(new Date(istNow().getTime() + 86400000)) : istYmd();
+      await flowEnd(db, me); await saMakeTodo(db, from, sa, f, ymd); return true;
+    }
+    if (what === 'del') { f = { ...f, step: 'doer' }; await flowPut(db, me, f); await sendDoerList(db, from, f, users, 0); return true; }
+    if (what === 'dp') { await sendDoerList(db, from, f, users, Math.max(0, Number(arg) || 0)); return true; }
+    if (what === 'd') {
+      const u = users.find((x) => String(x.id) === arg); if (!u) { await sendDoerList(db, from, f, users, 0, 'That person is not found. Pick again.'); return true; }
+      await flowPut(db, me, { ...f, step: 'del_date', doer_id: u.id });
+      await waSend(db, from, buttons('Plan date for ' + u.name + '?\n📝 ' + f.title, [['wd|' + f.nonce + '|dd|today', 'Today'], ['wd|' + f.nonce + '|dd|get', 'Get the date']]), '[task] plan date');
+      return true;
+    }
+    if (what === 'dd') { await flowEnd(db, me); await saMakeDelegation(db, from, sa, users, { ...f }, arg === 'get' ? 'get' : 'today'); return true; }
+    return true;
+  }
+  if (!q) return false;
+  if (/^(cancel|stop|chhodo|rehne do)$/i.test(q) && f) { await flowEnd(db, me); await waSend(db, from, text('Cancelled.'), '[task] cancelled'); return true; }
+  // typed answers while a choice is open
+  if (f && f.step === 'todo_date_text') {
+    const ymd = parseYmd(q);
+    if (!ymd && q.length <= 20) { await waSend(db, from, text('Could not read that date. Type it like 31-12 or 5 Jan (or "cancel").'), '[task] bad date'); return true; }
+    if (ymd) { await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {}); await flowEnd(db, me); await saMakeTodo(db, from, sa, f, ymd); return true; }
+  }
+  if (f && f.step === 'doer' && q.split(/\s+/).length <= 3) {
+    const hit = doerMatch(users, q);
+    if (hit.length) {
+      await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
+      if (hit.length === 1) {
+        await flowPut(db, me, { ...f, step: 'del_date', doer_id: hit[0].id });
+        await waSend(db, from, buttons('Plan date for ' + hit[0].name + '?\n📝 ' + f.title, [['wd|' + f.nonce + '|dd|today', 'Today'], ['wd|' + f.nonce + '|dd|get', 'Get the date']]), '[task] plan date');
+      } else await sendDoerList(db, from, { ...f, hint: q }, users, 0, 'More than one match for "' + q + '". Pick one:');
+      return true;
+    }
+    await sendDoerList(db, from, f, users, 0, 'Nobody named "' + q + '" in Nexus. Pick from the list:'); return true;
+  }
+  // a new message: is it a task?
+  const c = await saIsTask(q);
+  if (!c.task) return false;   // a question or chat: Ask Nexus answers it
+  await db.from('nx_wa_msgs').insert({ id: String(m.id), wa: from, dir: 'in', status: 'received', at: new Date().toISOString(), type: 'text', body: q }).then(() => {}, () => {});
+  const nf = { nonce: Math.random().toString(36).slice(2, 7), step: 'kind', title: c.title || q, text: q, hint: c.doer || '' };
+  await flowPut(db, me, nf);
+  await waSend(db, from, buttons('📝 ' + nf.title + '\n\nWhat should I do with this?', [['wd|' + nf.nonce + '|del', 'Delegate'], ['wd|' + nf.nonce + '|todo', 'Add to To-do'], ['wd|' + nf.nonce + '|no', 'Not a task']]), '[task] options · ' + nf.title);
+  return true;
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   // Meta's one-time check when the callback URL is saved
@@ -235,6 +397,8 @@ Deno.serve(async (req) => {
           if (!bo.body) continue;
         }
         rows.push({ id: String(m.id), wa: from, name: names[from] || null, dir: 'in', status: 'received', at, reply_to: m.context?.id ? String(m.context.id) : null, ...bo });
+        let saDone = false; try { saDone = await saTask(db, m); } catch (e) { console.error('sa task', (e as Error).message); }
+        if (saDone) continue;
         let aiDone = false; try { aiDone = await staffAi(db, m); } catch (e) { console.error('staff ai', (e as Error).message); }
         if (!aiDone) { try { await orderBot(db, m); } catch (e) { console.error('order bot', (e as Error).message); } }
       }
