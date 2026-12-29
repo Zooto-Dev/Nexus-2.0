@@ -1667,12 +1667,13 @@ How to:
 Effects: Nexus remembers which items went with an HSN (Tally Sync › masters). There is no Tally Helper any more; entries go from the browser on the Tally computer straight to Tally.
 Keywords: hsn tally, hsn missing in tally, tally helper removed
 
-## Task from WhatsApp (Super Admin) — delegate or to-do
-Keywords: whatsapp task, delegate on whatsapp, to-do whatsapp, get the date, plan date, Jyoti
+## Task from WhatsApp (Super Admin) — Delegation, To-do, Ask Nexus
+Keywords: whatsapp task, delegate on whatsapp, to-do whatsapp, get the date, plan date, Jyoti, hi menu
 - Only a Super Admin, from the mobile number saved on their Nexus login, to the company WhatsApp number.
-- A message that reads like a task gets three buttons: **Delegate**, **Add to To-do**, **Not a task**. A question or chat is not a task: Ask Nexus answers it. Writing `task:` in front always makes it a task.
-- **Add to To-do**: pick Today / Tomorrow / Other date (type it like 31-12 or 5 Jan). It goes to the Super Admin's own To-do list at 6:00 PM that day.
-- **Delegate**: type the doer's name (any spelling; "Show full list" is there too). One clear match is taken at once; a close or unclear name is matched by AI; when more than one person fits, their names come as buttons. Then the plan date: **Today**, **Get the date**, or **Change doer**.
+- Send **Hi** → three buttons: **Delegation**, **To-do**, **Ask Nexus**. The mode picked stays for an hour, so several tasks can be sent one after another; "Hi" again brings the menu.
+- **Delegation**: write it the normal way, e.g. "Need Beluga details till 6:30 today by Hadmat". The AI reads the task, the doer and the plan date / time. Only what is missing is asked: the doer (type the name in any spelling; when more than one person fits, their names come as buttons) and the date (**Today** or **Get the date**).
 - **Get the date**: the delegation waits (EA › Delegation shows it under "Waiting for the plan date") and Jyoti gets a task "Get the plan date from <doer> for: <task>". When she marks it done she must enter the date; the delegation then gets that plan date and goes to the doer.
-- Type `cancel` to drop a half-done choice. A choice left for an hour expires.
+- **To-do**: e.g. "Call Bata tomorrow 11 am" goes to the Super Admin's own To-do list. No day in the message → Today / Tomorrow / Other date. No time → 6:00 PM.
+- **Ask Nexus**: questions about orders, POs, stock … are answered from Nexus data.
+- A message sent without picking a mode gets the menu, and is done in the mode then picked. Type `cancel` to drop a half-done step.
 - EA › Delegation lists only delegations people gave (EA, MOM, CEO decision, WhatsApp). Nexus's own tasks (material inwarding, packaging PPT) are not delegations; they stay in My Tasks.
