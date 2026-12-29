@@ -1,7 +1,7 @@
 // Nexus 2.0 ↔ Nexus_Payroll bridge: who is present today (for EA → MOM / Meetings attendees).
 // Reads only today's attendance names from the payroll project; nothing else is exposed.
 // Secrets (Supabase → Edge Functions → Secrets): PAYROLL_KEY — a key of the Nexus_Payroll project. Actions: present (EA), hierarchy (admin), kra_push (Nexus work → Payroll ESS My KRA),
-// presence (checklist: on which dates each Nexus user punched in — yes/no only, nothing else).
+// presence (checklist: on which dates each Nexus user punched in — yes/no only, nothing else), tickets (Payroll Admin / HR tickets as tasks).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -86,6 +86,31 @@ Deno.serve(async (req) => {
       const valid = Object.keys(days).filter((d) => days[d].size >= need).sort();
       const outDays: Record<string, string[]> = {}; valid.forEach((d) => { outDays[d] = [...days[d]]; });
       return out({ ok: true, from, to, codes: codes.length, days: outDays, valid });
+    }
+    // Payroll Admin / HR tickets as Nexus tasks: the doer is the person it is assigned to, else the category's owner
+    // (Settings: hr_tickets.owners, default ADMIN → ABHISHEK, HR → JYOTI). Only the ticket number, category, subject, priority,
+    // status, who raised it and the times come across — never the details, attachment or resolution text.
+    // Admin gets every ticket of the last 120 days; anyone else only the tickets whose doer they are.
+    if (b.action === 'tickets') {
+      const key2 = Deno.env.get('PAYROLL_KEY') || '';
+      if (!key2) return out({ error: 'Payroll link is not set up (PAYROLL_KEY secret missing)' }, 400);
+      const cfg = (((sRow?.data || {}) as Doc).hr_tickets || {}) as Doc;
+      const owners: Record<string, string> = { ADMIN: 'ABHISHEK', HR: 'JYOTI', ...(cfg.owners || {}) };
+      const byCode: Record<string, Doc> = {}; users.filter((u) => u.active !== false && u.emp_code).forEach((u) => { byCode[String(u.emp_code).trim().toUpperCase()] = u; });
+      const since = new Date(Date.now() - 120 * 86400000).toISOString();
+      const hr = createClient(PAYROLL_URL, key2, { auth: { persistSession: false } });
+      const { data, error } = await hr.from('tickets').select('ticket_no, name, category, subject, priority, status, assigned_to, resolved_by, resolved_at, created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(2000);
+      if (error) return out({ error: 'Payroll database: ' + error.message }, 500);
+      const codeIn = (v: unknown) => { const m = String(v || '').match(/\(([A-Z]{1,4}\d{2,7})\)/i); return m ? m[1].toUpperCase() : ''; };
+      const mine = String(meUser.doer || '').trim().toUpperCase();
+      const list = (data || []).map((t: Doc) => {
+        const cat = String(t.category || '').trim().toUpperCase();
+        const au = byCode[codeIn(t.assigned_to)];
+        const doer = String((au && au.doer) || owners[cat] || '').trim().toUpperCase();
+        return { no: String(t.ticket_no || ''), cat, subject: String(t.subject || '').slice(0, 140), priority: String(t.priority || 'NORMAL').toUpperCase(), status: String(t.status || '').toUpperCase(),
+          by: String(t.name || '').slice(0, 60), doer, assigned: !!au, created_at: t.created_at, resolved_at: t.resolved_at || null };
+      }).filter((t: Doc) => t.no && t.doer && (isAdmin || t.doer === mine));
+      return out({ ok: true, list });
     }
     if (!isAdmin && eaLevel !== 'edit') return out({ error: 'Only Admin or a user with EA edit access can see who is present' }, 403);
 

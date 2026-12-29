@@ -97,10 +97,12 @@ function personTasks(doer) {
     const st = r.status === 'Overdue' ? 'Delayed' : r.status;
     out.push(Object.assign(base, { status: st, delay: r.status === 'Overdue' ? r.delay : 0, btn: r.status === 'Upcoming' && !clEarlyOk(r.t) ? '' : clDoneBtn(r.t, r.ymd) }));
   });
-  allTasks().filter(x => x.src0 === 'Nexus' && norm(x.owner) === norm(doer)).forEach(x => {
-    const base = { task: x.task, ref: x.ref, party: x.party, src: 'Nexus', planned: x.planned };
+  // Nexus work, and Payroll Admin / HR tickets (resolved in Payroll, so no button here)
+  allTasks().filter(x => (x.src0 === 'Nexus' || x.src0 === 'HR Ticket') && norm(x.owner) === norm(doer)).forEach(x => {
+    const hr = x.src0 === 'HR Ticket';
+    const base = { task: x.task, ref: x.ref, party: x.party, src: hr ? 'Payroll ticket' : 'Nexus', planned: x.planned };
     if (x.done) { if (x.actual >= since) out.push(Object.assign(base, { status: 'Completed', done: x.actual, delay: x.delay })); return; }
-    out.push(Object.assign(base, { status: x.status === 'Delayed' ? 'Delayed' : x.status, delay: x.delay, btn: '<a class="btn sm" href="' + esc(x.link) + '">Open</a>' }));
+    out.push(Object.assign(base, { status: x.status === 'Delayed' ? 'Delayed' : x.status, delay: x.delay, btn: hr ? '<span class="small muted">Resolve in Payroll</span>' : '<a class="btn sm" href="' + esc(x.link) + '">Open</a>' }));
   });
   return out;
 }

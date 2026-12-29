@@ -35,6 +35,30 @@ let AT_CACHE = { t: 0, rows: null };
 // the PROCESS a checklist task belongs to, for the Slow processes table: an auto task names its process, not its reference
 const CL_PROC = { po_inw: 'Material Inwarding', ppt: 'Packaging PPT upload', mom: 'MOM action', decision: 'CEO decision', kit_plan: 'Kit planning', kit_build: 'Kit build', kit_approve: 'Kit approval', kit_return: 'Kit return', issue_balance: 'Issue balance', sample_approve: 'Sample approval', stock_adj: 'Stock adjustment approval', req: 'Requisition', debit_note: 'Debit note', sample: 'Sample approval' };
 function clProcOf(t, title) { if (t.src && CL_PROC[t.src]) return CL_PROC[t.src]; if (t.kind && CL_PROC[t.kind]) return CL_PROC[t.kind]; if (/^material inwarding/i.test(String(title || t.title || ''))) return 'Material Inwarding'; if (t.auto || t.src) return String(title || t.title || '').split(/ — | for | · |: /)[0].trim() || String(title || ''); return String(title || t.title || ''); }
+/* Payroll Admin / HR tickets: loaded through nx-hr every 5 minutes (Admin gets all, others their own), kept in memory only. */
+const HRT = { at: 0, busy: false, list: null, err: '' };
+const hrtCfg = () => Object.assign({ from: '2026-12-29T09:30:00+05:30', tat: { URGENT: { value: 4, unit: 'hours' }, HIGH: { value: 1, unit: 'days' }, NORMAL: { value: 2, unit: 'days' }, LOW: { value: 3, unit: 'days' } } }, settings().hr_tickets || {});
+const hrtTat = p => (hrtCfg().tat || {})[String(p || '').toUpperCase()] || { value: 2, unit: 'days' };
+function hrtRows() {
+  if (!HRT.list && !HRT.busy && Date.now() - HRT.at > 60000) setTimeout(hrtLoad, 0);
+  return HRT.list || [];
+}
+async function hrtLoad(force) {
+  if (typeof CLOUD === 'undefined' || !CLOUD || DEMO || !SB || !ME || HRT.busy) return;
+  if (!force && HRT.list && Date.now() - HRT.at < 5 * 60000) return;
+  HRT.busy = true;
+  try {
+    const { data, error } = await SB.functions.invoke('nx-hr', { body: { action: 'tickets' } });
+    let msg = data && data.error; if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (e) { } }
+    if (msg) HRT.err = msg;
+    else {
+      const before = JSON.stringify(HRT.list || []); HRT.list = data.list || []; HRT.err = '';
+      if (before !== JSON.stringify(HRT.list)) { AT_CACHE.t = 0; if (!document.querySelector('#fxDlg, .dlg-back') && typeof curView === 'function' && ['alltasks', 'tasks', 'mytasks', 'home', 'scorecard'].includes(curView().v)) route(); }
+    }
+  } catch (e) { HRT.err = e.message; }
+  HRT.at = Date.now(); HRT.busy = false;
+}
+setInterval(() => { try { hrtLoad(); } catch (e) { } }, 5 * 60000);
 function allTasks(force) {
   if (!force && AT_CACHE.rows && Date.now() - AT_CACHE.t < 15000) return AT_CACHE.rows;
   const now = new Date(); const cal = calInfo(); const out = [];
@@ -85,6 +109,17 @@ function allTasks(force) {
   Store.all('tickets').filter(t => t.assignee && t.due && !t.demo).forEach(t => {
     push({ key: 'tk|' + t.id, src: 'Ticket', proc: 'Ticket · ' + (typeof tktType === 'function' ? tktType(t) : (t.about || 'Other')), task: t.subject || t.no, ref: t.no, party: t.by || '', doer: String(t.assignee).toUpperCase(), owner: String(t.assignee).toUpperCase(),
       planned: new Date(t.due), actual: t.status === 'Closed' && t.closed_at ? new Date(t.closed_at) : null, link: '#/tickets' });
+  });
+  // Payroll Admin / HR tickets (via nx-hr): a task of its doer, due by the priority's TAT, done when resolved in Payroll.
+  // Counted from settings.hr_tickets.from (go-live); a ticket still open from before then is due from that moment.
+  hrtRows().forEach(t => {
+    const from = new Date(hrtCfg().from); const made = new Date(t.created_at);
+    const done = t.resolved_at && /RESOLVED|CLOSED|DONE/.test(t.status) ? new Date(t.resolved_at) : null;
+    if (made < from && (done || t.status !== 'OPEN' && !/OPEN|PROGRESS|PENDING/.test(t.status))) return;   // finished before go-live: not counted
+    const start = made < from ? from : made; const tat = hrtTat(t.priority);
+    let planned; try { planned = cal.addTat(start, tat); } catch (e) { planned = new Date(+start + (tat.unit === 'hours' ? tat.value * 3600000 : tat.value * 86400000)); }
+    push({ key: 'hrt|' + t.no, src: 'HR Ticket', proc: 'Payroll ticket · ' + t.cat, task: (t.subject || t.no) + ' (' + t.priority + ')', ref: t.no, party: t.by || '', doer: t.doer, owner: t.doer,
+      planned, actual: done && done >= start ? done : done ? start : null, link: '', hrt: true });
   });
   // the PC's own work on each ticket (counts in her score), for tickets raised from settings.esc.pc_from:
   //  · "Resolve ticket"  — due N working days after the ticket; done when she resolves, escalates or holds it
@@ -150,7 +185,7 @@ function escRun(force) {
   const have = new Map(Store.all('escalations').map(t => [t.key, t]));
   // new tickets: open task delayed by more than the threshold
   tasks.forEach(t => {
-    if (t.done || !t.planned || t.demo || t.hold || t.delay <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|')) return;
+    if (t.done || !t.planned || t.demo || t.hold || t.delay <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|') || String(t.key).startsWith('hrt|')) return;   // Payroll tickets are worked in Payroll: no Nexus escalation
     if (now - t.planned > (/Checklist/.test(t.src) ? 7 : 30) * 86400000) return;   // old misses are not raised again
     const id = 'esc_' + escHash(t.key); if (Store.get('escalations', id)) return;
     const e = { id, no: 'ESC-' + id.slice(4), key: t.key, src: t.src, task: t.task, ref: t.ref, party: t.party, doer: t.owner || t.doer || '', planned: t.planned.toISOString(), link: t.link,
@@ -420,7 +455,7 @@ VIEWS.alltasks = {
         (rows.length ? rows.map(x => { const e = escBy.get(x.key);
           return '<tr><td>' + esc(x.src) + '</td><td>' + esc(x.proc || '') + '</td><td>' + esc(x.task) + taskExtraHtml(x.tid) + '</td><td><b>' + esc(x.ref) + '</b></td><td>' + esc(x.party) + '</td><td>' + (x.doer ? esc(x.doer) : '<span class="late-txt">Not set</span>') + '</td><td>' + esc(x.dept) + '</td>' +
             '<td class="nowrap">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap">' + (x.actual ? fmtDT(x.actual) : '') + '</td><td><span class="st ' + (x.status === 'Done on time' ? 'Done' : x.status === 'Done late' ? 'Pending' : x.status === 'Delayed' ? 'Late' : x.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + x.status + '</span></td>' +
-            '<td class="num' + (x.delay ? ' late-txt' : '') + '">' + (x.delay ? fmtDelay(x.delay) : '') + '</td><td>' + (e ? '<a href="#/escalations">' + esc(e.no) + ' · L' + e.level + (e.status === 'Open' ? '' : ' ✓') + '</a>' : '') + '</td><td><a href="' + esc(x.link) + '">Open</a></td></tr>'; }).join('')
+            '<td class="num' + (x.delay ? ' late-txt' : '') + '">' + (x.delay ? fmtDelay(x.delay) : '') + '</td><td>' + (e ? '<a href="#/escalations">' + esc(e.no) + ' · L' + e.level + (e.status === 'Open' ? '' : ' ✓') + '</a>' : '') + '</td><td>' + (x.link ? '<a href="' + esc(x.link) + '">Open</a>' : '<span class="small muted">In Payroll</span>') + '</td></tr>'; }).join('')
           : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div>';
     }
     setMain(h);
@@ -507,7 +542,7 @@ const pcxHit = (tab, parts) => { const q = String(PCD_UI.q[tab] || '').trim().to
 
 function pcBuckets(open) {
   const escBy = new Map(open.map(e => [e.key, e])); const now = Date.now(), wk = now + 7 * 86400000;
-  const tasks = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM' && !String(t.key).startsWith('escpc|'));
+  const tasks = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM' && !String(t.key).startsWith('escpc|') && !String(t.key).startsWith('hrt|'));
   const out = {}; PCD_BUCKETS.forEach(b => { out[b.k] = []; });
   tasks.forEach(t => {
     const e = escBy.get(t.key); t._esc = e || null;

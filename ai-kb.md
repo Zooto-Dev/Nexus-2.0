@@ -1677,3 +1677,12 @@ Keywords: whatsapp task, delegate on whatsapp, to-do whatsapp, get the date, pla
 - **Ask Nexus**: questions about orders, POs, stock … are answered from Nexus data.
 - A message sent without picking a mode gets the menu, and is done in the mode then picked. Type `cancel` to drop a half-done step.
 - EA › Delegation lists only delegations people gave (EA, MOM, CEO decision, WhatsApp). Nexus's own tasks (material inwarding, packaging PPT) are not delegations; they stay in My Tasks.
+
+## Payroll Admin / HR tickets in Nexus tasks and score
+Keywords: payroll ticket, admin ticket, hr ticket, ticket tat, abhishek, jyoti, ticket score
+- Tickets raised in the Payroll app (category ADMIN or HR) come into Nexus every 5 minutes as tasks of their doer.
+- Doer: the person the ticket is assigned to in Payroll; if not assigned, ADMIN → ABHISHEK, HR → JYOTI (Settings: hr_tickets.owners).
+- TAT (working time from when the ticket is raised): URGENT 4 hours, HIGH 1 day, NORMAL 2 days, LOW 3 days (Settings: hr_tickets.tat).
+- Done when the ticket is RESOLVED in Payroll. Resolved after the TAT = Done late, and it counts in the doer's score like any other task.
+- Counted from 29-Dec-2026 9:30 AM (go-live). A ticket finished before that is not counted; one still open from before is due from that moment.
+- They show on the Home screen task list and My Tasks with source "Payroll ticket" and "Resolve in Payroll" (there is no Done button in Nexus). No Nexus escalation is made for them.
