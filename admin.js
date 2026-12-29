@@ -241,9 +241,9 @@ VIEWS.users = {
     const pw = u => { const p = usPwd(u); if (!p) return u.pw_changed_at ? '<span class="muted small" title="Changed by the user on ' + esc(fmtD(u.pw_changed_at)) + '">set by user</span>' : '<span class="muted">—</span>'; return '<span class="mono" data-pw="' + esc(u.id) + '">••••••</span> <button class="btn ghost sm" data-act="us-eye" data-id="' + esc(u.id) + '" title="Show / hide">👁</button>'; };
     let h = '<div class="toolbar"><input id="usQ" placeholder="Search…" value="' + esc(US_UI.q) + '"><span class="muted small">' + rows.length + ' user(s)</span><span class="grow"></span>' +
       (edit && CLOUD ? '<button class="btn" data-act="us-sync">Create logins</button>' : '') + (edit ? '<button class="btn primary" data-act="us-new">+ New user</button>' : '') + '</div>';
-    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Name</th><th>Doer name (FMS)</th><th>Email (login)</th><th>Department</th><th>Designation</th><th>Role</th><th>Password</th><th>Mobile</th><th>Status</th><th></th></tr>' +
-      (rows.length ? rows.map(u => '<tr><td>' + esc(u.name) + '</td><td>' + (doerDupOf(u).length ? '<b class="late-txt" title="Same doer name as ' + esc(doerDupOf(u).map(x => x.name).join(', ')) + ' — open and save to fix">' + esc(u.doer) + ' ⚠</b>' : esc(u.doer || '')) + '</td><td>' + esc(u.email || '') + '</td><td>' + esc(u.department || '') + '</td><td>' + esc(u.designation || '') + '</td><td>' + esc(roleName(u.role_id)) + '</td><td class="nowrap">' + pw(u) + '</td><td>' + esc(u.mobile || '') + '</td><td>' + (u.active === false ? '<span class="muted">Inactive</span>' : 'Active') + '</td><td class="right">' +
-        (edit && usCanTouch(u) ? '<button class="btn sm ghost" data-act="us-edit" data-id="' + esc(u.id) + '">Edit</button>' : '') + '</td></tr>').join('') : '<tr><td colspan="10" class="empty">No users</td></tr>') + '</table></div>';
+    h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Name</th><th>Emp code</th><th>Doer name (FMS)</th><th>Email (login)</th><th>Department</th><th>Designation</th><th>Role</th><th>Password</th><th>Mobile</th><th>Status</th><th></th></tr>' +
+      (rows.length ? rows.map(u => '<tr><td>' + esc(u.name) + '</td><td class="mono">' + esc(u.emp_code || '') + '</td><td>' + (doerDupOf(u).length ? '<b class="late-txt" title="Same doer name as ' + esc(doerDupOf(u).map(x => x.name).join(', ')) + ' — open and save to fix">' + esc(u.doer) + ' ⚠</b>' : esc(u.doer || '')) + '</td><td>' + esc(u.email || '') + '</td><td>' + esc(u.department || '') + '</td><td>' + esc(u.designation || '') + '</td><td>' + esc(roleName(u.role_id)) + '</td><td class="nowrap">' + pw(u) + '</td><td>' + esc(u.mobile || '') + '</td><td>' + (u.active === false ? '<span class="muted">Inactive</span>' : 'Active') + '</td><td class="right">' +
+        (edit && usCanTouch(u) ? '<button class="btn sm ghost" data-act="us-edit" data-id="' + esc(u.id) + '">Edit</button>' : '') + '</td></tr>').join('') : '<tr><td colspan="11" class="empty">No users</td></tr>') + '</table></div>';
     setMain(h);
     $('#usQ').addEventListener('input', e => { US_UI.q = e.target.value; clearTimeout(US_UI.t); US_UI.t = setTimeout(() => { VIEWS.users.render(); const i = $('#usQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); });
     if (CLOUD && !US_UI.loaded) usLoadSecrets();
@@ -278,6 +278,7 @@ function usDialog(u) {
     '<tr><td class="k">Name *</td><td class="v"><input data-us="name" value="' + esc(u.name || '') + '"></td></tr>' +
     '<tr><td class="k">Email (login)</td><td class="v"><input data-us="email" type="email" value="' + esc(u.email || '') + '"' + (isNew || !u.email || (isSuperAdmin() && !self) ? '' : ' disabled') + '>' + (!isNew && u.email && isSuperAdmin() && !self ? '<div class="small muted">Change it to move the login to the new email — the password stays the same.</div>' : '') + '</td></tr>' +
     (isNew ? '' : '<tr><td class="k">Doer name (FMS)</td><td class="v"><input data-us="doer" value="' + esc(u.doer || '') + '"' + (isSuperAdmin() ? '' : ' disabled') + ' style="text-transform:uppercase"></td></tr>') +
+    '<tr><td class="k">Employee code</td><td class="v"><input data-us="emp_code" value="' + esc(u.emp_code || '') + '" placeholder="e.g. ZM01005" style="text-transform:uppercase"' + (isSuperAdmin() || can('users', 'edit') ? '' : ' disabled') + '></td></tr>' +
     '<tr><td class="k">Department *</td><td class="v"><select data-us="department">' + selOpts(deptList(), dept) + '</select></td></tr>' +
     '<tr><td class="k">Designation *</td><td class="v"><select data-us="designation">' + selOpts(desigList(dept), u.designation) + '</select></td></tr>' +
     '<tr><td class="k">Reports to</td><td class="v"><select data-us="reports_to">' + selOpts(Store.all('users').filter(x => x.active !== false && x.doer && x.id !== u.id).map(x => String(x.doer).toUpperCase()).sort(), String(u.reports_to || '').toUpperCase(), '—') + '</select></td></tr>' +
@@ -296,7 +297,7 @@ function usDialog(u) {
     if (ev.target.closest('[data-us-del]')) { usDelete(u, d); return; }
     const btn = ev.target.closest('[data-us-save]'); if (!btn) return;
     if (!requirePerm('users', 'edit')) return;
-    const v = { name: g('name').value.trim(), email: norm(g('email').value), pin: g('pin').value.trim(), role_id: g('role_id').value, department: g('department').value, designation: g('designation').value, reports_to: g('reports_to') ? g('reports_to').value : (u.reports_to || ''), mobile: g('mobile').value.trim(), active: g('active').value === '1' };
+    const v = { emp_code: String(g('emp_code').value || '').trim().toUpperCase(), name: g('name').value.trim(), email: norm(g('email').value), pin: g('pin').value.trim(), role_id: g('role_id').value, department: g('department').value, designation: g('designation').value, reports_to: g('reports_to') ? g('reports_to').value : (u.reports_to || ''), mobile: g('mobile').value.trim(), active: g('active').value === '1' };
     const hadLogin = !isNew && !!u.email;   // cloud: the server says "No login found" if there is none yet, and we create it then
     const oldEmail = norm(u.email || '');
     if (!isNew && u.email && !(isSuperAdmin() && !self)) v.email = oldEmail;   // only a Super Admin moves a login to another email
@@ -316,6 +317,7 @@ function usDialog(u) {
       Store.all('users').some(x => x.id !== u.id && v.email && norm(x.email) === v.email) ? 'This email already has a user.' :
       !/^[6-9][0-9]{9}$/.test(v.mobile) ? 'Mobile must be 10 digits.' :
       v.pin && v.pin.length < minPin ? 'Password must be at least ' + minPin + ' characters.' :
+      v.emp_code && Store.all('users').some(x => x.id !== u.id && norm(x.emp_code || '') === norm(v.emp_code)) ? 'Employee code ' + v.emp_code + ' is already given to ' + (Store.all('users').find(x => x.id !== u.id && norm(x.emp_code || '') === norm(v.emp_code)) || {}).name + '.' :
       !v.department || !v.designation ? 'Choose department and designation.' :
       Store.get('roles', v.role_id) && Store.get('roles', v.role_id).system && !isSuperAdmin() ? 'Only a Super Admin can make a Super Admin.' : '';
     if (bad) { $('#usMsg', d).textContent = bad; return; }
