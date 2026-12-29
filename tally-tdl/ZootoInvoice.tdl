@@ -3,18 +3,19 @@
 ;; Only for the voucher types "Nexus Sales" and "Nexus Debit Note". Every other voucher prints as before.
 ;; Layout only: no export, no file, no function with actions. Remove the file from F1 > TDLs & Add-Ons
 ;; and Tally prints as it did before.
-;; Version 2 - 29-Dec-2026
+;; Version 3 - 29-Dec-2026
 ;; =====================================================================================================
 
 [#Report: Printed Invoice]
-	Option	: NxZOn	: ($VoucherTypeName = "Nexus Sales") OR ($VoucherTypeName = "Nexus Debit Note")
+	Option	: NxZOn	: @@NxZMine
 
 [!Report: NxZOn]
 	Delete	: Form
 	Add	: Form	: NxZForm
 
 [System: Formula]
-	NxZIsDN		: $VoucherTypeName = "Nexus Debit Note"
+	NxZMine		: (##SVVoucherType = "Nexus Sales") OR (##SVVoucherType = "Nexus Debit Note") OR ($VoucherTypeName = "Nexus Sales") OR ($VoucherTypeName = "Nexus Debit Note")
+	NxZIsDN		: (##SVVoucherType = "Nexus Debit Note") OR ($VoucherTypeName = "Nexus Debit Note")
 	NxZNotParty	: NOT $IsPartyLedger
 	NxZIsParty	: $IsPartyLedger
 	NxZGrand	: $$Abs:$$FilterAmtTotal:LedgerEntries:NxZIsParty:$Amount
