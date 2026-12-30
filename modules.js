@@ -197,10 +197,10 @@ function issuedToJc(jc, code) { return Store.all('issues').filter(i => i.status 
 function netReqRows(vendor, excludePo) {
   const by = {};
   const row = code => { const k = norm(code); return by[k] || (by[k] = { material: (matBy(code) || {}).code || code, jcs: [], demand: 0, suppliers: new Set() }); };
-  const frozen = new Set(Store.all('orders').filter(o => o.priority === 'Cancelled' || o.priority === 'On Hold').map(o => norm(o.no)));
+  const frozen = jcStopped(true);   // job cards cancelled or on hold (by the order or on their own)
   const MT = typeof mtAll === 'function' ? mtAll(excludePo) : null;
   const toOrder = {};   // per item: what the job cards still have to order, after stock and open POs are shared out
-  Store.all('job_cards').filter(j => j.status !== 'Closed' && !frozen.has(norm(j.order_no || ''))).forEach(j => {
+  Store.all('job_cards').filter(j => j.status !== 'Closed' && !frozen.has(norm(j.no))).forEach(j => {
     // the same item may sit on two sections of one job card: its requirement is the sum, issued is counted once
     const byMat = {}; (j.lines || []).forEach(l => { const k = norm(l.material); const g = byMat[k] || (byMat[k] = { material: l.material, required: 0, supplier: '' }); g.required += num(l.required); if (l.supplier && !g.supplier) g.supplier = l.supplier; });
     Object.values(byMat).forEach(l => {

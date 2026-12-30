@@ -674,6 +674,18 @@ function jcKeyOf(o, i) { const l = (o.lines || [])[i] || {}; return l.jc_no || (
 function jcStepPer(o) { const p = Store.get('processes', o.process_id); const m = {}; ((p && p.spec && p.spec.steps) || []).forEach(s => { m[s.id] = s.per === 'article' || s.per === 'order' ? s.per : 'jc'; }); return m; }
 const jcArtKey = l => 'A:' + norm((l || {}).article || '');
 const JC_BAG_FIELDS = ['actuals', 'done_by', 'notes', 'proof', 'plan'];
+/* Each job card can be held / cancelled on its own (o.jc[<job card>].priority, its own holds). The order's Cancel or Hold
+   covers all its job cards; otherwise the job card's own setting, else the order's (Normal / Urgent). */
+function jcPriority(o, i) {
+  const op = (o && o.priority) || ''; if (op === 'Cancelled' || op === 'On Hold') return op;
+  const b = ((o && o.jc) || {})[jcKeyOf(o, i)] || {}; return b.priority ? b.priority : op;
+}
+// job card numbers whose work is stopped: cancelled (and, with held = true, on hold too)
+function jcStopped(held) {
+  const out = new Set();
+  Store.all('orders').forEach(o => (o.lines || []).forEach((l, i) => { if (!l.jc_no) return; const p = jcPriority(o, i); if (p === 'Cancelled' || (held && p === 'On Hold')) out.add(norm(l.jc_no)); }));
+  return out;
+}
 function jcInst(o, i) {
   const l = (o.lines || [])[i]; if (!l) return null;
   const k = jcKeyOf(o, i); const per = jcStepPer(o); const J = o.jc || {};
@@ -685,6 +697,10 @@ function jcInst(o, i) {
     artFirst: (o.lines || []).findIndex(x => norm(x.article || '') === norm(l.article || '')) === i, ordFirst: i === 0,
     extra: Object.assign({}, o.extra || {}, A.extra || {}, L.extra || {}) });
   JC_BAG_FIELDS.forEach(f => { inst[f] = Object.assign({}, pick(L[f], 'jc'), pick(A[f], 'article'), pick(O[f], 'order')); });
+  // the job card's own Hold / Cancel (its holds count with the order's)
+  const own = J[k] || {}; inst.priority = jcPriority(o, i);
+  inst.holds = (o.holds || []).concat(own.holds || []);
+  if (own.priority === 'On Hold' && o.priority !== 'On Hold') { inst.hold_since = own.hold_since; inst.hold_reason = own.hold_reason; }
   return inst;
 }
 // is this step's task shown on this job card? shared steps show on the first job card of their group only
@@ -1504,8 +1520,15 @@ function emailSyntaxError(e) { e = String(e || '').trim(); return !e || /^[^@\s,
 (function nxAutoUpdate() {
   const mine = parseInt(String(window.NX_BUILD || '').replace(/\D/g, ''), 10); if (!mine) return;
   let shown = false;
-  // a save stuck in the retry line does not hold the update back: an old build can keep failing to save forever
-  const busy = () => (typeof pendingWrites !== 'undefined' && pendingWrites > 0) ||
+  // a save stuck in the retry line does not hold the update back: an old build can keep failing to save forever.
+  // Typing in a form that is not saved yet (even if the window is in the background) holds it back, and so does any work in
+  // the last 2 minutes: then the bar offers "Reload now" instead. Leaving the screen clears the unsaved mark.
+  let dirty = false, lastAct = Date.now();
+  document.addEventListener('input', e => { if (e.target && e.target.closest && e.target.closest('#main, .dlg-back, .dlg')) dirty = true; lastAct = Date.now(); }, true);
+  ['keydown', 'pointerdown'].forEach(ev => document.addEventListener(ev, () => { lastAct = Date.now(); }, true));
+  window.addEventListener('hashchange', () => { dirty = false; });
+  window.nxFormSaved = () => { dirty = false; };
+  const busy = () => (typeof pendingWrites !== 'undefined' && pendingWrites > 0) || dirty || Date.now() - lastAct < 120000 ||
     !!document.querySelector('.dlg-back, #pcxDrawer') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.visibilityState === 'visible');
   async function check() {
     try {

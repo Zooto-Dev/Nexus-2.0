@@ -39,8 +39,9 @@ function paRows() {
   // PO Raise: ONE TASK PER JOB CARD × ITEM that has something to order (TBO = Required − Reserve > 0).
   // It starts when the job card is made and is done when the POs raised for that job card cover the item
   // (POR ≥ TBO, i.e. POB = 0); the actual is the PO that completed the cover, the doer the one who raised it.
+  const stopped = typeof jcStopped === 'function' ? jcStopped(false) : new Set();   // cancelled order / job card: nothing more to buy
   jcs.forEach(j => {
-    const at = ts(j.at || j.created_at); if (!at || j.status === 'Closed') return;
+    const at = ts(j.at || j.created_at); if (!at || j.status === 'Closed' || stopped.has(norm(j.no))) return;
     const need = {}; (j.lines || []).forEach(l => { const k = norm(l.material); need[k] = (need[k] || 0) + Math.max(0, num(l.required) - num(l.reserved)); });
     const mine = pos.filter(p => p.approval !== 'Rejected' && (p.lines || []).some(l => norm(l.jc_no || '') === norm(j.no))).sort((a, b) => (a.at || a.created_at || '') < (b.at || b.created_at || '') ? -1 : 1);
     Object.keys(need).filter(k => need[k] > 1e-9).forEach(k => {

@@ -81,7 +81,7 @@ function allTasks(force) {
   // FMS steps (orders and samples)
   // an order on hold: its steps keep the dates they would have, show 'On hold', and the hold time is not delay
   const jcHolds = new Map();
-  Store.all('orders').forEach(o => { const hs = ordHolds(o); if (hs.length) (o.lines || []).forEach(l => { if (l.jc_no) jcHolds.set(norm(l.jc_no), hs); }); });
+  Store.all('orders').forEach(o => jcInsts(o).forEach(x => { const hs = ordHolds(x); if (hs.length && x.line && x.line.jc_no) jcHolds.set(norm(x.line.jc_no), hs); }));   // order or job card on hold
   fmsDocs().forEach(o => {
     if (o.priority === 'Cancelled') return;
     const oh = o.kind === 'sample' ? [] : ordHolds(o);

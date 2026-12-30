@@ -50,8 +50,8 @@ function mtNeedOrder(a, b) {
   return da < db ? -1 : da > db ? 1 : String(a.j.at || '').localeCompare(String(b.j.at || '')) || String(a.jc).localeCompare(String(b.jc));
 }
 function mtOpenJcs() {
-  const frozen = new Set(Store.all('orders').filter(o => o.priority === 'Cancelled' || o.priority === 'On Hold').map(o => norm(o.no)));
-  return Store.all('job_cards').filter(j => j.status !== 'Closed' && j.status !== 'Cancelled' && !frozen.has(norm(j.order_no || '')));
+  const frozen = jcStopped(true);   // job cards cancelled or on hold (by the order or on their own)
+  return Store.all('job_cards').filter(j => j.status !== 'Closed' && j.status !== 'Cancelled' && !frozen.has(norm(j.no)));
 }
 // who gets material first: the earliest Plan date; no Plan date yet = after those that have one; then the job card made first
 function mtOrder(a, b) {

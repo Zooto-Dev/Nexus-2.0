@@ -1696,3 +1696,13 @@ Keywords: email id, mail id, find email, colleague email, contact
 ## Super Admin Home → Delegation tab
 Keywords: delegation tab, my delegations, delegated tasks status
 - Home → Section **Delegation**: the tasks the Super Admins gave (EA, MOM, CEO decision, WhatsApp) — by default every Super Admin's (Pankaj, Kartik, Priyanka), with a "Given by" column; "Given by me" shows only mine. Cards: Given, Done, Done late, Open, Overdue, Waiting for date. "By person" shows each doer's given / done / on-time % / overdue. The task list filters Open / Overdue / Done / All; "All delegations" shows everyone's, not only mine.
+
+## Hold / cancel one job card (not the whole order)
+Keywords: cancel job card, hold job card, cancel one colour, order cancel, cancelled order po raise
+- Order screen → FMS timeline: every job card has its own **Normal / Urgent / On Hold / Cancel job card** (asks why for Hold and Cancel). The other job cards of the order keep running.
+- The bar at the top ("Whole order (all N job cards)") holds or cancels every job card of the order; cancelling a whole order with several job cards asks to confirm.
+- A cancelled job card (or order): its FMS tasks stop, its PO Raise tasks go away, its reserved material is free again, and it is not in Net Requirement / Material Tracking. Open POs for it are not cancelled by themselves — the message names them; Purchase cancels or amends them.
+- A held job card: its tasks show "On hold" and the hold time is not delay; it comes back when set to Normal again.
+
+## Auto-update and unsaved forms
+- A new Nexus version reloads the page by itself only when nothing is being typed or saved and nobody used the screen in the last 2 minutes; otherwise a bar "A new version of Nexus is ready — Reload now" waits for the user.
