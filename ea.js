@@ -398,7 +398,9 @@ function eaBriefText() {
   const pos = Store.all('purchase_orders').filter(p => p.approval === 'Pending' && !p.cancelled).length; if (pos) parts.push('PO approvals waiting: ' + pos);
   return parts.join(' | ');
 }
+// switched off on request: no daily brief by mail or WhatsApp to anyone (Settings: daily_brief = true turns it back on)
 function eaDailyBrief() {
+  if (!(typeof settings === 'function' && settings().daily_brief === true)) return;
   if (!CLOUD || !SB || !ME || new Date().getHours() < 8) return;
   if (!(isAdminRole() || can('ea', 'edit'))) return;
   const day = todayYmd(); try { if (localStorage.getItem('nx_ea_brief') === day) return; localStorage.setItem('nx_ea_brief', day); } catch (e) { return; }

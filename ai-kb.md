@@ -1711,3 +1711,13 @@ Keywords: cancel job card, hold job card, cancel one colour, order cancel, cance
 ## Compound is a consumable
 Keywords: compound reserve, compound po, eva compound, consumable
 - Items of the Compound category (Settings: consumable_groups) are bought for stock. A job card does not reserve them, they are not in Material Tracking or Net Requirement for the job card, and no "PO Raise" task comes for them. They are issued from stock against the requisition as usual.
+
+## Checklist screen access
+- The Checklist screen (Task › Checklist) opens only for whom Access gives it by name: Access › Task › Checklist on a person, designation or department (Super Admin always). Edit there also lets the person add and change checklist tasks. Everyone still sees and marks their own checklist tasks in My Tasks / Home.
+
+## Material Tracking: change vendor (before PO)
+- Merchant › Material Tracking: on an item that still has something to order (POB > 0), "✎ Change" next to the vendor changes the job card's vendor for that item (with a reason). Net Requirement and the next PO then go to the new vendor; POs already raised stay as they are.
+- Who may: Access › Approvals › "Material Tracking: change the vendor of an item not yet on a PO" (now Chhaya).
+
+## Daily brief
+- The daily brief mail and WhatsApp are switched off for everyone (Settings: daily_brief = true would turn them back on).

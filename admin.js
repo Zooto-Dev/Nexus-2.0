@@ -415,7 +415,7 @@ VIEWS.roles = {
     // Manage Users and Change History are Super Admin only (the server checks it too): shown, but not settable
     const saOnly = x => x.mod === 'users' || !!(navItem(x.v) || {}).sa;
     const dm = (a.dept || {})[T.dept] || {}, gm = (a.desig || {})[T.dept + '|' + T.desig] || {}, ad = a.admin || {}, ru = a.role_user || {}, pu = (a.user || {})[T.user] || {};
-    const mv = (o, x) => o['s:' + x.v] || (o[x.mod] && o[x.mod] !== 'none' ? o[x.mod] : '');
+    const mv = (o, x) => o['s:' + x.v] || (!(navItem(x.v) || {}).grant && o[x.mod] && o[x.mod] !== 'none' ? o[x.mod] : '');   // a grant-only screen needs itself given
     const deptEff = x => mv(dm, x) || ru['s:' + x.v] || 'none';
     const isSuper = T.tab === 'role' && T.role === 'super' || (T.tab === 'person' && U && (Store.get('roles', U.role_id) || {}).system);
     // own value ('' = Auto) and what Auto gives, for this tab

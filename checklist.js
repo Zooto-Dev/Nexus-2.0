@@ -177,7 +177,7 @@ function clRows(from, to, filter) {
 function checklistDueToday(t) { const today = todayYmd(); return clDates(t, ymdOf(new Date(Date.now() - 60 * CL_DAY)), today).some(y => !clDoneOf(t, y)); }
 function myChecklistDue() { const today = todayYmd(); return clRows(ymdOf(new Date(Date.now() - 60 * CL_DAY)), today, t => isMyDoer(t.doer)).filter(r => !r.actual); }
 // who may add / change checklist tasks: Super Admin, Admin, MIS, and the people named in settings.cl_editors (e.g. the PC)
-function clCanAdd() { return can('checklist', 'edit') && (isSuperAdmin() || isAdminRole() || norm(ME.department || '') === 'mis' || (settings().cl_editors || []).includes(ME.id)); }
+function clCanAdd() { return isSuperAdmin() || (typeof accessFor === 'function' && accessFor(ME, 'checklist', 'checklist').lv === 'edit') || (can('checklist', 'edit') && (isAdminRole() || norm(ME.department || '') === 'mis' || (settings().cl_editors || []).includes(ME.id))); }   // Access › Checklist = Edit also lets one add / change tasks
 function clCanMark(t) { return isMyDoer(t.doer) || can('tracker', 'edit'); }
 // a one-off task (delegation, auto task, 'Once') may be finished before its date; a recurring item waits for its day
 const clEarlyOk = t => !!t && (t.type === 'Delegation' || /^once$/i.test(t.freq || '') || !!t.auto || !!t.src);

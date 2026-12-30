@@ -580,7 +580,8 @@ const RIGHT_SCREENS = [
   { v: 'inv_approve', l: 'Invoice approval (approve, hold, reject, amend)', mod: 'inv_approve' },
   { v: 'issue_approve', l: 'Requisition issue approval (Store Incharge)', mod: 'issue_approve' },
   { v: 'excess', l: 'Excess material approval', mod: 'excess' },
-  { v: 'bom_approve', l: 'BOM approval (Development Head)', mod: 'bom_approve' }];
+  { v: 'bom_approve', l: 'BOM approval (Development Head)', mod: 'bom_approve' },
+  { v: 'mt_vendor', l: 'Material Tracking: change the vendor of an item not yet on a PO', mod: 'mt_vendor' }];
 // screens opened from links / tiles (not in the menu) still get their own row in Access, under "Other screens".
 // Any new VIEWS.<x> with a mod shows up there by itself; detail pages and the phone views are left out.
 const AUX_SKIP = new Set(['order', 'sample', 'mytasks', 'myscore', 'mytodo', 'vendormock']);
@@ -603,8 +604,10 @@ function accessFor(u, v, mod, skipPerson) {
   if (r.system) return { lv: 'edit', src: 'Super Admin' };
   const pu = skipPerson ? '' : ((a.user || {})[u.id] || {})[k]; if (pu) return { lv: pu, src: 'Person' };
   if (r.admin) { const ad = a.admin || {}; return { lv: ad[k] || ad[mod] || 'edit', src: 'Role · Admin' }; }
-  // an old module-wide "No access" counts as not set, so the level below can still give the screen
-  const mv = o => o[k] || (o[mod] && o[mod] !== 'none' ? o[mod] : '');
+  // an old module-wide "No access" counts as not set, so the level below can still give the screen.
+  // A grant-only screen (nav item grant: true) needs the screen itself to be given; its module does not open it.
+  const gOnly = !!(typeof navItem === 'function' && (navItem(v) || {}).grant);
+  const mv = o => o[k] || (!gOnly && o[mod] && o[mod] !== 'none' ? o[mod] : '');
   const g = (a.desig || {})[(u.department || '') + '|' + (u.designation || '')] || {}; if (mv(g)) return { lv: mv(g), src: 'Designation' };
   const d = (a.dept || {})[u.department || ''] || {}; if (mv(d)) return { lv: mv(d), src: 'Department' };
   const ru = (a.role_user || {})[k]; if (ru) return { lv: ru, src: 'Role · User' };
@@ -1095,7 +1098,7 @@ const NAV = [
   { menu: 'Task', cnt: 'tasks', items: [
     { v: 'tasks', l: 'My Tasks', mod: 'tasks' },
     { v: 'todo', l: 'To-do List', mod: 'tasks' },
-    { v: 'checklist', l: 'Checklist', mod: 'checklist', sa: true },
+    { v: 'checklist', l: 'Checklist', mod: 'checklist', grant: true },   // opens only for whom Access gives this screen by name (not the checklist module)
     { v: 'builder', l: 'FMS Builder', mod: 'builder' },
     { dyn: 'fms' }] }
 ];

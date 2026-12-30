@@ -308,7 +308,7 @@ VIEWS.mattrack = {
             '<td><b>' + esc(r.material) + '</b> ' + esc(m.name || '') + '<div class="small muted">' + esc(jl.category || m.group || '') + ' · ' + esc(r.uom) + '</div></td><td class="num">' + (jl.norms != null ? esc(jl.norms) : '') + '</td>' +
             '<td class="num">' + qtyFmt(r.required) + '</td><td class="num">' + qtyFmt(r.resEff) + (r.kit > 1e-9 ? '<div class="small muted">kit ' + qtyFmt(r.kit) + '</div>' : '') + '</td>' +
             '<td class="nowrap' + (r.needDate && r.needDate < todayYmd() && r.resEff < r.needRest - 1e-9 ? ' late-txt' : '') + '">' + (r.needDate ? fmtD(r.needDate) : '<span class="muted">—</span>') + '<div class="small muted">' + esc((r.procs || []).join(', ')) + (r.procDate ? ' · runs ' + fmtD(r.procDate) : '') + '</div></td>' +
-            '<td>' + esc(jl.supplier || '') + ((r.poNos || []).length ? '<div class="small muted">' + poLinks(r.poNos) + (r.poReceived > 0 ? ' · recd ' + qtyFmt(r.poReceived) : '') + '</div>' : '') + '</td>' +
+            '<td>' + esc(jl.supplier || '') + (mtCanVendor() && Math.max(0, r3(Math.max(0, r3(r.required - r.resEff)) - r.poOrdered)) > 1e-9 ? ' <a class="small" data-act="mt-vendor" data-jc="' + esc(c.j.no) + '" data-mat="' + esc(r.material) + '" title="Change the vendor (only the qty still to order)">✎ Change</a>' : '') + ((r.poNos || []).length ? '<div class="small muted">' + poLinks(r.poNos) + (r.poReceived > 0 ? ' · recd ' + qtyFmt(r.poReceived) : '') + '</div>' : '') + '</td>' +
             (() => { const tbo = Math.max(0, r3(r.required - r.resEff)); const pob = Math.max(0, r3(tbo - r.poOrdered)); const ib = Math.max(0, r3(r.required - r.issued));
               return '<td class="num">' + qtyFmt(tbo) + '</td>' +
                 '<td class="num">' + qtyFmt(r.poOrdered) + '</td>' +
@@ -320,6 +320,27 @@ VIEWS.mattrack = {
     onSeg(e => { if (e.target.dataset.seg === 'mtf') { MTK_UI.f = e.detail; VIEWS.mattrack.render(); } });
     const qi = $('#mtQ'); if (qi) qi.addEventListener('input', () => { MTK_UI.q = qi.value; const pos = qi.selectionStart; VIEWS.mattrack.render(); const q2 = $('#mtQ'); if (q2) { q2.focus(); q2.setSelectionRange(pos, pos); } });
   }
+};
+/* Change the vendor of a job card item that still has to be ordered (POB > 0). Only for whom Access gives the right
+   "Material Tracking: change the vendor…" (Approvals group). The job card line's supplier changes, so Net Requirement
+   and the next PO go to the new vendor; POs already raised stay as they are. */
+const mtCanVendor = () => isSuperAdmin() || can('mt_vendor', 'edit');
+ACTIONS['mt-vendor'] = el => {
+  if (!mtCanVendor()) { flash('You do not have the right to change the vendor here (Access › Approvals).', 'err'); return; }
+  const j = jcBy(el.dataset.jc); if (!j) return; const mat = el.dataset.mat; const m = matBy(mat) || {};
+  const lines = (j.lines || []).filter(l => norm((matBy(l.material) || {}).code || l.material) === norm(mat)); if (!lines.length) return;
+  const cur = lines[0].supplier || '';
+  const vendors = Array.from(new Set(Store.all('vendors').filter(v => v.active !== false).map(v => String(v.name || '').trim()).filter(Boolean))).sort();
+  formDialog('Change vendor · ' + j.no + ' · ' + (m.code || mat), [
+    { k: 'x', type: 'html', value: '<div class="small muted">' + esc(m.name || '') + ' — now: <b>' + esc(cur || 'no vendor') + '</b>. Only what is still to be ordered moves; POs already raised stay with their vendor.</div>' },
+    { k: 'v', l: 'New vendor', type: 'select', options: [''].concat(vendors), value: cur, req: true },
+    { k: 'why', l: 'Why', type: 'textarea', req: true }], 'Change vendor', v => {
+    if (!v.v) return 'Pick the vendor.'; if (norm(v.v) === norm(cur)) return 'That is the vendor already.';
+    const nl = (j.lines || []).map(l => norm((matBy(l.material) || {}).code || l.material) === norm(mat) ? Object.assign({}, l, { supplier: v.v, supplier_was: l.supplier || '', supplier_by: ME.name, supplier_at: nowIso() }) : l);
+    Store.put('job_cards', Object.assign({}, j, { lines: nl })); RES_CACHE.clear();
+    audit('jc.vendor', j.no, (m.code || mat) + ': ' + (cur || '—') + ' → ' + v.v + ' · ' + v.why.trim());
+    flash((m.code || mat) + ' on ' + esc(j.no) + ' now goes to ' + esc(v.v) + '.'); VIEWS.mattrack.render(); return '';
+  });
 };
 ACTIONS['mt-open'] = el => { MTK_UI.open = MTK_UI.open === el.dataset.jc ? null : el.dataset.jc; VIEWS.mattrack.render(); };
 ACTIONS['mt-close'] = () => { MTK_UI.open = null; VIEWS.mattrack.render(); };
