@@ -105,6 +105,7 @@ const ML_UI = { st: '' };
 VIEWS.maillog = {
   mod: 'audit', render() {
     const stName = { queued: 'Queued', sent: 'Sent', failed: 'Failed', no_recipient: 'No recipient' };
+    if (CLOUD && typeof LOGS_IN !== 'undefined' && !LOGS_IN.has('mail_queue')) { setMain('<div class="panel empty">Loading the mail log…</div>'); if (typeof cloudLoadLogs === 'function') cloudLoadLogs(); return; }
     const rows = Store.all('mail_queue').filter(r => !ML_UI.st || r.status === ML_UI.st).sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
     const admin = isAdminRole();
     const m = setMain('<div class="toolbar"><select id="mlSt"><option value="">All status</option>' + Object.keys(stName).map(k => '<option value="' + k + '"' + (ML_UI.st === k ? ' selected' : '') + '>' + stName[k] + '</option>').join('') + '</select><span class="grow"></span>' + (admin && CLOUD ? '<button class="btn" data-act="ml-flush">Send queued</button>' : '') + '</div>' +
@@ -131,6 +132,7 @@ ACTIONS['ml-flush'] = async () => {
 const WA_UI = { st: '' };
 VIEWS.walog = {
   mod: 'audit', render() {
+    if (CLOUD && typeof LOGS_IN !== 'undefined' && !LOGS_IN.has('wa_log')) { setMain('<div class="panel empty">Loading the WhatsApp log…</div>'); if (typeof cloudLoadLogs === 'function') cloudLoadLogs(); return; }
     const rows = Store.all('wa_log').filter(r => !WA_UI.st || r.status === WA_UI.st).sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
     const admin = isAdminRole();
     const stName = { sent: 'Sent', failed: 'Failed', no_mobile: 'No mobile', not_configured: 'Not set up' };

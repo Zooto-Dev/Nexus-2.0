@@ -402,23 +402,31 @@ function bootMsg(t) {
   let i = 0; const tx = el.querySelector('.nxl-txt');
   NX_LOAD_T = setInterval(() => { i = Math.min(i + 1, NX_LOAD_LINES.length - 1); tx.classList.add('sw'); setTimeout(() => { tx.textContent = NX_LOAD_LINES[i]; tx.classList.remove('sw'); }, 180); }, 1600);
 }
+// the small logs first (mail, WhatsApp: their screens show at once), the audit trail (tens of thousands of rows) last;
+// each screen redraws as soon as its own log is in
+const LOGS_IN = new Set();
 async function cloudLoadLogs() {
   if (LOGS_LOADED || LOGS_BUSY || !CLOUD || !SB) return; LOGS_BUSY = true;
+  const viewOf = { mail_queue: ['maillog'], wa_log: ['walog'], audit: ['audit'] };
   try {
-    let from = 0; const page = 1000;
-    for (;;) {
-      const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').in('collection', LOG_COLS).order('collection').order('id').range(from, from + page - 1));
-      if (error) throw error;
-      (data || []).forEach(r => cloudApply(r.collection, r.id, r.data, r.updated_at, false));
-      if (!data || data.length < page) break; from += page;
+    for (const col of ['mail_queue', 'wa_log', 'audit']) {
+      if (LOGS_IN.has(col)) continue;
+      let from = 0; const page = 1000;
+      for (;;) {
+        const { data, error } = await sbRetry(() => SB.from(LITE).select('collection,id,data,updated_at').eq('collection', col).order('id').range(from, from + page - 1));
+        if (error) throw error;
+        (data || []).forEach(r => cloudApply(r.collection, r.id, r.data, r.updated_at, false));
+        if (!data || data.length < page) break; from += page;
+      }
+      LOGS_IN.add(col);
+      if (typeof curView === 'function' && viewOf[col].includes(curView().v)) route();
     }
     LOGS_LOADED = true;
-    if (typeof curView === 'function' && ['audit', 'maillog', 'walog'].some(v => curView().v === v)) route();
   } catch (e) { console.warn('logs load', e); }
   LOGS_BUSY = false;
 }
 async function cloudLoad() {
-  CLOUD_OK = false; CL_VER.clear(); LOGS_LOADED = false;
+  CLOUD_OK = false; CL_VER.clear(); LOGS_LOADED = false; LOGS_IN.clear();
   const out = { settings: null }; COLS.forEach(c => out[c] = []);
   let from = 0; const page = 1000; let part = 0;
   try {
@@ -446,7 +454,7 @@ async function cloudLoad() {
     if (r.collection !== 'settings' && !COLS.includes(r.collection) && !LOG_COLS.includes(r.collection)) return;   // server-only rows (e.g. the WhatsApp task flow)
     if (LOG_COLS.includes(r.collection)) {
       const mine = !!Store.get(r.collection, r.id);   // a mail / message this browser itself queued: its status still comes in
-      if (LOGS_LOADED || mine) cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
+      if (LOGS_LOADED || LOGS_IN.has(r.collection) || mine) cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
       if (mine && r.collection !== 'audit') rtRefresh();
       return; }
     cloudApply(r.collection, r.id, p.new && p.new.data, p.new && p.new.updated_at, p.eventType === 'DELETE');
