@@ -547,7 +547,7 @@ How to:
 Values & status: A ticket is raised when an open task's delay (minus hold) passes the threshold. Tasks more than 30 days past plan (7 days for checklist), held tasks and demo tasks get no ticket. Level 1 owner = the PC, the user with designation "PC". If the PC is the doer, or there is no PC, the ticket goes to the Super Admin. A ticket resolves itself when the task is done ("Task done"). Resolve by hand: the Level 1 owner while at Level 1, or the Super Admin.
 Effects: The PC gets her own tasks per ticket (tickets raised from 29-Dec-2026), counted in her score: "Resolve ticket ESC-…" due N working days after the ticket (done when she resolves, escalates or holds it; not made when the task got done by itself before that), and "Escalate ticket ESC-…" when the task is still not done at that point, due 1 working day later (done when she escalates or holds it, or the ticket closes). The Scorecard shows Escalations and Level 2 counts for each doer. The doer sees tickets in My Tasks > Tickets.
 Problems & fixes:
-- "Escalate button greyed" -> the 3-day rule: a ticket can be escalated only N working days after it was raised (the tooltip shows the date) -> wait.
+- Escalate: the PC can escalate a Level 1 ticket any time (e.g. it cannot be solved). The 3 working days are her deadline: after that the button turns red and the ticket shows under "Deadline passed"; it must be escalated (or resolved) then.
 - "Only the PC escalates a ticket" -> you are not the PC or the Super Admin -> ask the PC.
 - "Ticket still open after I finished" -> it resolves on the next check (every 5 minutes, or when the screen opens) once the task shows Done -> refresh. If the task is still open, finish it.
 Keywords: escalation, ticket kyon bana, level 2, escalate kaise kare, 3 din rule, escalation resolve, PC escalation
@@ -559,7 +559,7 @@ Purpose: The PC's workspace to follow up everyone's tasks.
 How to:
 0. Dashboard tab (opens first): seven cards — Ready to escalate (ticket open for the escalation days; press Escalate), Ticket open (escalation allowed from the date shown), Escalated (Level 2), Delayed no ticket yet (a ticket comes after the delay threshold; very old misses never get one), Due today, Upcoming (next 7 days), On hold. Click a card to list its tasks below; the By person table shows the same counts per doer, click a number to list that person's tasks. The line on top shows the flow: task late > ticket > can escalate > Level 2.
 0b. Every list has a Search box (task, ref, party, doer, ticket no.). "Open" on a row opens a side panel with all details of the task, its ticket and history, and the actions (Remark, Hold, Escalate, Resolve, Go to screen). The Rules button explains planned, delay, ticket, escalation and hold. Tickets tab: All open / Can escalate / Level 2 pills. On hold tab: On hold now / Released / All pills.
-1. Use the Tickets tab: filters "Open tickets", "Can escalate" and "Level 2". Tick rows, then use Remark, Hold, Release hold or Escalate.
+1. Use the Tickets tab: filters "Open tickets", "Deadline passed" (3 working days over — escalate now) and "Level 2". Tick rows, then use Remark, Hold, Release hold or Escalate.
 2. Use the "All tasks" tab for every open task, most delayed first. Tick rows, then use Hold or Release hold, or use the Hold button on a single row.
 3. The "On hold" tab shows each hold: reason, held by, release time and hold time.
 4. The Team tab shows each doer's Upcoming, Pending, Delayed, "Done (30 days)" and "Done late (30 days)". Click a number to see those tasks.
