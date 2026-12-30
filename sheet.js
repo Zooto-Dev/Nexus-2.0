@@ -226,7 +226,8 @@ function sheetGrid(host, o) {
           const mc = c.merge && prev;
           const cls = (c.btn ? 'sh-btnc ' : '') + (c.onClick && !c.btn && !mc ? 'sh-link ' : '') + (ro ? 'ro ' : '') + (c.num || c.type === 'number' ? 'num ' : '') + (i === frz - 1 ? 'sh-frzl ' : '') + (c.merge && next ? 'mg-nb ' : '') + (mc ? 'mg-c ' : (c.cls ? (c.cls(row) || '') + ' ' : '') + (cf.cells[i] || ''));
           const txt = mc ? '' : disp(row, i);
-          return '<td data-r="' + r + '" data-c="' + i + '" class="' + cls.trim() + '"' + fz(i) + (txt.length * 7 > (c.w || 110) - 10 ? ' title="' + shEsc(txt) + '"' : '') + '>' + shEsc(txt) + '</td>';
+          const wc = c.wrap ? ' sh-wrapc' : '';
+          return '<td data-r="' + r + '" data-c="' + i + '" class="' + (cls + wc).trim() + '"' + fz(i) + (txt.length * 7 > (c.w || 110) - 10 ? ' title="' + shEsc(txt) + '"' : '') + '>' + shEsc(txt) + '</td>';
         }).join('') + '</tr>';
     });
     h += '</tbody></table></div><div class="sh-stat"><span class="sh-stat-l"></span><span class="grow"></span><span class="sh-stat-r"></span>' +

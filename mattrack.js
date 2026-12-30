@@ -76,7 +76,7 @@ function mtAll(excludePo) {   // excludePo: leave one PO out, to judge that PO i
   const rows = []; const byMat = {};
   jcs.forEach(x => {
     const j = x.j; const g = {};
-    (j.lines || []).forEach(l => {
+    (j.lines || []).filter(l => !matConsumable(l.material)).forEach(l => {   // consumables (Compound) are not tracked per job card
       const k = norm(l.material);
       const r = g[k] || (g[k] = { jc: j.no, j, plan: x.plan, material: (matBy(l.material) || {}).code || l.material, uom: l.uom || (matBy(l.material) || {}).uom || '', required: 0, reserved: 0, hasRes: false, needDate: '', procDate: '', procs: [] });
       r.required += num(l.required); if (l.reserved != null) { r.reserved += num(l.reserved); r.hasRes = true; }
@@ -189,6 +189,7 @@ function mtReserveFromGrn(g, used) {
 function mtBookLines(lines) {
   const A = mtAll(); const used = {};
   lines.forEach(l => {
+    if (matConsumable(l.material)) { l.reserved = 0; return; }   // a consumable is never reserved
     const k = norm(l.material);
     const held = (A.byMat[k] || []).reduce((a, r) => a + r.resEff, 0);
     const freeNow = Math.max(0, stockOf(k) - (typeof reqHeld === 'function' ? reqHeld(k) : 0) - (typeof kitHeld === 'function' ? kitHeld(k) : 0) - held - (used[k] || 0));
@@ -201,6 +202,7 @@ function mtBookLines(lines) {
 function mtRebookLines(j, lines) {
   const A = mtAll(); const used = {};
   lines.forEach(l => {
+    if (matConsumable(l.material)) { l.reserved = 0; return; }   // a consumable is never reserved
     const k = norm(l.material);
     const keep = Math.min(num(l.required), l.reserved != null ? num(l.reserved) : 0);
     const held = (A.byMat[k] || []).filter(r => r.jc !== j.no).reduce((a, r) => a + r.resEff, 0);

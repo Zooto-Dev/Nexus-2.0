@@ -4,6 +4,9 @@
 /* ---------- shared helpers ---------- */
 // item by code (or exact name): an index, rebuilt only when the data has changed — this lookup runs thousands of times per screen
 let MAT_IX = null, MAT_IX_ARR = null, MAT_IX_VER = -1;
+// consumables (Settings: consumable_groups, default Compound): bought for stock, never reserved for a job card,
+// never in material tracking / Net Requirement / PO Raise of a job card; issued from stock as needed
+function matConsumable(code) { const m = matBy(code); if (!m) return false; const gs = (typeof settings === 'function' && settings().consumable_groups) || ['Compound']; return gs.some(g => norm(g) === norm(m.group || '')); }
 function matBy(code) {
   const all = Store.all('materials');
   if (!MAT_IX || MAT_IX_ARR !== all || MAT_IX_VER !== DB_VER) {
@@ -202,7 +205,7 @@ function netReqRows(vendor, excludePo) {
   const toOrder = {};   // per item: what the job cards still have to order, after stock and open POs are shared out
   Store.all('job_cards').filter(j => j.status !== 'Closed' && !frozen.has(norm(j.no))).forEach(j => {
     // the same item may sit on two sections of one job card: its requirement is the sum, issued is counted once
-    const byMat = {}; (j.lines || []).forEach(l => { const k = norm(l.material); const g = byMat[k] || (byMat[k] = { material: l.material, required: 0, supplier: '' }); g.required += num(l.required); if (l.supplier && !g.supplier) g.supplier = l.supplier; });
+    const byMat = {}; (j.lines || []).filter(l => !matConsumable(l.material)).forEach(l => { const k = norm(l.material); const g = byMat[k] || (byMat[k] = { material: l.material, required: 0, supplier: '' }); g.required += num(l.required); if (l.supplier && !g.supplier) g.supplier = l.supplier; });
     Object.values(byMat).forEach(l => {
       const bal = Math.max(0, l.required - issuedToJc(j.no, l.material));
       if (bal <= 0.0001) return;
@@ -549,7 +552,7 @@ function poForm() {
     '<div class="row">' + 
     '<label>Vendor *' + (ed ? '<input id="npVen" value="' + esc(ed.vendor) + '" readonly>' : '<select id="npVen"><option value="">' + (poVendorNeeds().length ? 'Select vendor…' : 'No net requirement') + '</option>' + poVendorNeeds().map(v => '<option value="' + esc(v.name) + '">' + esc(v.name) + ' (' + v.items + ' item' + (v.items > 1 ? 's' : '') + ')</option>').join('') + '</select>') + '</label><label>PO date<input id="npDate" type="date" value="' + esc(ed ? ed.date : todayYmd()) + '" readonly></label><label>Expected delivery *<input id="npExp" type="date" value="' + esc(ed ? ed.expected : '') + '"></label><label style="flex:1">Remarks<input id="npRem" value="' + esc(ed ? ed.remarks || '' : '') + '"></label></div>' +
     '<div id="npHint" class="muted small" style="margin:6px 0"></div>' +
-    '<table style="margin-top:4px"><tr id="npHead"></tr><tbody id="npLines"></tbody></table><a class="small" data-act="po-line" id="npAdd">+ material</a>' +
+    '<div class="np-wrap"><table style="margin-top:4px"><tr id="npHead"></tr><tbody id="npLines"></tbody></table></div><a class="small" data-act="po-line" id="npAdd">+ material</a>' +
     '</div><div class="card-f"><button class="btn primary" data-act="po-save">' + (ed ? 'Save & send for approval' : 'Save PO') + '</button><button class="btn" data-act="po-new">Close</button><span id="npMsg" class="small"></span></div></div>';
 }
 function poFormSetup() {
@@ -1908,7 +1911,7 @@ function bomSheet(lines) {
       { key: 'process', label: 'Process *', w: 110, choices: () => bomProcesses() },
       { key: 'section', label: 'Section *', w: 130, choices: () => bomSections().map(r => r.section) },
       { key: 'category', label: 'Category', w: 130, choices: () => itemCats() },
-      { key: 'item', label: 'Item Name *', w: 260, choices: () => Store.all('materials').flatMap(m => [m.name, m.code]).filter(Boolean) },
+      { key: 'item', label: 'Item Name *', w: 320, wrap: true, choices: () => Store.all('materials').flatMap(m => [m.name, m.code]).filter(Boolean) },
       { key: 'material', label: 'Item Code', w: 95, ro: true },
       { key: 'uom', label: 'UOM', w: 60, ro: true, fmt: r => (matBy(r.material) || {}).uom || '' },
       { key: 'qty', label: 'Norms *', w: 80, type: 'number', num: true },

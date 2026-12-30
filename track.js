@@ -42,7 +42,8 @@ function paRows() {
   const stopped = typeof jcStopped === 'function' ? jcStopped(false) : new Set();   // cancelled order / job card: nothing more to buy
   jcs.forEach(j => {
     const at = ts(j.at || j.created_at); if (!at || j.status === 'Closed' || stopped.has(norm(j.no))) return;
-    const need = {}; (j.lines || []).forEach(l => { const k = norm(l.material); need[k] = (need[k] || 0) + Math.max(0, num(l.required) - num(l.reserved)); });
+    // no PO Raise for a consumable (Compound): it is bought for stock
+    const need = {}; (j.lines || []).filter(l => !(typeof matConsumable === 'function' && matConsumable(l.material))).forEach(l => { const k = norm(l.material); need[k] = (need[k] || 0) + Math.max(0, num(l.required) - num(l.reserved)); });
     const mine = pos.filter(p => p.approval !== 'Rejected' && (p.lines || []).some(l => norm(l.jc_no || '') === norm(j.no))).sort((a, b) => (a.at || a.created_at || '') < (b.at || b.created_at || '') ? -1 : 1);
     Object.keys(need).filter(k => need[k] > 1e-9).forEach(k => {
       let got = 0, doneAt = null, doneBy = '', nos = [];

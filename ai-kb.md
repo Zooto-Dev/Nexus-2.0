@@ -1707,3 +1707,7 @@ Keywords: cancel job card, hold job card, cancel one colour, order cancel, cance
 ## Auto-update and unsaved forms
 - A new Nexus version reloads the page by itself only when nothing is being typed or saved and nobody used the screen in the last 2 minutes; otherwise a bar "A new version of Nexus is ready — Reload now" waits for the user.
 - Cancelling a job card (or a whole order) also cancels its PO lines: on every open PO only the lines for that job card are closed (the qty not yet received); the other lines of the PO stay. A PO left with nothing received and nothing pending becomes Cancelled. The vendor of an approved PO gets a mail "Item(s) cancelled in Purchase Order …" listing those items, CC Purchase and the brand's merchant. Such lines show "Cancelled (job card)".
+
+## Compound is a consumable
+Keywords: compound reserve, compound po, eva compound, consumable
+- Items of the Compound category (Settings: consumable_groups) are bought for stock. A job card does not reserve them, they are not in Material Tracking or Net Requirement for the job card, and no "PO Raise" task comes for them. They are issued from stock against the requisition as usual.
