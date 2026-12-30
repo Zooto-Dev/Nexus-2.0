@@ -188,7 +188,11 @@ async function poMailVendor(p, resend) {
     const pdf = await waPdf('po', p.id);
     await mailSend(mq.id, resend, { pdf, pdf_name: String(p.no || 'Purchase_Order').replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf' });
     const m2 = Store.get('mail_queue', mq.id) || {}; if (m2.status === 'sent' && !resend) flash('PO ' + esc(p.no) + ' mailed to ' + esc(to) + (purchaseCc() ? ' (CC ' + esc(purchaseCc()) + ')' : '') + '.');
-  } catch (e) { flash('PO ' + esc(p.no) + ' approved, but the mail did not go: ' + esc(e.message) + ' — use Mail to vendor on the PO.', 'err'); }
+  } catch (e) {
+    // never leave it as "queued" with no reason: the PO's Mail to vendor button sends it again
+    const m3 = Store.get('mail_queue', mq.id); if (m3 && m3.status === 'queued') { m3.status = 'failed'; m3.error = 'PDF / send failed: ' + String(e.message || e).slice(0, 200); Store.put('mail_queue', m3); }
+    flash('PO ' + esc(p.no) + ' approved, but the mail did not go: ' + esc(e.message) + ' — use ✉ Mail to vendor on the PO.', 'err');
+  }
 }
 // a cancelled PO that the vendor already had: the vendor is told by mail (purchase in CC), so nothing is supplied against it
 // some lines of an approved PO cancelled (their job card was cancelled): the vendor is told which items not to supply.

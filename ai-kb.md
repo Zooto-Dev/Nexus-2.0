@@ -1721,3 +1721,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Daily brief
 - The daily brief mail and WhatsApp are switched off for everyone (Settings: daily_brief = true would turn them back on).
+
+## PO mail to vendor
+- Purchase › Purchase Order → open an approved PO: "✉ Mail to vendor" mails the PO PDF again; next to it "✓ mailed …" or "Mail queued / failed: reason". Mail Log also has "Resend PO" on a PO mail that did not go.

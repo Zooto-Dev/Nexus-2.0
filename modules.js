@@ -541,7 +541,11 @@ function poAmendedByMe(p) { return !!ME && (p.amended_by_id ? p.amended_by_id ==
 function canApprovePo(p) { if (isSuperAdmin()) return true; if (!canApprove()) return false; if (poOwn(p) || poAmendedByMe(p)) return false; if ((p.moq_log || []).length) return false; return true; }
 function poWhyNot(p) { return poOwn(p) ? 'You raised this PO — someone else must approve it.' : poAmendedByMe(p) ? 'You amended this PO — someone else must approve it.' : (p.moq_log || []).length ? 'This PO orders above the requirement (MOQ) — only the Super Admin can approve it.' : 'Only Admin/Manager can approve POs.'; }
 function poDetail(p) {
-  return poDocHtml(p) + '<div class="toolbar noprint" style="margin-top:8px"><button class="btn sm" data-act="po-print" data-id="' + p.id + '">Print</button></div>';
+  // an approved PO can be mailed to the vendor again (PDF attached); the last mail's state shows next to it
+  const mq = p.mail_id && Store.get('mail_queue', p.mail_id);
+  const ms = mq ? (mq.status === 'sent' ? '<span class="small done-txt">✓ mailed ' + (mq.sent_at ? fmtDT(mq.sent_at) : '') + '</span>' : '<span class="small late-txt">Mail ' + esc(mq.status) + (mq.error ? ': ' + esc(mq.error) : '') + '</span>') : '';
+  const mb = p.approval === 'Approved' && !p.cancelled && can('purchase', 'edit') ? '<button class="btn sm" data-act="po-mail" data-id="' + p.id + '">✉ Mail to vendor</button>' : '';
+  return poDocHtml(p) + '<div class="toolbar noprint" style="margin-top:8px"><button class="btn sm" data-act="po-print" data-id="' + p.id + '">Print</button>' + mb + ms + '</div>';
 }
 ACTIONS['po-toggle'] = (el, ev) => { if (ev.target.closest('button')) return; PO_UI.open = PO_UI.open === el.dataset.id ? null : el.dataset.id; VIEWS.po.render(); };
 function poForm() {
