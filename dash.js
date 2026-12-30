@@ -273,7 +273,7 @@ function poRegisterRows() {
       const lastGrn = myGrns.filter(g => (g.lines || []).some(x => x.po_line != null ? x.po_line === k : norm(x.material) === norm(l.material))).map(g => g.date).sort().slice(-1)[0] || '';
       // late = days past the delivery date: still open → counted to today; received → counted to the last GRN
       const late = !p.expected ? 0 : pend > 0 ? Math.max(0, daysBetween(p.expected, today)) : lastGrn ? Math.max(0, daysBetween(p.expected, lastGrn)) : 0;
-      const status = l.closed ? 'Short closed' : pend <= 0 ? (late ? 'Received late' : 'Received') : recv > 0 ? 'Partial' : (!p.approval || p.approval === 'Pending') ? 'Awaiting approval' : 'Open';
+      const status = l.closed ? (l.cancelled ? 'Cancelled (job card)' : 'Short closed') : pend <= 0 ? (late ? 'Received late' : 'Received') : recv > 0 ? 'Partial' : (!p.approval || p.approval === 'Pending') ? 'Awaiting approval' : 'Open';
       rows.push({ p, l, k, m, qty, recv, pend, late, lastGrn, status, open: pend > 0 && !l.closed });
     });
   });

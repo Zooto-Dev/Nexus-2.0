@@ -880,7 +880,7 @@ VIEWS.order = {
         o.priority = nv; Store.put('orders', o); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
         audit('order.priority', o.no, (old || 'Normal') + ' → ' + (nv || 'Normal') + (why ? ' — ' + why : ''));
         flash(esc(o.no) + (nv === 'On Hold' ? ' is on hold — all its tasks are on hold too.' : old === 'On Hold' ? ' hold released — its tasks run again.' : ' priority: ' + esc(nv || 'Normal')));
-        if (nv === 'Cancelled' && old !== 'Cancelled') waSend('order_cancel', o.id);
+        if (nv === 'Cancelled' && old !== 'Cancelled') { waSend('order_cancel', o.id); jcCancelPoLines(o, (o.lines || []).map(l => l.jc_no), why || 'order ' + o.no + ' cancelled').then(jcCancelReport); }
         route();
       };
       if (nv === 'On Hold' && old !== 'On Hold') { route(); return formDialog('Put ' + o.no + ' on hold', [{ k: 'r', l: 'Why on hold', type: 'textarea', req: true }], 'Hold order', v => { apply(v.r.trim()); return ''; }); }
@@ -1008,6 +1008,38 @@ document.addEventListener('keydown', e => {
 });
 
 // record an order hold (from / to / who / why) whenever its priority goes to or from "On Hold", from any screen
+/* A cancelled job card (or order): on every open PO, only the lines for that job card are cancelled — the qty still to come
+   is closed like a short close (the rest of the PO stays) — and each vendor of an approved PO gets a mail listing the
+   cancelled items, CC purchase and the brand's merchant. A PO with nothing received and nothing left becomes cancelled. */
+async function jcCancelPoLines(o, jcNos, why) {
+  const set = new Set((jcNos || []).filter(Boolean).map(norm)); if (!set.size) return [];
+  const pos = Store.all('purchase_orders').filter(p => !p.cancelled && p.approval !== 'Rejected' && (p.lines || []).some(l => set.has(norm(l.jc_no || ''))));
+  const out = [];
+  for (const p of pos) {
+    const hit = [];
+    (p.lines || []).forEach((l, k) => {
+      if (!set.has(norm(l.jc_no || '')) || l.closed) return;
+      const pen = poLinePending(p, l, k); if (pen <= 1e-9) return;
+      l.closed = true; l.cancelled = true; l.closed_qty = pen; l.closed_by = ME.name; l.closed_at = nowIso(); l.closed_why = 'Job card ' + l.jc_no + ' cancelled' + (why ? ' — ' + why : '');
+      hit.push({ l, k, pen });
+      // the job card no longer counts this qty as raised
+      const j = jcBy(l.jc_no); const jl = j && (j.lines || []).find(x => norm(x.material) === norm(l.material));
+      if (jl && p.approval === 'Approved') { jl.po_raised = Math.max(0, num(jl.po_raised) - pen); Store.put('job_cards', j); }
+    });
+    if (!hit.length) continue;
+    const got = (p.lines || []).some((l, k) => recvOf(p, l, k) > 0);
+    const left = (p.lines || []).some((l, k) => !l.closed && poLinePending(p, l, k) > 1e-9);
+    if (!got && !left) { p.cancelled = true; p.cancelled_at = nowIso(); p.cancelled_by = ME.name; p.cancel_reason = 'All its lines cancelled with their job card(s)'; }
+    Store.put('purchase_orders', p);
+    if (typeof poInwSync === 'function') try { poInwSync(p); } catch (e) { console.error(e); }
+    audit('po.line_cancel', p.no, hit.map(x => x.l.material + ' −' + qtyFmt(x.pen) + ' (' + x.l.jc_no + ')').join(', ') + (p.cancelled ? ' · whole PO cancelled' : '') + (why ? ' · ' + why : ''));
+    let mail = 'not mailed (PO not approved yet)';
+    if (p.approval === 'Approved' && typeof poLineCancelMail === 'function') { mail = await poLineCancelMail(p, hit, o); audit('po.line_cancel_mail', p.no, mail); }
+    out.push(p.no + ' (' + hit.length + ' line' + (hit.length > 1 ? 's' : '') + (p.cancelled ? ', whole PO' : '') + '): ' + mail);
+  }
+  return out;
+}
+function jcCancelReport(res) { if (res && res.length) flash('PO lines cancelled — ' + res.map(esc).join(' · '), res.some(x => /not sent|no email/.test(x)) ? 'err' : ''); }
 // one job card's own priority: Normal / Urgent / On Hold / Cancelled (its hold time is not delay; a cancelled job card's tasks stop)
 function jcSetPriority(o, k, nv, why) {
   o.jc = o.jc || {}; const b = Object.assign({}, o.jc[k] || {}); const old = b.priority || '';
@@ -1021,11 +1053,8 @@ function jcSetPriority(o, k, nv, why) {
   o.jc[k] = b; Store.put('orders', o); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0; if (typeof RES_CACHE !== 'undefined') RES_CACHE.clear();
   audit('jobcard.priority', k, o.no + ' · ' + (old || 'Normal') + ' → ' + (nv || 'Normal') + (why ? ' — ' + why : ''));
   let msg = 'Job card ' + esc(k) + (nv === 'On Hold' ? ' is on hold — its tasks are on hold too.' : old === 'On Hold' ? ' hold released — its tasks run again.' : nv === 'Cancelled' ? ' cancelled — its tasks stop and its reserved material is free again.' : ' priority: ' + esc(nv || 'Normal') + '.');
-  if (nv === 'Cancelled') {
-    const pos = Store.all('purchase_orders').filter(p => !p.cancelled && p.approval !== 'Rejected' && (p.lines || []).some(l => norm(l.jc_no || '') === norm(k)));
-    if (pos.length) msg += ' Open PO(s) for it: ' + pos.map(p => esc(p.no)).join(', ') + ' — Purchase should cancel or amend them.';
-  }
-  flash(msg, nv === 'Cancelled' ? 'warn' : ''); route();
+  flash(msg); route();
+  if (nv === 'Cancelled' && old !== 'Cancelled') jcCancelPoLines(o, [k], why).then(jcCancelReport);   // its PO lines are cancelled and the vendors told
 }
 function ordHoldLog(o, old, nv, why) {
   if ((old === 'On Hold') === (nv === 'On Hold')) return;

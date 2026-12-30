@@ -191,6 +191,30 @@ async function poMailVendor(p, resend) {
   } catch (e) { flash('PO ' + esc(p.no) + ' approved, but the mail did not go: ' + esc(e.message) + ' — use Mail to vendor on the PO.', 'err'); }
 }
 // a cancelled PO that the vendor already had: the vendor is told by mail (purchase in CC), so nothing is supplied against it
+// some lines of an approved PO cancelled (their job card was cancelled): the vendor is told which items not to supply.
+// CC: purchase + the brand's merchant(s) of the order.
+async function poLineCancelMail(p, hit, o) {
+  if (!CLOUD || !SB) return '';
+  const v = vendorBy(p.vendor) || {}; const to = String(v.email || '').trim().toLowerCase();
+  if (!to) return 'no email ID for ' + p.vendor;
+  const co = settings().company || 'Zooto Fashion Pvt Ltd';
+  const bp = typeof brandPeople === 'function' ? brandPeople((o && (o.customer_name || o.brand)) || '') : {};
+  const want = [bp.merchant, bp.junior].filter(Boolean);
+  const merch = Store.all('users').filter(u => u.active !== false && u.email && (want.some(w => norm(u.doer) === norm(w)) || (!want.length && o && norm(u.name) === norm(o.created_by || '')))).map(u => String(u.email).trim().toLowerCase());
+  const cc = Array.from(new Set([purchaseCc()].concat(merch).filter(x => x && x !== to))).join(',');
+  const lines = hit.map((x, i) => { const m = matBy(x.l.material) || {}; return (i + 1) + '. ' + (m.code || x.l.material) + ' — ' + (m.name || '') + ' — ' + qtyFmt(x.pen) + ' ' + (x.l.uom || m.uom || '') + (x.l.jc_no ? ' (Job card ' + x.l.jc_no + ')' : ''); }).join('\n');
+  const left = (p.lines || []).some((l, k) => !l.closed && poLinePending(p, l, k) > 1e-9);
+  const body = 'Dear ' + (v.name || p.vendor) + ',\n\nPlease note that the following item(s) of our Purchase Order ' + p.no + ' dated ' + fmtD(p.date) + ' stand CANCELLED with immediate effect:\n\n' + lines +
+    '\n\nKindly do not supply these item(s). ' + (left ? 'The other items of this PO remain as ordered — please supply them as per the PO.' : 'Nothing else is pending on this PO.') +
+    ' If any of the cancelled material has already been dispatched, please contact us before delivery.\n\nPlease acknowledge by replying to this email.\n\nRegards,\nPurchase Department\n' + co + (purchaseCc() ? '\n' + purchaseCc() : '');
+  const mq = Store.put('mail_queue', { id: uid(), to, cc, subject: 'Item(s) cancelled in Purchase Order ' + p.no + ' — ' + co, body, ref: p.no, name: co + ' — Purchase', reply_to: purchaseCc(), from: purchaseCc(), status: 'queued', at: nowIso(), by: ME.name, kind: 'po_line_cancel' });
+  try {
+    await waSynced();
+    const { data, error } = await SB.functions.invoke('nx-mail', { body: { id: mq.id } });
+    let msg = data && data.error; if (error) { msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (x) { } }
+    return msg ? 'mail not sent (' + msg + ')' : 'mailed to ' + to + (cc ? ' (CC ' + cc + ')' : '');
+  } catch (e) { return 'mail not sent (' + e.message + ')'; }
+}
 async function poCancelMail(p) {
   if (!CLOUD || !SB) return '';
   const v = vendorBy(p.vendor) || {}; const to = String(v.email || '').trim().toLowerCase();
