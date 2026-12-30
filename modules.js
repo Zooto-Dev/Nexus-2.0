@@ -1624,19 +1624,50 @@ ACTIONS['ret-save'] = () => {
 };
 ACTIONS['req-reject'] = el => { const r = Store.get('requisitions', el.dataset.id); r.status = 'Rejected'; Store.put('requisitions', r); audit('req.reject', r.no, ''); VIEWS.issuance.render(); };
 
+/* Stock View: cards on top (items in stock, inventory value, categories, low stock, dead stock); a card filters the list.
+   Value = stock × the item's approved price (items without a price are counted apart). Dead stock = in stock but not moved
+   (no GRN, issue or opening entry) for settings.dead_stock_days (default 90) days. */
+function stockLastMove() {
+  const last = {}; const put = (code, d) => { const k = norm(code || ''); d = String(d || '').slice(0, 10); if (!k || !d) return; if (!last[k] || d > last[k]) last[k] = d; };
+  Store.all('grns').forEach(g => (g.lines || []).forEach(l => put(l.material, g.date || g.at)));
+  Store.all('issues').forEach(i => { if ((i.lines || []).length) i.lines.forEach(l => put(l.material, i.date || i.at)); else put(i.material, i.date || i.at); });
+  Store.all('opening_stock').forEach(o => put(o.material, o.date || o.at));
+  return last;
+}
 VIEWS.stock = {
   mod: 'store', render() {
     const { stk } = stockMaps(); const sq = norm(VIEWS.stock.q || '').split(/\s+/).filter(Boolean);
-    const rows = Store.all('materials').map(m => ({ m, q: stk[norm(m.code)] || 0 })).filter(x => !sq.length || sq.every(w => norm([x.m.code, x.m.name, x.m.group, x.m.item_type, x.m.rack, x.m.uom].join(' ')).includes(w))).sort((a, b) => a.m.code.localeCompare(b.m.code));
-    const low = rows.filter(x => num(x.m.min_level) > 0 && x.q < num(x.m.min_level));
-    setMain('<div class="toolbar"><input id="stkQ" type="search" placeholder="🔍 Search item code, name, category, rack…" value="' + esc(VIEWS.stock.q || '') + '" style="flex:1;min-width:220px;max-width:520px"><span class="muted small">' + rows.length + ' item(s)</span>' + (low.length ? '<span class="late-txt small"><b>' + low.length + ' item(s) below min level</b></span>' : '') + '<span class="grow"></span><button class="btn" data-act="stock-csv">Export CSV</button></div>' +
-      '<div class="tbl-wrap"><table><tr><th class="nofilter">Photo</th><th>Item Code</th><th>Item Name</th><th>Category</th><th>UOM</th><th>Rack</th><th class="num">Min Level</th><th class="num">Stock</th><th class="num">Price ₹</th><th>Status</th><th></th></tr>' +
-      rows.map(x => { const lowRow = num(x.m.min_level) > 0 && x.q < num(x.m.min_level); return '<tr' + (lowRow ? ' style="background:#fdf3f3"' : x.q <= 0 ? ' class="muted"' : '') + '><td>' + matThumb(x.m) + '</td><td><b>' + esc(x.m.code) + '</b></td><td>' + esc(x.m.name) + '</td><td>' + esc(x.m.group || '') + '</td><td>' + esc(x.m.uom) + '</td><td>' + esc(x.m.rack || '') + '</td><td class="num">' + (num(x.m.min_level) ? qtyFmt(x.m.min_level) : '') + '</td><td class="num"><b>' + qtyFmt(x.q) + '</b></td><td class="num">' + poRateCell(x.m.code) + '</td><td>' + (lowRow ? '<span class="late-txt">Below min</span>' : '') + '</td><td>' + (prCanAsk() && !prPending(x.m.code) ? '<button class="btn sm" data-act="pr-ask" data-c="' + esc(x.m.code) + '">Price</button>' : '') + '</td></tr>'; }).join('') + '</table></div>');
+    const deadDays = num(settings().dead_stock_days) || 90; const cut = ymdOf(new Date(Date.now() - deadDays * 86400000));
+    const lastMv = stockLastMove();
+    const all = Store.all('materials').map(m => { const q = stk[norm(m.code)] || 0; const pr = num(m.price); const lm = lastMv[norm(m.code)] || '';
+      return { m, q, pr, val: q > 0 && pr > 0 ? q * pr : 0, lm, low: num(m.min_level) > 0 && q < num(m.min_level), dead: q > 0 && (!lm || lm < cut) }; });
+    const inStock = all.filter(x => x.q > 0);
+    const value = inStock.reduce((a, x) => a + x.val, 0), noPrice = inStock.filter(x => !(x.pr > 0)).length;
+    const cats = new Set(inStock.map(x => norm(x.m.group || ''))).size, catsAll = new Set(all.map(x => norm(x.m.group || ''))).size;
+    const lowL = all.filter(x => x.low), deadL = all.filter(x => x.dead); const deadVal = deadL.reduce((a, x) => a + x.val, 0);
+    const F = VIEWS.stock.f || '';
+    const rows = all.filter(x => (F === 'stock' ? x.q > 0 : F === 'low' ? x.low : F === 'dead' ? x.dead : true))
+      .filter(x => !sq.length || sq.every(w => norm([x.m.code, x.m.name, x.m.group, x.m.item_type, x.m.rack, x.m.uom].join(' ')).includes(w))).sort((a, b) => a.m.code.localeCompare(b.m.code));
+    const card = (f, l, v, sub, cls) => '<a class="dk-c' + (f && F === f ? ' on' : '') + '" data-act="stk-f" data-f="' + f + '"><span class="l">' + l + '</span><span class="v ' + (cls || '') + '">' + v + '</span><span class="s">' + sub + '</span></a>';
+    const kpi = '<div class="dk">' +
+      card('stock', 'Total Items', qtyFmt(inStock.length), 'in stock · ' + qtyFmt(all.length) + ' in item master') +
+      card('', 'Inventory Value', '₹' + money(Math.round(value)), noPrice ? noPrice + ' item(s) in stock have no price — not counted' : 'stock × approved price', '') +
+      card('', 'Total Categories', qtyFmt(cats), 'in stock · ' + qtyFmt(catsAll) + ' in item master') +
+      card('low', 'Low Stock', qtyFmt(lowL.length), 'below the Min Level', lowL.length ? 'late-txt' : '') +
+      card('dead', 'Dead Stock', qtyFmt(deadL.length), 'no movement for ' + deadDays + ' days' + (deadVal ? ' · ₹' + money(Math.round(deadVal)) : ''), deadL.length ? 'pend-txt' : '') + '</div>';
+    setMain(kpi + '<div class="toolbar"><input id="stkQ" type="search" placeholder="🔍 Search item code, name, category, rack…" value="' + esc(VIEWS.stock.q || '') + '" style="flex:1;min-width:220px;max-width:520px"><span class="muted small">' + rows.length + ' item(s)' + (F ? ' · ' + ({ stock: 'in stock', low: 'low stock', dead: 'dead stock' })[F] + ' <a data-act="stk-f" data-f="">show all</a>' : '') + '</span><span class="grow"></span><button class="btn" data-act="stock-csv">⬇ CSV</button></div>' +
+      '<div class="tbl-wrap"><table><tr><th class="nofilter">Photo</th><th>Item Code</th><th>Item Name</th><th>Category</th><th>UOM</th><th>Rack</th><th class="num">Min Level</th><th class="num">Stock</th><th class="num">Price ₹</th><th class="num">Value ₹</th><th>Last movement</th><th>Status</th><th></th></tr>' +
+      (rows.length ? rows.map(x => '<tr' + (x.low ? ' style="background:#fdf3f3"' : x.q <= 0 ? ' class="muted"' : '') + '><td>' + matThumb(x.m) + '</td><td><b>' + esc(x.m.code) + '</b></td><td>' + esc(x.m.name) + '</td><td>' + esc(x.m.group || '') + '</td><td>' + esc(x.m.uom || '') + '</td><td>' + esc(x.m.rack || '') + '</td>' +
+        '<td class="num">' + (num(x.m.min_level) > 0 ? qtyFmt(x.m.min_level) : '') + '</td><td class="num"><b>' + qtyFmt(x.q) + '</b></td><td class="num">' + poRateCell(x.m.code) + '</td><td class="num">' + (x.val ? money(Math.round(x.val)) : '') + '</td>' +
+        '<td class="nowrap">' + (x.lm ? fmtD(x.lm) : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + (x.low ? '<span class="st Late">Low stock</span>' : x.dead ? '<span class="st Pending">Dead stock</span>' : x.q > 0 ? '<span class="st Done">In stock</span>' : '<span class="st Waiting">Nil</span>') + '</td><td>' + (typeof prCanAsk === 'function' && prCanAsk() && !prPending(x.m.code) ? '<button class="btn sm" data-act="pr-ask" data-c="' + esc(x.m.code) + '">Price</button>' : '') + '</td></tr>').join('')
+        : '<tr><td colspan="13" class="empty">No items</td></tr>') + '</table></div>');
     VIEWS.stock.rows = rows;
     const qi = $('#stkQ'); if (qi) qi.addEventListener('input', () => { VIEWS.stock.q = qi.value; clearTimeout(VIEWS.stock.t); VIEWS.stock.t = setTimeout(() => { VIEWS.stock.render(); const i = $('#stkQ'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); });
   }
 };
-ACTIONS['stock-csv'] = () => downloadCsv('stock-' + todayYmd() + '.csv', [['Material', 'Name', 'Group', 'UOM', 'Stock']].concat((VIEWS.stock.rows || []).map(x => [x.m.code, x.m.name, x.m.group, x.m.uom, x.q])));
+ACTIONS['stk-f'] = el => { VIEWS.stock.f = el.dataset.f === VIEWS.stock.f ? '' : (el.dataset.f || ''); VIEWS.stock.render(); };
+ACTIONS['stock-csv'] = () => downloadCsv('stock-' + todayYmd() + '.csv', [['Material', 'Name', 'Group', 'UOM', 'Stock', 'Price', 'Value', 'Last movement', 'Status']].concat((VIEWS.stock.rows || []).map(x => [x.m.code, x.m.name, x.m.group, x.m.uom, x.q, x.pr || '', x.val ? Math.round(x.val) : '', x.lm || '', x.low ? 'Low stock' : x.dead ? 'Dead stock' : x.q > 0 ? 'In stock' : 'Nil'])));
 
 VIEWS.rejstock = {
   mod: 'store', render() {

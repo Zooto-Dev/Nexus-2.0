@@ -1724,3 +1724,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## PO mail to vendor
 - Purchase › Purchase Order → open an approved PO: "✉ Mail to vendor" mails the PO PDF again; next to it "✓ mailed …" or "Mail queued / failed: reason". Mail Log also has "Resend PO" on a PO mail that did not go.
+
+## Stock View cards
+- Store › Stock View shows on top: Total Items (in stock, and in the item master), Inventory Value (stock × approved price; items in stock without a price are counted apart), Total Categories, Low Stock (below the Min Level) and Dead Stock (in stock, no GRN / issue / opening entry for 90 days — Settings dead_stock_days). Click Total Items, Low Stock or Dead Stock to see only those items. The list has Value and Last movement columns; CSV has them too.
