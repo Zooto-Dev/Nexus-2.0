@@ -1645,17 +1645,22 @@ VIEWS.stock = {
     const value = inStock.reduce((a, x) => a + x.val, 0), noPrice = inStock.filter(x => !(x.pr > 0)).length;
     const cats = new Set(inStock.map(x => norm(x.m.group || ''))).size, catsAll = new Set(all.map(x => norm(x.m.group || ''))).size;
     const lowL = all.filter(x => x.low), deadL = all.filter(x => x.dead); const deadVal = deadL.reduce((a, x) => a + x.val, 0);
+    // total qty in stock, per unit (pairs, pcs, kgs … cannot be added together)
+    const byUom = {}; inStock.forEach(x => { const u = String(x.m.uom || '—').toUpperCase(); byUom[u] = (byUom[u] || 0) + x.q; });
+    const uomList = Object.entries(byUom).sort((a, b) => b[1] - a[1]);
+    const qtyAll = inStock.reduce((a, x) => a + x.q, 0);
     const F = VIEWS.stock.f || '';
-    const rows = all.filter(x => (F === 'stock' ? x.q > 0 : F === 'low' ? x.low : F === 'dead' ? x.dead : true))
+    const rows = all.filter(x => (F === 'stock' ? x.q > 0 : F === 'low' ? x.low : F === 'dead' ? x.dead : F === 'noprice' ? x.q > 0 && !(x.pr > 0) : true))
       .filter(x => !sq.length || sq.every(w => norm([x.m.code, x.m.name, x.m.group, x.m.item_type, x.m.rack, x.m.uom].join(' ')).includes(w))).sort((a, b) => a.m.code.localeCompare(b.m.code));
     const card = (f, l, v, sub, cls) => '<a class="dk-c' + (f && F === f ? ' on' : '') + '" data-act="stk-f" data-f="' + f + '"><span class="l">' + l + '</span><span class="v ' + (cls || '') + '">' + v + '</span><span class="s">' + sub + '</span></a>';
     const kpi = '<div class="dk">' +
       card('stock', 'Total Items', qtyFmt(inStock.length), 'in stock · ' + qtyFmt(all.length) + ' in item master') +
-      card('', 'Inventory Value', '₹' + money(Math.round(value)), noPrice ? noPrice + ' item(s) in stock have no price — not counted' : 'stock × approved price', '') +
+      card('', 'Current Stock Qty', qtyFmt(Math.round(qtyAll * 100) / 100), uomList.length ? uomList.slice(0, 3).map(([u, q]) => qtyFmt(Math.round(q * 100) / 100) + ' ' + esc(u)).join(' · ') + (uomList.length > 3 ? ' · +' + (uomList.length - 3) + ' more' : '') : 'nothing in stock') +
+      card(noPrice ? 'noprice' : '', 'Inventory Value', '₹' + money(Math.round(value)), noPrice ? (noPrice === inStock.length ? 'None of the ' + noPrice + ' items in stock has a price yet — click to see them' : (inStock.length - noPrice) + ' items valued · ' + noPrice + ' without price (click)') : 'stock × approved price', noPrice ? 'pend-txt' : '') +
       card('', 'Total Categories', qtyFmt(cats), 'in stock · ' + qtyFmt(catsAll) + ' in item master') +
       card('low', 'Low Stock', qtyFmt(lowL.length), 'below the Min Level', lowL.length ? 'late-txt' : '') +
       card('dead', 'Dead Stock', qtyFmt(deadL.length), 'no movement for ' + deadDays + ' days' + (deadVal ? ' · ₹' + money(Math.round(deadVal)) : ''), deadL.length ? 'pend-txt' : '') + '</div>';
-    setMain(kpi + '<div class="toolbar"><input id="stkQ" type="search" placeholder="🔍 Search item code, name, category, rack…" value="' + esc(VIEWS.stock.q || '') + '" style="flex:1;min-width:220px;max-width:520px"><span class="muted small">' + rows.length + ' item(s)' + (F ? ' · ' + ({ stock: 'in stock', low: 'low stock', dead: 'dead stock' })[F] + ' <a data-act="stk-f" data-f="">show all</a>' : '') + '</span><span class="grow"></span><button class="btn" data-act="stock-csv">⬇ CSV</button></div>' +
+    setMain(kpi + '<div class="toolbar"><input id="stkQ" type="search" placeholder="🔍 Search item code, name, category, rack…" value="' + esc(VIEWS.stock.q || '') + '" style="flex:1;min-width:220px;max-width:520px"><span class="muted small">' + rows.length + ' item(s)' + (F ? ' · ' + ({ stock: 'in stock', low: 'low stock', dead: 'dead stock', noprice: 'in stock without a price — use Price to ask for it' })[F] + ' <a data-act="stk-f" data-f="">show all</a>' : '') + '</span><span class="grow"></span><button class="btn" data-act="stock-csv">⬇ CSV</button></div>' +
       '<div class="tbl-wrap"><table><tr><th class="nofilter">Photo</th><th>Item Code</th><th>Item Name</th><th>Category</th><th>UOM</th><th>Rack</th><th class="num">Min Level</th><th class="num">Stock</th><th class="num">Price ₹</th><th class="num">Value ₹</th><th>Last movement</th><th>Status</th><th></th></tr>' +
       (rows.length ? rows.map(x => '<tr' + (x.low ? ' style="background:#fdf3f3"' : x.q <= 0 ? ' class="muted"' : '') + '><td>' + matThumb(x.m) + '</td><td><b>' + esc(x.m.code) + '</b></td><td>' + esc(x.m.name) + '</td><td>' + esc(x.m.group || '') + '</td><td>' + esc(x.m.uom || '') + '</td><td>' + esc(x.m.rack || '') + '</td>' +
         '<td class="num">' + (num(x.m.min_level) > 0 ? qtyFmt(x.m.min_level) : '') + '</td><td class="num"><b>' + qtyFmt(x.q) + '</b></td><td class="num">' + poRateCell(x.m.code) + '</td><td class="num">' + (x.val ? money(Math.round(x.val)) : '') + '</td>' +
