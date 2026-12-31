@@ -9,7 +9,8 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
-const out = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+let ACT = '';
+const out = (body: unknown, status = 200) => { if (status >= 500) console.error('nx-hr ' + ACT + ' ' + status + ': ' + JSON.stringify(body).slice(0, 300)); return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } }); };
 type Doc = Record<string, any>;
 const PAYROLL_URL = Deno.env.get('PAYROLL_URL') || 'https://fhayathwghpatsmvyvix.supabase.co';
 
@@ -30,7 +31,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return out({ error: 'Method not allowed' }, 405);
   try {
-    const b = await req.json();
+    const b = await req.json(); ACT = String((b && b.action) || '');
     const uid = jwtUser((req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''));
     if (!uid) return out({ error: 'Not signed in' }, 401);
     const { data: me } = await db.from('nx_profiles').select('role, email').eq('user_id', uid).maybeSingle();
