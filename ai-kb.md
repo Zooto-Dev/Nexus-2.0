@@ -1747,3 +1747,4 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Payroll tickets deadline
 - Every Payroll Admin / HR ticket (last 120 days) is a task of its doer (assigned person, else ADMIN → ABHISHEK, HR → JYOTI), due 3 working days after it was raised — no go-live cut-off. Resolved tickets count as done (on time or late); open ones show as Delayed once past the deadline.
+- A late Payroll ticket task also opens a Nexus ticket (escalation) like any other late task — even an old one that is still open — so it shows in Tickets / PC Desk. It closes by itself when the ticket is resolved in Payroll.

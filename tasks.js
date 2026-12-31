@@ -196,16 +196,20 @@ function escRun(force) {
   const have = new Map(Store.all('escalations').map(t => [t.key, t]));
   // new tickets: open task delayed by more than the threshold
   tasks.forEach(t => {
-    if (t.done || !t.planned || t.demo || t.hold || (t.scoreDelay != null ? t.scoreDelay : t.delay) <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|') || String(t.key).startsWith('hrt|')) return;   // Payroll tickets are worked in Payroll: no Nexus escalation
-    if (now - t.planned > (/Checklist/.test(t.src) ? 7 : 30) * 86400000) return;   // old misses are not raised again
+    if (t.done || !t.planned || t.demo || t.hold || (t.scoreDelay != null ? t.scoreDelay : t.delay) <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|')) return;
+    // old misses are not raised again (a Payroll ticket that is still open always gets its ticket)
+    if (!String(t.key).startsWith('hrt|') && now - t.planned > (/Checklist/.test(t.src) ? 7 : 30) * 86400000) return;
     const id = 'esc_' + escHash(t.key); if (Store.get('escalations', id)) return;
     const e = { id, no: 'ESC-' + id.slice(4), key: t.key, src: t.src, task: t.task, ref: t.ref, party: t.party, doer: t.owner || t.doer || '', planned: t.planned.toISOString(), link: t.link,
       level: 1, l1: escL1(t.owner || t.doer), l2: escL2(), status: 'Open', raised_at: nowIso(), remarks: [], history: [{ at: nowIso(), by: 'System', what: 'Ticket — open ' + fmtDelay(t.delay) + ' past the plan' }] };
     Store.put('escalations', e); have.set(t.key, e);
   });
   // move open tickets on
+  // Payroll tickets: only a full list (Admin, loaded without error) may close a ticket whose Payroll ticket is gone
+  const hrtFull = !!(HRT.list && !HRT.err && isAdminRole());
   Store.all('escalations').filter(e => e.status === 'Open').forEach(e => {
     const t = byKey.get(e.key); let ch = false;
+    if (!t && String(e.key || '').startsWith('hrt|') && !hrtFull) return;
     // the task was given to another doer: the open ticket goes with it (the delay is always the current doer's)
     if (t && !t.done && !t.ordHold) { const nd = String(t.owner || t.doer || '').toUpperCase(); if (nd && nd !== 'SYSTEM' && norm(nd) !== norm(e.doer || '')) {
       const od = e.doer; e.doer = nd; if (e.level === 1) e.l1 = escL1(nd);
