@@ -1727,3 +1727,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Stock View cards
 - Store › Stock View shows on top: Total Items (in stock, and in the item master), Current Stock Qty (total, split by unit), Inventory Value (stock × approved price; items in stock without a price are counted apart), Total Categories, Low Stock (below the Min Level) and Dead Stock (in stock, no GRN / issue / opening entry for 90 days — Settings dead_stock_days). Click Total Items, Low Stock or Dead Stock to see only those items; when items in stock have no price, click Inventory Value to see them and ask for their price. The list has Value and Last movement columns; CSV has them too.
+
+## Score breakdown settings
+- Settings › Score breakdown (Super Admin only): tick / untick Completion, On time, Volume, Consistency; set each one's weight; "Share now" shows the real share. An unticked part is left out of every score and its weight is shared by the rest. "Task types counted in the score" lets a whole task type (Checklist, FMS, Nexus, Delegation …) be left out. Home score bars hide the parts that are off.

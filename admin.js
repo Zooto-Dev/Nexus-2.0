@@ -492,6 +492,15 @@ VIEWS.settings = {
       [['open', 'Office opens'], ['close', 'Office closes'], ['lunchStart', 'Lunch from'], ['lunchEnd', 'Lunch to']].map(([k, l]) => '<label>' + l + '<input type="time" data-cal="' + k + '" value="' + esc(c[k]) + '"' + dis + '></label>').join('') + '</div>' +
       '<div style="margin-top:10px"><span class="muted small">Weekly off</span><div class="row" style="margin-top:4px">' + days.map((d, i) => '<label style="flex-direction:row;align-items:center;gap:4px;min-width:0"><input type="checkbox" data-off="' + i + '"' + ((c.weeklyOff || []).includes(i) ? ' checked' : '') + dis + '>' + d + '</label>').join('') + '</div></div>' +
       '<div style="margin-top:10px"><span class="muted small">Half-day TAT (1.5 days)</span><div style="margin-top:4px">' + seg('halfDays', [{ v: 'exact', l: 'Exact — 1.5 days = 1.5 × office hours' }, { v: 'truncate', l: 'Sheet style — 1.5 → 1 day' }], c.halfDays, edit ? '' : 'data-locked') + '</div></div></div>';
+    // Score breakdown: Super Admin switches parts on/off, sets their weight, and can leave task types out of the score
+    { const sa = edit && isSuperAdmin(); const sd = sa ? '' : ' disabled'; const W0 = Object.assign({}, SCORE_W, s.score_w || {}); const off = s.score_off || [];
+      const tw = SCORE_PARTS.filter(([k]) => !off.includes(k)).reduce((a, [k]) => a + num(W0[k]), 0) || 1;
+      const srcs = Array.from(new Set(allTasks().map(t => t.src0 || t.src).filter(x => x && x !== 'Ticket'))).sort(); const skip = (s.score_skip_src || []).map(norm);
+      h += '<div class="panel" style="margin-top:12px"><h2 style="margin-top:0">Score breakdown</h2><div class="muted small" style="margin-bottom:6px">Untick a part to leave it out of everyone\'s score for now; the other parts share its weight. ' + (sa ? '' : 'Only a Super Admin can change this.') + '</div>' +
+        '<div class="tbl-wrap"><table class="nopage nofilter"><tr><th>Use</th><th>Part</th><th>What it measures</th><th class="num">Weight</th><th class="num">Share now</th></tr>' +
+        SCORE_PARTS.map(([k, l, d]) => { const on = !off.includes(k); return '<tr' + (on ? '' : ' class="muted"') + '><td><input type="checkbox" data-scon="' + k + '"' + (on ? ' checked' : '') + sd + '></td><td><b>' + l + '</b></td><td class="small">' + d + '</td><td class="num"><input type="number" min="0" max="100" step="1" style="width:70px" data-scw="' + k + '" value="' + Math.round(num(W0[k]) * 100) + '"' + sd + '></td><td class="num">' + (on ? Math.round(num(W0[k]) * 100 / tw) + '%' : '—') + '</td></tr>'; }).join('') + '</table></div>' +
+        '<div style="margin-top:10px"><span class="muted small">Task types counted in the score (untick to leave a type out)</span><div class="row" style="margin-top:4px">' +
+        srcs.map(x => '<label style="flex-direction:row;align-items:center;gap:4px;min-width:0"><input type="checkbox" data-scsrc="' + esc(x) + '"' + (skip.includes(norm(x)) ? '' : ' checked') + sd + '> ' + esc(x) + '</label>').join('') + '</div></div></div>'; }
     const OPT_KEYS = [['category', 'Category'], ['style', 'Style'], ['channel', 'Channel'], ['gender', 'Gender'], ['packing', 'Packing'], ['prod_line', 'Production Line'], ['picker', 'Picker Name'], ['process', 'Process'], ['prod_stage', 'Production Stage']];
     h += '<div class="panel" style="margin-top:12px"><h2 style="margin-top:0">Dropdown Options</h2>' +
       OPT_KEYS.map(([k, l]) => '<label style="margin-bottom:8px">' + l + '<input data-opt="' + k + '" value="' + esc(optList(k).join(', ')) + '"' + (edit ? '' : ' disabled') + '></label>').join('') + '</div>';
@@ -515,6 +524,14 @@ VIEWS.settings = {
     m.addEventListener('change', e => {
       const t = e.target; const st = settings();
       if (t.dataset.pgs) { st.page_size = Object.assign({}, st.page_size || {}); if (t.value === '') delete st.page_size[t.dataset.pgs]; else st.page_size[t.dataset.pgs] = t.value; Store.setSettings(st); audit('settings.page_size', t.dataset.pgs, t.value || 'default'); flash('Saved.'); return; }
+      if (t.dataset.scon || t.dataset.scw || t.dataset.scsrc != null) {
+        if (!isSuperAdmin()) { flash('Only a Super Admin can change the score breakdown.', 'err'); return VIEWS.settings.render(); }
+        if (t.dataset.scon) { const off = $$('[data-scon]').filter(x => !x.checked).map(x => x.dataset.scon); if (off.length >= SCORE_PARTS.length) { flash('Keep at least one part in the score.', 'err'); return VIEWS.settings.render(); } st.score_off = off; }
+        else if (t.dataset.scw) { const v = Math.max(0, Math.min(100, num(t.value))); st.score_w = Object.assign({}, SCORE_W, st.score_w || {}); st.score_w[t.dataset.scw] = v / 100; }
+        else st.score_skip_src = $$('[data-scsrc]').filter(x => !x.checked).map(x => x.dataset.scsrc);
+        Store.setSettings(st); audit('settings.score', '', 'off: ' + (st.score_off || []).join(', ') + ' · weights ' + JSON.stringify(st.score_w || {}) + ' · types left out: ' + (st.score_skip_src || []).join(', '));
+        flash('Score breakdown saved — every score uses it now.'); return VIEWS.settings.render();
+      }
       if (t.dataset.s) { st[t.dataset.s] = t.dataset.s === 'po_terms' ? t.value.split('\n').map(x => x.trim()).filter(Boolean).join('\n') : t.value.trim(); }
       else if (t.dataset.qccat != null) { st.qc_categories = $$('[data-qccat]').filter(x => x.checked).map(x => x.dataset.qccat); }
       else if (t.dataset.cal) { if (!/^\d\d:\d\d$/.test(t.value)) return; st.calendar[t.dataset.cal] = t.value; }

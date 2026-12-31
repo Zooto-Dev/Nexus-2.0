@@ -376,13 +376,17 @@ ACTIONS['pct-bulk'] = el => {
 /* ================= scorecard (old MIS formula) ================= */
 // score = -(100 - quality); quality = weighted Completion%, On-time%, Volume%, Consistency%. 0 is best.
 const SCORE_W = { completion: 0.35, onTime: 0.35, volume: 0.15, consistency: 0.15 };
-function scoreW() { return Object.assign({}, SCORE_W, settings().score_w || {}); }
+// Score breakdown is set in Settings › Score breakdown (Super Admin): each part can be switched off (weight 0) and weighted;
+// whole task types can be left out of the score (settings.score_skip_src)
+const SCORE_PARTS = [['completion', 'Completion', 'tasks done out of total'], ['onTime', 'On time', 'done tasks finished on time'], ['volume', 'Volume', 'tasks vs the highest in the group'], ['consistency', 'Consistency', 'on-time % steady month to month']];
+function scoreW() { const s = settings(); const w = Object.assign({}, SCORE_W, s.score_w || {}); (s.score_off || []).forEach(k => { if (k in w) w[k] = 0; }); return w; }
+function scoreSkip() { return (settings().score_skip_src || []).map(norm); }
 function scoreRows(from, to, rowsIn, withDemo) {
   const f = from ? new Date(from + 'T00:00:00') : null, tt = to ? new Date(to + 'T23:59:59') : null; const now = new Date();
   // a DONE task counts on the day it was done (also when done before its plan date); an open one on its plan date, once that has come
-  const when = t => t.done ? t.actual : t.planned;
+  const when = t => t.done ? t.actual : t.planned; const SKIP = scoreSkip();
   // tickets are not scored (they show in the task lists, but do not count for or against anyone)
-  const rows = (rowsIn || allTasks()).filter(t => t.planned && t.doer && t.doer !== 'SYSTEM' && t.src0 !== 'Ticket' && !String(t.key || '').startsWith('tk|') && (withDemo || !t.demo) && (t.done || t.planned <= now) && (!f || when(t) >= f) && (!tt || when(t) <= tt));
+  const rows = (rowsIn || allTasks()).filter(t => t.planned && t.doer && t.doer !== 'SYSTEM' && t.src0 !== 'Ticket' && !String(t.key || '').startsWith('tk|') && !SKIP.includes(norm(t.src0 || t.src || '')) && (withDemo || !t.demo) && (t.done || t.planned <= now) && (!f || when(t) >= f) && (!tt || when(t) <= tt));
   const m = {};
   rows.forEach(t => {
     const k = t.doer; const s = m[k] || (m[k] = { doer: k, dept: t.dept, total: 0, completed: 0, pending: 0, overdue: 0, onTime: 0, late: 0, monthly: {}, tasks: [] });
