@@ -129,8 +129,12 @@ function allTasks(force) {
   //    escalates it, puts it on hold, or the ticket closes
   const pcFrom = new Date(escCfg().pc_from || '2026-12-29T00:00:00+05:30'); const pcEscDays = num(escCfg().pc_esc_days) || 1;
   Store.all('escalations').forEach(e => {
-    if (e.demo || !e.l1 || !e.raised_at || norm(e.l1) === norm(ESC_L2) || new Date(e.raised_at) < pcFrom) return;
-    const D = escDue(e); const closed = e.status !== 'Open' && e.resolved_at ? new Date(e.resolved_at) : null;
+    if (e.demo || !e.l1 || !e.raised_at || norm(e.l1) === norm(ESC_L2)) return;
+    const closed = e.status !== 'Open' && e.resolved_at ? new Date(e.resolved_at) : null;
+    // a ticket raised before the PC rules began counts only if it was still open (and not yet escalated) then; its deadline runs from that day
+    const old = new Date(e.raised_at) < pcFrom;
+    if (old && ((closed && closed < pcFrom) || (e.l2_at && new Date(e.l2_at) < pcFrom) || (e.pc_resolved_at && new Date(e.pc_resolved_at) < pcFrom))) return;
+    const D = old ? (() => { try { return calInfo().addTat(pcFrom, { value: escDays(), unit: 'days' }); } catch (x) { return new Date(+pcFrom + escDays() * 86400000); } })() : escDue(e);
     const byHand = closed && /^Resolved by/.test(e.result || '');
     const hAt = (holds.get(e.key) || []).map(h => new Date(h.at || h.from)).filter(d => d >= new Date(e.raised_at)).sort((a, b) => a - b)[0] || null;
     const first = ds => ds.filter(Boolean).map(d => new Date(d)).sort((a, b) => a - b)[0] || null;
