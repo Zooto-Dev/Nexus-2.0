@@ -119,12 +119,11 @@ function allTasks(force) {
       planned: new Date(t.due), actual: t.status === 'Closed' && t.closed_at ? new Date(t.closed_at) : null, link: '#/tickets' });
   });
   // Payroll Admin / HR tickets (via nx-hr): a task of its doer, due by the priority's TAT, done when resolved in Payroll.
-  // Counted from settings.hr_tickets.from (go-live); a ticket still open from before then is due from that moment.
+  // Every ticket is a task of its doer: due 3 working days after it was raised (all tickets of the last 120 days)
   hrtRows().forEach(t => {
-    const from = new Date(hrtCfg().from); const made = new Date(t.created_at);
+    const made = new Date(t.created_at); if (isNaN(made)) return;
     const done = t.resolved_at && /RESOLVED|CLOSED|DONE/.test(t.status) ? new Date(t.resolved_at) : null;
-    if (made < from && (done || t.status !== 'OPEN' && !/OPEN|PROGRESS|PENDING/.test(t.status))) return;   // finished before go-live: not counted
-    const start = made < from ? from : made; const tat = hrtTat(t.priority);
+    const start = made; const tat = hrtTat(t.priority);
     let planned; try { planned = cal.addTat(start, tat); } catch (e) { planned = new Date(+start + (tat.unit === 'hours' ? tat.value * 3600000 : tat.value * 86400000)); }
     push({ key: 'hrt|' + t.no, src: 'HR Ticket', proc: 'Payroll ticket · ' + t.cat, task: (t.subject || t.no) + ' (' + t.priority + ')', ref: t.no, party: t.by || '', doer: t.doer, owner: t.doer,
       planned, actual: done && done >= start ? done : done ? start : null, link: '', hrt: true });

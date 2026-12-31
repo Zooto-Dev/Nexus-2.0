@@ -1744,3 +1744,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Hold: delay shown, score not affected
 - A task's Delay always shows the full delay (hold time included). Time the task spent on hold does not count: it is not late for the score, overdue counts or new tickets. The Delay cell says e.g. "2d 1h (2d 1h on hold · not counted)". The same task held twice counts its hold time once.
+
+## Payroll tickets deadline
+- Every Payroll Admin / HR ticket (last 120 days) is a task of its doer (assigned person, else ADMIN → ABHISHEK, HR → JYOTI), due 3 working days after it was raised — no go-live cut-off. Resolved tickets count as done (on time or late); open ones show as Delayed once past the deadline.
