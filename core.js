@@ -841,6 +841,7 @@ function markStepDone(orderId, stepId, note, capVal, proof) {
   if (!s || !(s.status === 'Pending' || s.status === 'Late')) { flash('This step is not open.', 'err'); return; }
   if (!canMarkStep(def, s, r.spec)) { flash('Only ' + esc(s.doer) + ' (or a tracker editor) can close this step.', 'err'); return; }
   if (def && def.capture && !capVal) { flash('Enter ' + esc(fieldLabelOf(r.spec, def.capture.field)) + ' to close this step.', 'err'); return; }
+  if (def && def.capture && /dispatch/i.test(def.capture.field) && String(capVal).slice(0, 10) < todayYmd()) { flash(esc(fieldLabelOf(r.spec, def.capture.field)) + ' cannot be a back date.', 'err'); return; }
   if (def && def.capture) { o.extra = o.extra || {}; o.extra[def.capture.field] = capVal; }
   // what the step asks for before it can be closed (attachment / remark / date)
   if (def && typeof needAny === 'function' && needAny(def.need)) {

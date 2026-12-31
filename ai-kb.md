@@ -1733,3 +1733,7 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Stock in hand but "Raise PO" still showing
 - A job card books (reserves) stock only when it is made. Stock that comes later through Opening Stock used to stay "free" while the job card kept asking for a PO. Now, when opening stock is approved, it is booked at once to open job cards that still have "To order" for that item (earliest Needed By first); the PO task then shows only what is still short. Audit: jc.reserve "from free stock".
+
+## Planned Dispatch Date
+- When the O2D step "Planned Dispatch Date" is closed, the date must be today or later (no back date) — the Done dialog and the server-side check both block it. Production Planning already blocked it.
+- The date shows on the order page next to each job card ("Planned dispatch: …"). A Super Admin sees "✎ Edit" there: new date + reason; the production plan (if any) is updated too and the change is in the audit (o2d.dispatch_date).

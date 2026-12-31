@@ -47,6 +47,24 @@ function stepDoneBtn(o, s, def, spec) {
   if (!canMarkStep(def, s, spec)) return '';
   return '<button class="btn sm primary" data-act="step-done" data-o="' + esc(o.id) + '" data-s="' + esc(s.id) + '">Done</button>';
 }
+// Planned Dispatch Date: never a back date when the step is closed; shown on the order page; a Super Admin can change it (with a reason)
+const capNoPast = k => /dispatch/i.test(String(k || ''));
+function pdHtml(inst) {
+  const v = (inst.extra || {}).planned_dispatch_date; if (!v && !isSuperAdmin()) return '';
+  return '<span class="pill" style="background:#eef4ff;color:#1d4ed8">Planned dispatch: <b>' + (v ? fmtD(v) : '—') + '</b></span>' + (isSuperAdmin() ? '<a class="small noprint" data-act="pd-edit" data-o="' + esc(inst.id) + '">✎ Edit</a>' : '');
+}
+ACTIONS['pd-edit'] = el => {
+  if (!isSuperAdmin()) return flash('Only a Super Admin can change the Planned Dispatch Date.', 'err');
+  const inst = fmsGet(el.dataset.o); if (!inst) return; const old = (inst.extra || {}).planned_dispatch_date || '';
+  formDialog('Planned Dispatch Date · ' + (inst.no || ''), [{ k: 'date', l: 'Planned Dispatch Date', type: 'date', value: old, req: true }, { k: 'why', l: 'Reason', type: 'textarea', req: true }], 'Save', v => {
+    if (!v.date) return 'Pick a date.'; if (v.date === old) return 'The date is the same.';
+    inst.extra = Object.assign({}, inst.extra || {}, { planned_dispatch_date: v.date }); fmsPut(inst);
+    const p = Store.all('prod_plans').find(x => norm(x.jc_no) === norm(inst.no));
+    if (p && p.dispatch_date !== v.date) { p.history = (p.history || []).concat([{ at: nowIso(), by: ME.name, old: p.dispatch_date, new: v.date, reason: v.why + ' (Super Admin)' }]); p.dispatch_date = v.date; Store.put('prod_plans', p); }
+    audit('o2d.dispatch_date', inst.no, (old ? fmtD(old) : '—') + ' → ' + fmtD(v.date) + ' · ' + v.why);
+    flash('Planned Dispatch Date changed to ' + fmtD(v.date) + '.'); route();
+  });
+};
 ACTIONS['step-done'] = el => {
   const tr = el.closest('tr'); const note = tr && tr.querySelector('input[data-note]'); const nv = note ? note.value.trim() : '';
   const o = fmsGet(el.dataset.o); const r = o && resolveOrder(o); const def = r && r.spec.steps.find(x => x.id === el.dataset.s);
@@ -57,7 +75,7 @@ ACTIONS['step-done'] = el => {
   const old = $('#capDlg'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'capDlg'; d.className = 'dlg-back';
   d.innerHTML = '<div class="dlg"><div class="dlg-h">' + esc(o.no) + ' · ' + esc(def.name) + '</div><table class="jckv">' +
-    (f ? '<tr><td class="k">' + esc(f.label) + ' *</td><td class="v">' + (f.options ? '<select id="capVal"><option value=""></option>' + f.options.filter(Boolean).map(x => '<option>' + esc(x) + '</option>').join('') + '</select>' : '<input id="capVal" type="' + (f.type === 'datetime' ? 'datetime-local' : f.type === 'date' ? 'date' : 'text') + '" value="' + esc((o.extra || {})[def.capture.field] || '') + '">') + '</td></tr>' : '') +
+    (f ? '<tr><td class="k">' + esc(f.label) + ' *</td><td class="v">' + (f.options ? '<select id="capVal"><option value=""></option>' + f.options.filter(Boolean).map(x => '<option>' + esc(x) + '</option>').join('') + '</select>' : '<input id="capVal" type="' + (f.type === 'datetime' ? 'datetime-local' : f.type === 'date' ? 'date' : 'text') + '"' + (capNoPast(def.capture.field) ? ' min="' + todayYmd() + '"' : '') + ' value="' + esc((o.extra || {})[def.capture.field] || '') + '">') + '</td></tr>' : '') +
     (need ? needRows(need, !!need.attach, !!need.remark) : '') + '</table>' +
     '<div class="dlg-f"><span id="capMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-cap-x>Cancel</button><button class="btn primary" data-cap-ok>Done</button></div></div>';
   document.body.appendChild(d); if (f) $('#capVal').focus();
@@ -67,6 +85,7 @@ ACTIONS['step-done'] = el => {
     if (!ev.target.closest('[data-cap-ok]')) return;
     const v = f ? $('#capVal').value.trim() : '';
     if (f && !v) { $('#capMsg').textContent = 'Enter ' + f.label + '.'; return; }
+    if (f && capNoPast(def.capture.field) && v.slice(0, 10) < todayYmd()) { $('#capMsg').textContent = f.label + ' cannot be a back date — pick today or later.'; return; }
     if (need) { const bad = needCheck(d, need, bag, !!need.attach, !!need.remark); if (bad) { $('#capMsg').textContent = bad; return; } }
     d.remove(); markStepDone(el.dataset.o, el.dataset.s, nv || bag.remark, v, need ? bag : null); route();
   });
@@ -839,8 +858,9 @@ VIEWS.order = {
         const badge = inst.priority === 'Cancelled' ? ' <span class="st Cancelled">Cancelled</span>' : inst.priority === 'On Hold' ? ' <span class="st Waiting">On hold</span>' + (inst.hold_reason ? ' <span class="muted small">' + esc(inst.hold_reason) + '</span>' : '') : inst.priority === 'Urgent' ? ' <span class="st Late">Urgent</span>' : '';
         const ctl = can('orders', 'edit') && st.label !== 'Dispatched' && o.priority !== 'Cancelled' && o.priority !== 'On Hold' && (o.lines || []).length > 1
           ? '<span class="grow"></span><span class="noprint">' + seg('jpri:' + inst.jkey, [{ v: '', l: 'Normal' }, { v: 'Urgent', l: 'Urgent' }, { v: 'On Hold', l: 'On Hold' }, { v: 'Cancelled', l: 'Cancel job card' }], own) + '</span>' : '';
-        h += '<div class="dh3" style="padding:10px 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>' + esc(inst.no) + '</b> · ' + esc(l.article || '') + (l.colour ? ' · ' + esc(l.colour) : '') + ' · ' + qtyFmt(l.qty) + ' pairs' + badge + ctl + '</div>';
+        h += '<div class="dh3" style="padding:10px 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>' + esc(inst.no) + '</b> · ' + esc(l.article || '') + (l.colour ? ' · ' + esc(l.colour) : '') + ' · ' + qtyFmt(l.qty) + ' pairs' + badge + pdHtml(inst) + ctl + '</div>';
       }
+      if (inst.kind !== 'jc' && pdHtml(inst)) h += '<div class="dh3" style="padding:6px 0">' + pdHtml(inst) + '</div>';
       const cur = orderState(inst).cur;
       h += '<div class="tbl-wrap"><table class="tl bomflat"><tr><th>Step</th><th>Doer</th><th>Done By</th><th>Note</th><th>Planned</th><th>Actual</th><th>Status</th><th class="num">Delay</th><th></th></tr>' +
         ri.order.map(sid => {
