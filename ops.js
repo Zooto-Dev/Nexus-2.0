@@ -145,7 +145,7 @@ function homeData(who) {
   const paDone = pa.filter(r => r.actual && r.actual >= since && names.has(r.by));
   const paMine = self || sa ? pa.filter(r => paOpen(r) && (sa || paDef(r.k).can(r))) : [];
   const done = tasks.filter(t => t.status === 'Completed');
-  const doneN = done.length + paDone.length, onTime = done.filter(t => !t.delay).length + paDone.filter(r => !(r.delay > 0)).length;
+  const doneN = done.length + paDone.length, onTime = done.filter(t => !t.late).length + paDone.filter(r => !(r.delay > 0)).length;
   // other people's work that cannot start because this person's step is late
   const held = [];
   allOpenSteps().forEach(x => {
@@ -179,7 +179,7 @@ function homeTaskTable(tasks) {
     seg('htf', ['all', 'Delayed', 'Pending', 'Upcoming', 'Completed'].map(k => ({ v: k, l: (k === 'all' ? 'All' : k) + ' ' + n(k) })), HT_UI.f) + '</div>' +
     '<div class="tbl-wrap"><table data-pg="home_tasks"><tr><th class="num">#</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Completed</th><th>Status</th><th class="num">Delay</th><th></th></tr>' +
     (list.length ? list.map((t, i) => '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(t.task) + '<div class="muted small">' + esc(t.src) + (t.what ? ' · ' + esc(t.what) : '') + '</div>' + taskExtraHtml(t.id) + ((t.photos || []).length ? '<div class="tphotos">' + t.photos.map(photoThumb).join(' ') + '</div>' : '') + '</td><td><b>' + esc(t.ref || '') + '</b></td><td>' + esc(t.party || '') + '</td><td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="nowrap">' + (t.done ? fmtDT(t.done) : '') + '</td>' +
-      '<td><span class="st ' + (cls[t.status] || 'Waiting') + '">' + t.status + '</span>' + (t.why ? '<div class="small muted">' + esc(t.why) + '</div>' : '') + '</td><td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td><td class="right">' + (t.btn || '') + '</td></tr>').join('')
+      '<td><span class="st ' + (cls[t.status] || 'Waiting') + '">' + t.status + '</span>' + (t.why ? '<div class="small muted">' + esc(t.why) + '</div>' : '') + '</td><td class="num' + (t.late ? ' late-txt' : '') + '">' + (t.delay ? (typeof fmtDelayH === 'function' && t.holdMin != null ? fmtDelayH(t) : fmtDelay(t.delay)) : '') + '</td><td class="right">' + (t.btn || '') + '</td></tr>').join('')
       : '<tr><td colspan="9" class="empty">No tasks</td></tr>') + '</table></div></div>';
 }
 VIEWS.home = {
@@ -380,7 +380,7 @@ VIEWS.tasks = {
         h += '<div class="tbl-wrap"><table class="bomflat"><tr><th>Process</th><th>Task</th><th>Reference</th><th>Party</th>' + (one ? '' : '<th>Doer</th>') + '<th>Planned</th><th>Actual</th><th>Status</th><th class="num">Delay</th><th>Ticket</th><th></th></tr>' +
           (shown.length ? shown.map(t => '<tr><td>' + esc(t.proc || '') + '</td><td>' + esc(t.task) + '</td><td><b>' + esc(t.ref || '') + '</b></td><td>' + esc(t.party || '') + '</td>' + (one ? '' : '<td>' + esc(t.doer) + '</td>') +
             '<td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="nowrap">' + (t.actual ? fmtDT(t.actual) : '') + '</td><td><span class="st ' + (t.status === 'Done on time' ? 'Done' : t.status === 'Delayed' || t.status === 'Done late' ? 'Late' : t.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + esc(t.status) + '</span></td>' +
-            '<td class="num' + (t.delay ? ' late-txt' : '') + '">' + (t.delay ? fmtDelay(t.delay) : '') + '</td><td>' + (tk.get(t.key) ? esc(tk.get(t.key).no) : '') + '</td><td><a href="' + esc(t.link) + '">Open</a></td></tr>').join('')
+            '<td class="num' + (t.late ? ' late-txt' : '') + '">' + (t.delay ? fmtDelayH(t) : '') + '</td><td>' + (tk.get(t.key) ? esc(tk.get(t.key).no) : '') + '</td><td><a href="' + esc(t.link) + '">Open</a></td></tr>').join('')
             : '<tr><td colspan="' + (one ? 10 : 11) + '" class="empty">Nothing here</td></tr>') + '</table></div>';
       }
     }

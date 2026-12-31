@@ -1741,3 +1741,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 ## Doer change on a task
 - The delay of a task always belongs to the doer it is assigned to now (from its original plan time). When a step's doer is changed (e.g. Order Printing Dyes CHHAYA → ASHISH), its open ticket moves to the new doer too (ticket history: "Doer changed on the task … ticket moved with it").
 - PC score: tickets raised before the PC go-live (29-Dec-2026) that were still open then (not escalated / resolved by then) also give the PC her "Resolve ticket" / "Escalate ticket" tasks; their deadline runs from the go-live (3 working days → end of 31-Dec).
+
+## Hold: delay shown, score not affected
+- A task's Delay always shows the full delay (hold time included). Time the task spent on hold does not count: it is not late for the score, overdue counts or new tickets. The Delay cell says e.g. "2d 1h (2d 1h on hold · not counted)". The same task held twice counts its hold time once.

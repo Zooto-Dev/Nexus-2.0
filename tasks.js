@@ -72,9 +72,16 @@ function allTasks(force) {
     // time the PC kept the task on hold is not delay (MIS score, escalations)
     const hs = (holds.get(x.key) || []).concat(x.vholds || []);
     x.ordHold = (x.vholds || []).some(h => !h.to);
-    if (hs.length) { x.hold = hs.find(h => !h.to) || null; x.holdMin = 0;
-      if (x.planned && x.delay) { const end = x.actual || now; hs.forEach(h => { const a = new Date(Math.max(new Date(h.from), x.planned)), b = new Date(Math.min(h.to ? new Date(h.to) : now, end)); if (b > a) x.holdMin += wm(a, b); }); x.delay = Math.max(0, x.delay - x.holdMin); } }
-    x.late = x.delay > 0;
+    // x.delay stays the full delay (shown everywhere); time on hold only comes off what counts: x.scoreDelay → late / score / tickets
+    x.holdMin = 0;
+    if (hs.length) { x.hold = hs.find(h => !h.to) || null;
+      if (x.planned && x.delay) { const end = x.actual || now;
+        // overlapping holds (the same task held twice) count once
+        const iv = hs.map(h => [Math.max(+new Date(h.from), +x.planned), Math.min(h.to ? +new Date(h.to) : +now, +end)]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+        const mg = []; iv.forEach(([a, b]) => { const l = mg[mg.length - 1]; if (l && a <= l[1]) l[1] = Math.max(l[1], b); else mg.push([a, b]); });
+        mg.forEach(([a, b]) => { x.holdMin += wm(new Date(a), new Date(b)); }); x.holdMin = Math.min(x.holdMin, x.delay); } }
+    x.scoreDelay = Math.max(0, x.delay - x.holdMin);
+    x.late = x.scoreDelay > 0;
     x.status = x.done ? (x.late ? 'Done late' : 'Done on time') : !x.planned ? 'Waiting' : x.hold ? 'On hold' : x.late ? 'Delayed' : (ymdOf(x.planned) === todayYmd() || x.planned <= now) ? 'Pending' : 'Upcoming';
     out.push(x);
   };
@@ -190,7 +197,7 @@ function escRun(force) {
   const have = new Map(Store.all('escalations').map(t => [t.key, t]));
   // new tickets: open task delayed by more than the threshold
   tasks.forEach(t => {
-    if (t.done || !t.planned || t.demo || t.hold || t.delay <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|') || String(t.key).startsWith('hrt|')) return;   // Payroll tickets are worked in Payroll: no Nexus escalation
+    if (t.done || !t.planned || t.demo || t.hold || (t.scoreDelay != null ? t.scoreDelay : t.delay) <= cfg.after || have.has(t.key) || String(t.key).startsWith('escpc|') || String(t.key).startsWith('hrt|')) return;   // Payroll tickets are worked in Payroll: no Nexus escalation
     if (now - t.planned > (/Checklist/.test(t.src) ? 7 : 30) * 86400000) return;   // old misses are not raised again
     const id = 'esc_' + escHash(t.key); if (Store.get('escalations', id)) return;
     const e = { id, no: 'ESC-' + id.slice(4), key: t.key, src: t.src, task: t.task, ref: t.ref, party: t.party, doer: t.owner || t.doer || '', planned: t.planned.toISOString(), link: t.link,
@@ -294,6 +301,8 @@ ACTIONS['esc-up'] = el => {
   });
 };
 /* ---------- task hold (PC / Super Admin): hold time is not delay ---------- */
+// delay as shown: the full delay, plus how much of it was on hold (that part does not count in the score)
+const fmtDelayH = t => fmtDelay(t.delay) + (t.holdMin > 0 ? ' <span class="small muted" title="Time on hold is shown but not counted in the score">(' + fmtDelay(t.holdMin) + ' on hold · not counted)</span>' : '');
 function holdMap() { const m = new Map(); Store.all('task_holds').forEach(h => { if (!h.key) return; if (!m.has(h.key)) m.set(h.key, []); m.get(h.key).push(h); }); return m; }
 const holdOf = key => Store.all('task_holds').find(h => h.key === key && !h.to) || null;
 ACTIONS['task-hold'] = el => {
@@ -470,7 +479,7 @@ VIEWS.alltasks = {
         (rows.length ? rows.map(x => { const e = escBy.get(x.key);
           return '<tr><td>' + esc(x.src) + '</td><td>' + esc(x.proc || '') + '</td><td>' + esc(x.task) + taskExtraHtml(x.tid) + '</td><td><b>' + esc(x.ref) + '</b></td><td>' + esc(x.party) + '</td><td>' + (x.doer ? esc(x.doer) : '<span class="late-txt">Not set</span>') + '</td><td>' + esc(x.dept) + '</td>' +
             '<td class="nowrap">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap">' + (x.actual ? fmtDT(x.actual) : '') + '</td><td><span class="st ' + (x.status === 'Done on time' ? 'Done' : x.status === 'Done late' ? 'Pending' : x.status === 'Delayed' ? 'Late' : x.status === 'Pending' ? 'Pending' : 'Waiting') + '">' + x.status + '</span></td>' +
-            '<td class="num' + (x.delay ? ' late-txt' : '') + '">' + (x.delay ? fmtDelay(x.delay) : '') + '</td><td>' + (e ? '<a href="#/escalations">' + esc(e.no) + ' · L' + e.level + (e.status === 'Open' ? '' : ' ✓') + '</a>' : '') + '</td><td>' + (x.link ? '<a href="' + esc(x.link) + '">Open</a>' : '<span class="small muted">In Payroll</span>') + '</td></tr>'; }).join('')
+            '<td class="num' + (x.late ? ' late-txt' : '') + '">' + (x.delay ? fmtDelayH(x) : '') + '</td><td>' + (e ? '<a href="#/escalations">' + esc(e.no) + ' · L' + e.level + (e.status === 'Open' ? '' : ' ✓') + '</a>' : '') + '</td><td>' + (x.link ? '<a href="' + esc(x.link) + '">Open</a>' : '<span class="small muted">In Payroll</span>') + '</td></tr>'; }).join('')
           : '<tr><td colspan="13" class="empty">No tasks</td></tr>') + '</table></div>';
     }
     setMain(h);
