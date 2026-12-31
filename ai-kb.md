@@ -1737,3 +1737,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 ## Planned Dispatch Date
 - When the O2D step "Planned Dispatch Date" is closed, the date must be today or later (no back date) — the Done dialog and the server-side check both block it. Production Planning already blocked it.
 - The date shows on the order page next to each job card ("Planned dispatch: …"). A Super Admin sees "✎ Edit" there: new date + reason; the production plan (if any) is updated too and the change is in the audit (o2d.dispatch_date).
+
+## Doer change on a task
+- The delay of a task always belongs to the doer it is assigned to now (from its original plan time). When a step's doer is changed (e.g. Order Printing Dyes CHHAYA → ASHISH), its open ticket moves to the new doer too (ticket history: "Doer changed on the task … ticket moved with it").

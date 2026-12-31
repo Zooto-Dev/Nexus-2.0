@@ -196,6 +196,10 @@ function escRun(force) {
   // move open tickets on
   Store.all('escalations').filter(e => e.status === 'Open').forEach(e => {
     const t = byKey.get(e.key); let ch = false;
+    // the task was given to another doer: the open ticket goes with it (the delay is always the current doer's)
+    if (t && !t.done && !t.ordHold) { const nd = String(t.owner || t.doer || '').toUpperCase(); if (nd && nd !== 'SYSTEM' && norm(nd) !== norm(e.doer || '')) {
+      const od = e.doer; e.doer = nd; if (e.level === 1) e.l1 = escL1(nd);
+      e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Doer changed on the task: ' + (od || '—') + ' → ' + nd + ' — ticket moved with it' }]); ch = true; } }
     if (t && !t.done && t.ordHold) {
       e.status = 'Resolved'; e.resolved_at = nowIso(); e.result = 'Order on hold';
       e.history = (e.history || []).concat([{ at: nowIso(), by: 'System', what: 'Resolved — the order is on hold' }]); ch = true;
