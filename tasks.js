@@ -40,6 +40,7 @@ const HRT = { at: 0, busy: false, list: null, err: '' };
 const hrtCfg = () => Object.assign({ from: '2026-12-29T09:30:00+05:30', tat: {}, tat_all: { value: 3, unit: 'days' } }, settings().hr_tickets || {});
 // 3 working days for every ticket (settings.hr_tickets.tat can still set one priority apart)
 const hrtTat = p => (hrtCfg().tat || {})[String(p || '').toUpperCase()] || hrtCfg().tat_all || { value: 3, unit: 'days' };
+const hrtKind = t => t.kind === 'grievance' ? 'Grievance' : t.kind === 'suggestion' ? 'Suggestion' : (t.cat === 'HR' ? 'HR ticket' : t.cat === 'ADMIN' ? 'Admin ticket' : 'Ticket');
 function hrtRows() {
   if (!HRT.list && !HRT.busy && Date.now() - HRT.at > 60000) setTimeout(hrtLoad, 0);
   return HRT.list || [];
@@ -120,13 +121,18 @@ function allTasks(force) {
   });
   // Payroll Admin / HR tickets (via nx-hr): a task of its doer, due by the priority's TAT, done when resolved in Payroll.
   // Every ticket is a task of its doer: due 3 working days after it was raised (all tickets of the last 120 days)
+  // Grievances go to HR; a suggestion is a task only once the Super Admin assigns it (its 3 days run from then).
+  // A grievance / suggestion has no resolved time in Payroll: once it is closed there it simply leaves the list.
   hrtRows().forEach(t => {
+    if (!t.doer) return;   // suggestion not assigned yet: shown under Tickets › Payroll
+    if (t.kind && t.kind !== 'ticket' && !/OPEN|REVIEW|PROGRESS|PENDING/.test(t.status)) return;
     const made = new Date(t.created_at); if (isNaN(made)) return;
     const done = t.resolved_at && /RESOLVED|CLOSED|DONE/.test(t.status) ? new Date(t.resolved_at) : null;
-    const start = made; const tat = hrtTat(t.priority);
+    const start = t.kind === 'suggestion' && t.assigned_at ? new Date(t.assigned_at) : made; const tat = hrtTat(t.priority);
     let planned; try { planned = cal.addTat(start, tat); } catch (e) { planned = new Date(+start + (tat.unit === 'hours' ? tat.value * 3600000 : tat.value * 86400000)); }
-    push({ key: 'hrt|' + t.no, src: 'HR Ticket', proc: 'Payroll ticket · ' + t.cat, task: (t.subject || t.no) + ' (' + t.priority + ')', ref: t.no, party: t.by || '', doer: t.doer, owner: t.doer,
-      planned, actual: done && done >= start ? done : done ? start : null, link: '', hrt: true });
+    const what = (t.subject || t.no) + (t.details && t.details !== t.subject ? ' — ' + t.details.replace(/\s+/g, ' ').slice(0, 220) : '');
+    push({ key: 'hrt|' + t.no, src: 'HR Ticket', proc: t.subject || hrtKind(t), task: what, ref: t.no + ' · ' + hrtKind(t), party: t.by || '', doer: t.doer, owner: t.doer,
+      planned, actual: done && done >= start ? done : done ? start : null, link: '#/tickets', hrt: true });
   });
   // the PC's own work on each ticket (counts in her score), for tickets raised from settings.esc.pc_from:
   //  · "Resolve ticket"  — due N working days after the ticket; done when she resolves, escalates or holds it

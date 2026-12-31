@@ -2448,6 +2448,38 @@ VIEWS.invoices = {
 ACTIONS['pay-mark'] = el => { if (!requirePerm('accounts', 'edit')) return; const d = Store.get('dispatches', el.dataset.id); d.payment = 'Received'; d.payment_by = ME.name; d.payment_at = nowIso(); Store.put('dispatches', d); audit('invoice.paid', d.invoice_no, d.no); flash(esc(d.invoice_no) + ' payment received.'); VIEWS.invoices.render(); };
 
 /* ================= OPERATIONS: tickets ================= */
+/* Payroll tickets, grievances (→ HR) and suggestions (the Super Admin assigns who works on them) — read from Payroll through nx-hr */
+function tktPayrollHtml() {
+  if (typeof hrtRows !== 'function') return '';
+  const L = hrtRows().slice(); const sa = isSuperAdmin();
+  if (!L.length) return '<div class="panel empty">' + (HRT.err ? 'Payroll could not be read: ' + esc(HRT.err) : HRT.busy || !HRT.list ? 'Loading from Payroll…' : 'No Payroll tickets, grievances or suggestions in the last 120 days.') + '</div>';
+  const open = t => /OPEN|REVIEW|PROGRESS|PENDING/.test(t.status);
+  const rank = t => (t.kind === 'suggestion' && !t.doer && open(t) ? 0 : open(t) ? 1 : 2);
+  L.sort((a, b) => rank(a) - rank(b) || String(b.created_at).localeCompare(String(a.created_at)));
+  const tk = new Map(allTasks().filter(x => String(x.key).startsWith('hrt|')).map(x => [x.key.slice(4), x]));
+  const unas = L.filter(t => t.kind === 'suggestion' && !t.doer && open(t)).length;
+  return (unas ? '<div class="panel" style="border-left:4px solid var(--warn,#d97706);margin-bottom:10px"><b>' + unas + ' suggestion(s) waiting for you to assign</b> — ' + (sa ? 'press Assign to choose who works on it; it becomes their task (3 working days from then).' : 'the Super Admin assigns them.') + '</div>' : '') +
+    '<div class="tbl-wrap"><table class="bomflat"><tr><th>No</th><th>Type</th><th>Subject</th><th>Details</th><th>Raised by</th><th>Raised</th><th>Doer</th><th>Due</th><th>Status</th><th></th></tr>' +
+    L.map(t => { const x = tk.get(t.no); const ty = hrtKind(t);
+      return '<tr' + (open(t) ? '' : ' class="muted"') + '><td class="nowrap"><b>' + esc(t.no) + '</b></td><td>' + esc(ty) + '</td><td>' + esc(t.subject || '') + '</td><td class="small" style="max-width:380px;white-space:normal">' + esc(t.details || '') + '</td>' +
+        '<td>' + esc(t.by || '') + '</td><td class="nowrap">' + fmtDT(t.created_at) + '</td><td>' + (t.doer ? esc(t.doer) : '<span class="late-txt">Not assigned</span>') + '</td>' +
+        '<td class="nowrap">' + (x && x.planned ? fmtDT(x.planned) : '') + '</td><td>' + (x ? '<span class="st ' + (x.done ? (x.late ? 'Late' : 'Done') : x.late ? 'Late' : 'Pending') + '">' + esc(x.status) + '</span>' : '<span class="st Waiting">' + esc(t.status || '') + '</span>') + '</td>' +
+        '<td class="right">' + (sa && open(t) && t.kind !== 'ticket' ? '<button class="btn sm' + (t.doer ? ' ghost' : '') + '" data-act="hrt-assign" data-no="' + esc(t.no) + '">' + (t.doer ? 'Reassign' : 'Assign') + '</button>' : '') + '</td></tr>'; }).join('') + '</table></div>' +
+    '<div class="small muted" style="margin-top:6px">Read from Payroll every 5 minutes. Tickets and grievances are closed in Payroll; a closed grievance / suggestion leaves this list.</div>';
+}
+ACTIONS['hrt-assign'] = el => {
+  if (!isSuperAdmin()) return flash('Only a Super Admin assigns Payroll suggestions.', 'err');
+  const t = hrtRows().find(x => x.no === el.dataset.no); if (!t) return;
+  const doers = Array.from(new Set(Store.all('users').filter(u => u.active !== false && u.doer).map(u => String(u.doer).toUpperCase()))).sort();
+  formDialog((t.doer ? 'Reassign ' : 'Assign ') + t.no + ' · ' + (t.subject || ''), [{ k: 'x', type: 'html', value: '<div class="small muted" style="max-width:460px">' + esc(t.details || '') + '</div>' }, { k: 'doer', l: 'Who works on it', type: 'select', options: [''].concat(doers), value: t.doer || '', req: true }], 'Save', v => {
+    if (!v.doer) return 'Pick who works on it.';
+    const st = settings(); st.hr_tickets = Object.assign({}, st.hr_tickets || {}); st.hr_tickets.assign = Object.assign({}, st.hr_tickets.assign || {});
+    st.hr_tickets.assign[t.no] = { doer: v.doer, at: nowIso(), by: ME.name }; Store.setSettings(st);
+    audit('payroll.assign', t.no, (t.subject || '') + ' → ' + v.doer);
+    t.doer = v.doer; t.assigned_at = st.hr_tickets.assign[t.no].at; t.assigned = true; AT_CACHE.t = 0;
+    flash(esc(t.no) + ' assigned to ' + esc(v.doer) + ' — it is now their task (3 working days).'); setTimeout(() => hrtLoad(true), 1500); VIEWS.tickets.render();
+  });
+};
 function ticketEscalated(t) { return t.status !== 'Closed' && (t.priority === 'Critical' || (Date.now() - new Date(t.at)) > 48 * 3600000); }
 const TKT_UI = { f: 'open', form: false };
 VIEWS.tickets = {
@@ -2455,8 +2487,9 @@ VIEWS.tickets = {
     const edit = can('tickets', 'edit'); const sa = isSuperAdmin();
     const all = Store.all('tickets').slice().sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
     const nAcc = all.filter(t => t.status === 'Pending approval').length;
-    let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'all', l: 'Tickets' }, { v: 'stats', l: 'By person' }], TKT_UI.f === 'stats' ? 'stats' : (TKT_UI.f = 'all')) +
+    let h = subTitle('Tickets') + '<div class="toolbar">' + seg('f', [{ v: 'all', l: 'Tickets' }, { v: 'payroll', l: 'Payroll' }, { v: 'stats', l: 'By person' }], TKT_UI.f === 'stats' || TKT_UI.f === 'payroll' ? TKT_UI.f : (TKT_UI.f = 'all')) +
       '<span class="grow"></span>' + (edit ? newBtn('Raise ticket', 'home-ticket') : '') + '</div>';
+    if (TKT_UI.f === 'payroll') { setMain(h + tktPayrollHtml()); onSeg(e => { if (e.target.dataset.seg === 'f') { TKT_UI.f = e.detail; VIEWS.tickets.render(); } }); return; }
     if (TKT_UI.f === 'stats') {
       // who raises how many of which type
       const by = {}; all.forEach(t => { const k = t.by || '—'; const r = by[k] || (by[k] = { by: k, n: 0 }); r.n++; r[tktType(t)] = (r[tktType(t)] || 0) + 1; });

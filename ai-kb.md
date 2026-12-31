@@ -1748,3 +1748,8 @@ Keywords: compound reserve, compound po, eva compound, consumable
 ## Payroll tickets deadline
 - Every Payroll Admin / HR ticket (last 120 days) is a task of its doer (assigned person, else ADMIN → ABHISHEK, HR → JYOTI), due 3 working days after it was raised — no go-live cut-off. Resolved tickets count as done (on time or late); open ones show as Delayed once past the deadline.
 - A late Payroll ticket task also opens a Nexus ticket (escalation) like any other late task — even an old one that is still open — so it shows in Tickets / PC Desk. It closes by itself when the ticket is resolved in Payroll.
+
+## Payroll tickets, grievances, suggestions
+- Tasks from Payroll show the ticket's own subject and details (not "Payroll ticket · HR"); Reference shows the number and type (HR ticket / Admin ticket / Grievance / Suggestion).
+- Operations › Tickets › Payroll tab: every Payroll ticket, grievance and suggestion with details, raised by, doer, due and status.
+- Grievances go to HR (JYOTI) as tasks/tickets (3 working days from raised). Suggestions stay "Not assigned" until a Super Admin presses Assign and picks the doer — then it is that person's task, due 3 working days from the assignment. A Super Admin can Reassign a grievance / suggestion.
