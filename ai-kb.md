@@ -1730,3 +1730,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Score breakdown settings
 - Settings › Score breakdown (Super Admin only): tick / untick Completion, On time, Volume, Consistency; set each one's weight; "Share now" shows the real share. An unticked part is left out of every score and its weight is shared by the rest. "Task types counted in the score" lets a whole task type (Checklist, FMS, Nexus, Delegation …) be left out. Home score bars hide the parts that are off.
+
+## Stock in hand but "Raise PO" still showing
+- A job card books (reserves) stock only when it is made. Stock that comes later through Opening Stock used to stay "free" while the job card kept asking for a PO. Now, when opening stock is approved, it is booked at once to open job cards that still have "To order" for that item (earliest Needed By first); the PO task then shows only what is still short. Audit: jc.reserve "from free stock".

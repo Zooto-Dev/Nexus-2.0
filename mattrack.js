@@ -245,6 +245,31 @@ function mtRebookByNeed(why) {
   if (n) RES_CACHE.clear();
   return n;
 }
+/* New free stock (opening stock / stock adjustment approved) goes to open job cards that still have something "To order"
+   for that item, the earliest Needed By first. It only fills the To order part, never takes from another job card. */
+function mtTopUp(codes, why) {
+  if (typeof mtAll !== 'function') return 0;
+  RES_CACHE.clear(); const A = mtAll(); const add = {};
+  Array.from(new Set((codes || Object.keys(A.byMat)).map(norm))).forEach(k => {
+    if (matConsumable(k)) return; let f = num(A.free[k]); if (f <= 1e-9) return;
+    (A.byMat[k] || []).forEach(r => { if (f <= 1e-9) return; const t = r3(Math.min(num(r.toOrder), f)); if (t <= 1e-9) return; f = r3(f - t); (add[r.jc] = add[r.jc] || {})[k] = t; });
+  });
+  let n = 0;
+  mtOpenJcs().forEach(j => {
+    const w = add[j.no]; if (!w) return; const moved = [];
+    const lines = (j.lines || []).map(l => {
+      const k = norm((matBy(l.material) || {}).code || l.material); if (!(w[k] > 1e-9)) return l;
+      const room = r3(Math.max(0, num(l.required) - num(l.reserved))); const q = r3(Math.min(room, w[k])); if (q <= 1e-9) return l;
+      w[k] = r3(w[k] - q); moved.push(((matBy(l.material) || {}).code || l.material) + ' +' + qtyFmt(q));
+      return Object.assign({}, l, { reserved: r3(num(l.reserved) + q) });
+    });
+    if (!moved.length) return;
+    Store.put('job_cards', Object.assign({}, j, { lines })); n++;
+    audit('jc.reserve', j.no, 'from free stock' + (why ? ' (' + why + ')' : '') + ': ' + moved.join(', '));
+  });
+  if (n) RES_CACHE.clear();
+  return n;
+}
 // One-time booking for job cards made before this existed: in the order they were made, from what is free now.
 function mtBookAll() {
   const A = mtAll(); const todo = A.cards.filter(c => c.noRes).sort((a, b) => String(a.j.at || '').localeCompare(String(b.j.at || '')));
