@@ -1595,6 +1595,26 @@ Problems & fixes:
 - Sent twice by mistake -> delete the extra voucher in Tally.
 Keywords: tally, tally prime, purchase voucher, tally entry, tally sync, grn tally, tally mein daalna, xml import
 
+## Accounts > Purchase Bills from Gate Entry (invoice read at the gate)
+Menu: Store > Inwarding (+ Gate Entry) makes it; Accounts > Purchase Bills shows it
+Who: anyone who saves a gate entry (Store edit) — no AI tick needed for this (it uses its own Edge Function, nx-bill, which only reads the file sent); Accounts edit (or Super Admin) checks, edits, sends. Ask Nexus stays with ticked users only.
+Purpose: Every invoice that comes in at the gate is read there and then, and its purchase bill waits in Accounts > Purchase Bills, so Accounts does not upload the bill again after the GRN.
+How to:
+1. Store saves the gate entry (Bill Type = Invoice) with the invoice photo / PDF as before. Nothing extra to press.
+2. Nexus reads the photo in the background and adds the bill to Accounts > Purchase Bills within a few seconds, with its Gate Entry no. and GRN No. Vendor, bill no., bill date and PO come from the gate entry; item lines, HSN, qty, rate, GST, freight and total come from the photo. View opens the gate photo.
+3. Items: a bill line takes the Nexus item of the PO (by name, by the PO rate, or by the invoice approver's GRN note "invoice item name → item code"), so Tally gets the Nexus item name.
+4. What does not agree is listed in the Tally column after "check:" — GSTIN on the bill vs vendor master, bill no. / date on the photo vs gate entry, qty vs gate entry qty, rate vs PO rate, unit vs item unit, an item that is not a Nexus item, lines + GST + freight vs bill total, IGST / CGST+SGST vs vendor state. Such a bill waits: Accounts presses Edit, corrects, Save bill — that marks it checked. A bill with nothing to check is ready by itself.
+5. It can go to Tally only after its GRN is final: until then the Tally column says "waits for the GRN (stage)". After that: Send to Tally / Send all to Tally / auto-sync, as for any purchase bill.
+6. That GRN does not go from Accounts > Tally Sync (it shows "goes to Tally from Accounts › Purchase Bills" under All). When the bill is sent, the GRN is marked in Tally too and the task "Tally Entry — GRN …" is done.
+Values & status: bill id gb-<gate entry>; scan = reading / done / failed; check = the list of things to look at; checked = saved by Accounts. Read again = reads the photo again with the stronger model.
+Effects: Invoice rejected at Invoice Approval → its bill is cancelled by Nexus. Bill no. / date corrected on the gate entry (Amend) → the bill follows. Samples and RGP make no bill. A gate entry saved before this (or when the internet dropped) is picked up by itself within 3 minutes of any Store / Accounts user opening Nexus.
+Problems & fixes:
+- Bill says "the invoice could not be read" -> photo unclear or AI not reachable -> Read again, or Edit and type it from the photo (✨ Fill from bill needs the AI tick).
+- Want the GRN to go from Tally Sync instead (PO rate × accepted qty) -> cancel the bill with ✕ in Purchase Bills; the GRN is then Pending in Tally Sync. It is not made again.
+- Bill shows "check: …" though it is right -> Edit, look at it, Save bill.
+- Same invoice uploaded by hand with + Upload bill -> refused: "already entered".
+Keywords: gate entry bill, invoice scan, inward bill, purchase bill auto, GRN purchase bill, invoice not in purchase bills, bill nahi aaya, scan invoice, tally ready, waits for the GRN
+
 ## Accounts > Purchase Bills
 Menu: Accounts > Purchase Bills
 Who: module `accounts`; Edit (or Super Admin) uploads, edits and sends; AI reading only for users ticked in Ask Nexus › 👥.

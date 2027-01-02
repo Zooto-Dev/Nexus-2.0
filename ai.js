@@ -14,8 +14,8 @@ function aiTasksText() {
     }).join('\n');
   } catch (e) { return ''; }
 }
-async function aiCall(body) {
-  const { data, error } = await SB.functions.invoke('nx-ai', { body });
+async function aiCall(body, fn) {   // fn: the Edge Function; nx-ai by default, nx-bill for the gate's own bill reading
+  const { data, error } = await SB.functions.invoke(fn || 'nx-ai', { body });
   if (error) { let m = error.message; try { const j = await error.context.json(); if (j && j.error) m = j.error; } catch (e) { /* no body */ } throw new Error(m); }
   if (data && data.error) throw new Error(data.error);
   return data;

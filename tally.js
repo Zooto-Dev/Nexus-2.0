@@ -65,6 +65,9 @@ function tallyGroups() {
   Store.all('grns').filter(g => !g.sample && !g.rgp && !g.hold && g.released_at).forEach(g => { const k = g.group || g.id; if (!G.has(k)) G.set(k, []); G.get(k).push(g); });
   return Array.from(G.values()).map(parts => parts.sort((a, b) => (a.part || 0) - (b.part || 0)));
 }
+// a GRN whose invoice has a purchase bill goes to Tally as that bill, not from here
+const tallyViaBill = ps => typeof pbForGrn === 'function' && !!pbForGrn(ps[0]);
+const tallyPending = () => tallyGroups().filter(ps => !ps.some(g => g.tally_at) && !tallyViaBill(ps));
 // the purchase as Tally will see it: one voucher per GRN (invoice), lines = accepted qty (+ approved excess) × PO rate
 function tallyVoucher(parts) {
   const g0 = parts[0]; const c = tallyCfg(); const v = tallyVenFromMaster(vendorBy(g0.vendor) || { name: g0.vendor });
@@ -90,8 +93,8 @@ function tallyVoucher(parts) {
   const total = Math.round((taxable + cgst + sgst + igst) * 100) / 100;
   if (!lines.length) why.push('no accepted quantity');
   if (!v.gstin) why.push('vendor has no GST No');
-  const pb = typeof pbAll === 'function' ? pbAll().find(b => b.tally_at && norm(b.bill_no) === norm(g0.invoice) && norm(b.vendor) === norm(g0.vendor)) : null;
-  if (pb) why.push('this bill went to Tally as ' + pb.no + ' (Purchase Bills)');
+  const pb = typeof pbForGrn === 'function' ? pbForGrn(g0) : null;   // the invoice itself (read at the gate, or uploaded) is the Tally entry
+  if (pb) why.push(pb.tally_at ? 'this bill went to Tally as ' + pb.no + ' (Purchase Bills)' : 'goes to Tally from Accounts › Purchase Bills (bill ' + pb.bill_no + ')');
   let date = g0.invoice_date || g0.date || todayYmd();
   if (c.edu) date = String(date).slice(0, 8) + '01';   // Educational mode takes only the 1st, 2nd and 31st
   return { cons: tallyCompany(), g0, parts, v, venState, compState, inter, lines, taxable, cgst, sgst, igst, total, date, why, rid: 'nexus-grn-' + (g0.group || g0.id) };
@@ -256,11 +259,11 @@ function tallyDownload(groupKey) {
 VIEWS.tally = {
   mod: 'accounts', render() {
     const c = tallyCfg(); const ed = tCanEdit(); const pc = tallyPc(); const q = norm(TL_UI.q);
-    const G = tallyGroups().map(ps => ({ ps, g0: ps[0], sent: ps.some(g => g.tally_at), V: tallyVoucher(ps) }))
-      .filter(x => TL_UI.st === 'all' || (TL_UI.st === 'pending' ? !x.sent : x.sent))
+    const G = tallyGroups().map(ps => ({ ps, g0: ps[0], sent: ps.some(g => g.tally_at), via: tallyViaBill(ps), V: tallyVoucher(ps) }))
+      .filter(x => TL_UI.st === 'all' || (TL_UI.st === 'pending' ? !x.sent && !x.via : x.sent))
       .filter(x => !q || norm([x.g0.no, x.g0.vendor, x.g0.invoice, x.ps.map(g => g.po_no).join(' ')].join(' ')).includes(q))
       .sort((a, b) => String(b.g0.released_at || '').localeCompare(String(a.g0.released_at || '')));
-    const pend = tallyGroups().filter(ps => !ps.some(g => g.tally_at)).length;
+    const pend = tallyPending().length;
     let h = '<div class="toolbar">' + seg('tlSt', [{ v: 'pending', l: 'Pending (' + pend + ')' }, { v: 'sent', l: 'Sent' }, { v: 'all', l: 'All' }], TL_UI.st) +
       '<input id="tlQ" placeholder="Find GRN, vendor, invoice, PO" value="' + esc(TL_UI.q) + '"><span class="grow"></span>' +
       '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="tlPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
@@ -289,7 +292,7 @@ ACTIONS['tl-send'] = async el => { if (!tCanEdit()) return; el.disabled = true; 
 ACTIONS['tl-xml'] = el => tallyDownload(el.dataset.k);
 ACTIONS['tl-all'] = async el => {
   if (!tCanEdit()) return; el.disabled = true;
-  const todo = tallyGroups().filter(ps => !ps.some(g => g.tally_at)); let ok = 0; const bad = [];
+  const todo = tallyPending(); let ok = 0; const bad = [];
   for (const ps of todo) { const e = await tallySend(ps[0].group || ps[0].id, true); if (e) bad.push(e); else ok++; await new Promise(r => setTimeout(r, 400)); }
   flash(ok + ' GRN(s) sent to Tally.' + (bad.length ? ' Not sent: ' + esc(bad.join('; ')) : ' Check them in Tally › Day Book.'), bad.length ? 'err' : ''); VIEWS.tally.render();
 };
