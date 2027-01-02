@@ -1780,3 +1780,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## "Nexus (auto)" in Audit / records
 - Work Nexus does by itself in the background (opening tickets, closing FMS steps by rule, reading gate invoices into purchase bills) is saved as "Nexus (auto)", not as the person whose computer happened to run it. The Audit Log shows "on <name>'s computer" under it. Earlier records (before 2-Jan-2027) still show that person's name although they did nothing by hand — e.g. Vijay Verma / Hemant on tickets, FMS repeats and the gate bills.
+
+## Users › Work assigned (give work to someone else)
+- Manage Users → open a person: "Work assigned to <DOER>" lists every Task Setup activity (e.g. Material Inwarding), FMS flow step and recurring checklist task set on them, with the count of their open tasks. A Super Admin presses Change on any one and picks the new doer; from then new tasks of that work go to the new person (audit users.work_move). Tasks already made stay with the old doer.

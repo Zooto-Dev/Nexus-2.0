@@ -286,7 +286,7 @@ function usDialog(u) {
     '<tr><td class="k">Password</td><td class="v"><input data-us="pin" type="text" autocomplete="off"></td></tr>' +
     '<tr><td class="k">Mobile *</td><td class="v"><input data-us="mobile" inputmode="numeric" maxlength="10" value="' + esc(u.mobile || '') + '"></td></tr>' +
     '<tr><td class="k">Status</td><td class="v"><select data-us="active"' + (self ? ' disabled' : '') + '><option value="1">Active</option><option value="0"' + (u.active === false ? ' selected' : '') + '>Inactive</option></select></td></tr>' +
-    '</table><div class="dlg-f">' + (!isNew && !self && isSuperAdmin() ? '<button class="btn danger" data-us-del>Delete user</button>' : '') + '<span id="usMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-us-cancel>Cancel</button><button class="btn primary" data-us-save>Save</button></div></div>';
+    '</table>' + (!isNew && u.doer ? '<div id="usWork">' + usWorkHtml(u) + '</div>' : '') + '<div class="dlg-f">' + (!isNew && !self && isSuperAdmin() ? '<button class="btn danger" data-us-del>Delete user</button>' : '') + '<span id="usMsg" class="small late-txt"></span><span class="grow"></span><button class="btn" data-us-cancel>Cancel</button><button class="btn primary" data-us-save>Save</button></div></div>';
   document.body.appendChild(d);
   $('[data-us="name"]', d).focus();
   const g = k => $('[data-us="' + k + '"]', d);
@@ -295,6 +295,7 @@ function usDialog(u) {
   d.addEventListener('click', async ev => {
     if (ev.target.closest('[data-us-cancel]')) { d.remove(); return; }
     if (ev.target.closest('[data-us-del]')) { usDelete(u, d); return; }
+    const wk = ev.target.closest('[data-uw]'); if (wk) { usWorkChange(u, wk.dataset.uw, wk.dataset.k, d); return; }
     const btn = ev.target.closest('[data-us-save]'); if (!btn) return;
     if (!requirePerm('users', 'edit')) return;
     const v = { emp_code: String(g('emp_code').value || '').trim().toUpperCase(), name: g('name').value.trim(), email: norm(g('email').value), pin: g('pin').value.trim(), role_id: g('role_id').value, department: g('department').value, designation: g('designation').value, reports_to: g('reports_to') ? g('reports_to').value : (u.reports_to || ''), mobile: g('mobile').value.trim(), active: g('active').value === '1' };
@@ -350,6 +351,42 @@ function usDialog(u) {
       audit(isNew ? 'users.create' : 'users.edit', doc.email, roleName(doc.role_id) + ' · ' + doc.department + ' · ' + doc.designation + (emailMove ? ' · login email ' + oldEmail + ' → ' + doc.email : ''));
       d.remove(); flash(esc(doc.name) + (isNew ? ' added.' : ' saved.')); VIEWS.users.render();
     } catch (e) { btn.disabled = false; $('#usMsg', d).textContent = e.message; }
+  });
+}
+/* Users › a person's work: Task Setup activities, FMS flow steps and recurring checklist tasks named on them.
+   A Super Admin can give any one of them to someone else (Change). */
+function usWorkList(u) {
+  const dn = norm(u.doer || ''); const out = []; if (!dn) return out;
+  Object.entries(settings().act_doer || {}).forEach(([k, rs]) => (rs || []).forEach((r, i) => { if (norm(r.doer || '') === dn) out.push({ t: 'act', k: k + '|' + i, what: ((typeof paDef === 'function' && paDef(k) && paDef(k).l) || k) + (r.field ? ' · when ' + r.field + ' = ' + r.value : ''), where: 'Task Setup' }); }));
+  Store.all('processes').filter(p => p.active !== false).forEach(p => ((p.spec || {}).steps || []).forEach(st => {
+    const r = st.doer || {}; const hit = [r.name, r.default].some(n => n && norm(n) === dn) || (r.rules || []).some(x => norm(x.name || '') === dn);
+    if (hit) out.push({ t: 'step', k: p.id + '|' + st.id, what: st.name, where: 'Flow: ' + (p.name || p.code || '') });
+  }));
+  Store.all('checklist').filter(t => t.active !== false && (t.type || 'Checklist') !== 'Delegation' && !t.src && norm(t.doer || '') === dn).forEach(t => out.push({ t: 'cl', k: t.id, what: t.title || '', where: 'Checklist · ' + (t.frequency || t.freq || '') }));
+  return out;
+}
+function usWorkHtml(u) {
+  const L = usWorkList(u); const sa = isSuperAdmin();
+  const open = (typeof allTasks === 'function' ? allTasks() : []).filter(t => !t.done && norm(t.doer || '') === norm(u.doer || '')).length;
+  return '<div style="margin-top:12px"><b>Work assigned to ' + esc(String(u.doer).toUpperCase()) + '</b> <span class="muted small">' + L.length + ' set · ' + open + ' open task(s) now</span>' +
+    (L.length ? '<div style="max-height:240px;overflow:auto;margin-top:6px;border:1px solid var(--line,#e5e7eb);border-radius:8px">' +
+      L.map(x => '<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line,#eef0f3)"><div style="flex:1;min-width:0"><div>' + esc(x.what) + '</div><div class="small muted">' + esc(x.where) + '</div></div>' + (sa ? '<button class="btn sm" data-uw="' + x.t + '" data-k="' + esc(x.k) + '">Change</button>' : '') + '</div>').join('') + '</div>'
+      : '<div class="small muted" style="margin-top:4px">No Task Setup activity, flow step or checklist task is set on this person.</div>') + '</div>';
+}
+function usWorkChange(u, t, k, dlg) {
+  if (!isSuperAdmin()) return flash('Only a Super Admin can give work to someone else.', 'err');
+  const x = usWorkList(u).find(y => y.t === t && y.k === k); if (!x) return;
+  const doers = Array.from(new Set(Store.all('users').filter(v => v.active !== false && v.doer && v.id !== u.id).map(v => String(v.doer).toUpperCase()))).sort();
+  formDialog('Give to someone else · ' + x.what, [{ k: 'w', l: 'Work', type: 'static', value: x.what + ' (' + x.where + ')' }, { k: 'to', l: 'New doer', type: 'select', options: [''].concat(doers), value: '', req: true }], 'Change', v => {
+    if (!v.to) return 'Pick the new doer.';
+    const from = String(u.doer).toUpperCase(), dn = norm(from);
+    if (t === 'act') { const [ak, i] = k.split('|'); const st = settings(); st.act_doer = Object.assign({}, st.act_doer || {}); const rs = (st.act_doer[ak] || []).slice(); if (!rs[+i]) return 'Not found — reopen the user.'; rs[+i] = Object.assign({}, rs[+i], { doer: v.to }); st.act_doer[ak] = rs; Store.setSettings(st); }
+    else if (t === 'step') { const [pid, sid] = k.split('|'); const p = Store.get('processes', pid); const stp = p && ((p.spec || {}).steps || []).find(z => z.id === sid); if (!stp) return 'Not found — reopen the user.';
+      const r = stp.doer || (stp.doer = {}); if (r.name && norm(r.name) === dn) r.name = v.to; if (r.default && norm(r.default) === dn) r.default = v.to; (r.rules || []).forEach(z => { if (norm(z.name || '') === dn) z.name = v.to; }); Store.put('processes', p); }
+    else if (t === 'cl') { const c = Store.get('checklist', k); if (!c) return 'Not found — reopen the user.'; c.doer = v.to; Store.put('checklist', c); }
+    audit('users.work_move', x.what, x.where + ' · ' + from + ' → ' + v.to);
+    if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
+    flash(esc(x.what) + ' now goes to ' + esc(v.to) + '.'); const w = $('#usWork', dlg); if (w) w.innerHTML = usWorkHtml(u);
   });
 }
 // where a user is still named as a doer: a flow step, Doer Setup or an open task — these must move to someone else first
