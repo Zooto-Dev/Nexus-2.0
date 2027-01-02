@@ -1597,7 +1597,7 @@ Keywords: tally, tally prime, purchase voucher, tally entry, tally sync, grn tal
 
 ## Accounts > Purchase Bills from Gate Entry (invoice read at the gate)
 Menu: Store > Inwarding (+ Gate Entry) makes it; Accounts > Purchase Bills shows it
-Who: anyone who saves a gate entry (Store edit) — no AI tick needed for this; Accounts edit (or Super Admin) checks, edits, sends. Ask Nexus stays with ticked users only.
+Who: anyone who saves a gate entry (Store edit) — no AI tick needed for this (it uses its own Edge Function, nx-bill, which only reads the file sent); Accounts edit (or Super Admin) checks, edits, sends. Ask Nexus stays with ticked users only.
 Purpose: Every invoice that comes in at the gate is read there and then, and its purchase bill waits in Accounts > Purchase Bills, so Accounts does not upload the bill again after the GRN.
 How to:
 1. Store saves the gate entry (Bill Type = Invoice) with the invoice photo / PDF as before. Nothing extra to press.

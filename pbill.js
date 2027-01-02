@@ -439,7 +439,7 @@ async function pbAddrBeforeSend(b) {
 ACTIONS['pb-more'] = () => { PB_UI.limit = (PB_UI.limit || 200) + 500; VIEWS.pbills.render(); };
 
 /* ---------- Gate entry → purchase bill ----------
-   Saving a gate entry of an invoice reads the invoice photo (nx-ai, action 'bill' — open to every Nexus user, it only
+   Saving a gate entry of an invoice reads the invoice photo (Edge Function nx-bill — open to every Nexus user, it only
    reads the file sent) and makes the bill gb-<gate entry id>: vendor, bill no. and date from the gate entry, lines,
    GST, freight and total from the photo. What does not agree (GSTIN, bill no., qty, rate against the PO, an item not
    found, totals) is listed in `check`; such a bill waits for Accounts to open and save it. A bill with nothing to check
@@ -532,7 +532,7 @@ async function pbGateScan(iw, better) {
     try {
       if (/^data:image\//.test(src) && dataUrlBytes(src) > 3.5 * 1024 * 1024) src = await new Promise(ok => { const im = new Image(); im.onload = () => ok(imgShrink(im, 2600, 3.5 * 1024 * 1024, 1600)); im.onerror = () => ok(iw.photo); im.src = iw.photo; });
       const m = /^data:([^;]+);base64,(.*)$/.exec(src); if (!m) throw new Error('the gate photo is not a picture or a PDF');
-      r = await aiCall({ action: 'bill', data: m[2], media_type: m[1] === 'image/jpg' ? 'image/jpeg' : m[1], better: !!better });
+      r = await aiCall({ action: 'bill', data: m[2], media_type: m[1] === 'image/jpg' ? 'image/jpeg' : m[1], better: !!better }, 'nx-bill');
     } catch (e) { err = String((e && e.message) || e).slice(0, 200); }
     const rec = Store.get('purchase_bills', id); if (!rec || rec.cancelled || rec.tally_at || rec.checked) return rec;
     const now = Store.get('inwards', iw.id) || iw;
