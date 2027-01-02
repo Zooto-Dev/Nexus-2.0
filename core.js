@@ -333,9 +333,37 @@ function cloudApply(col, id, data, ver, del) {
   const list = DB[col]; if (!list) return false;
   if (list.some(d => !d)) DB[col] = list.filter(Boolean);   // drop any empty entry an older version let in
   const L = DB[col]; const i = L.findIndex(d => d.id === id);
-  if (col === 'materials' && i >= 0 && data && !('photo' in data) && data.has_photo && L[i].photo) data.photo = L[i].photo;
+  { const pf = PH_FIELD[col]; if (pf && i >= 0 && data && !(pf in data) && (data.has_photo || data.photo_n) && L[i][pf]) data[pf] = L[i][pf]; }   // a photo fetched earlier stays in memory
   if (i >= 0) L[i] = data; else L.push(data);
   SNAP.set(k, JSON.stringify(data)); return true;
+}
+/* Photos are not part of the bulk load: a row comes with has_photo (photo_n for a list) and the picture is fetched
+   from nx_docs only when it is opened (📷), printed or mailed. Kept in memory for the session; the database trigger
+   nx_keep_photo keeps the stored photo when a row without it is saved. */
+const PH_FIELD = { materials: 'photo', samples: 'image', boms: 'photo', job_cards: 'photo', inwards: 'photo', checklist_log: 'photos', task_proof: 'photos' };
+const PH_BUSY = new Set();
+const phHas = (col, d) => !!(d && (PH_FIELD[col] && (Array.isArray(d[PH_FIELD[col]]) ? d[PH_FIELD[col]].length : d[PH_FIELD[col]]) || d.has_photo || d.photo_n));
+const phGot = (col, d) => !!(d && PH_FIELD[col] && (Array.isArray(d[PH_FIELD[col]]) ? d[PH_FIELD[col]].length : d[PH_FIELD[col]]));
+async function phLoad(col, ids) {
+  const f = PH_FIELD[col]; if (!f) return;
+  ids = Array.from(new Set((ids || []).filter(Boolean))).filter(id => { const d = Store.get(col, id); return d && !phGot(col, d) && (d.has_photo || d.photo_n) && !PH_BUSY.has(col + '|' + id); });
+  if (!ids.length || !CLOUD || !SB) return;
+  ids.forEach(id => PH_BUSY.add(col + '|' + id));
+  try {
+    for (let i = 0; i < ids.length; i += 40) {
+      const { data, error } = await SB.from(TBL).select('id,ph:data->' + f).eq('collection', col).in('id', ids.slice(i, i + 40));
+      if (error) throw error;
+      (data || []).forEach(r => { const d = Store.get(col, r.id); if (d && r.ph) { d[f] = r.ph; SNAP.set(col + '|' + d.id, JSON.stringify(d)); } });
+    }
+  } catch (e) { flash('Could not load the photo: ' + esc(e.message || e), 'err'); }
+  ids.forEach(id => PH_BUSY.delete(col + '|' + id));
+}
+async function phGet(col, id) { await phLoad(col, [id]); const d = Store.get(col, id); return d ? d[PH_FIELD[col]] : null; }
+// the camera icon shown instead of a picture; a tap fetches and opens it
+function phIcon(col, id, label) {
+  const d = Store.get(col, id); if (!phHas(col, d)) return '';
+  const n = Array.isArray(d[PH_FIELD[col]]) ? d[PH_FIELD[col]].length : (d.photo_n || 0);
+  return '<a class="phico" data-act="ph-view" data-col="' + esc(col) + '" data-id="' + esc(id) + '" title="Show photo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>' + (label ? ' <span class="small">' + esc(label) + '</span>' : n > 1 ? ' <span class="small">' + n + '</span>' : '') + '</a>';
 }
 function cloudRefreshView() { RES_CACHE.clear(); if (cloudRefreshOk()) { renderNav(); route(); } }
 // safety net besides the live channel: every 90 s (and when the tab comes back) compare with the cloud and pull what changed

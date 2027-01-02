@@ -1787,3 +1787,8 @@ Keywords: compound reserve, compound po, eva compound, consumable
 ## Login with only a mobile number (no email)
 - Manage Users: leave Email empty and Save — Nexus makes the login on the mobile number (inside it is m<mobile>@mobile.zootofashion.com; the list shows "📱 mobile login"). First password = the mobile number.
 - The person signs in with WhatsApp OTP (mobile number), or types the mobile number in the email box with the password. No mail is ever sent to that login name (nx-mail drops it). Adding a real email later moves the login to it.
+
+## Photos open on a tap (less data)
+- Sample, BOM, job card, gate entry invoice, checklist / task proof and item photos are not downloaded when Nexus opens. Lists and pages show a 📷 icon; tapping it fetches and shows that one photo.
+- Print and PDF (job card, BOM print, PO / job card PDF sent by mail or WhatsApp) fetch the photos first, so the printout and the mailed PDF carry them. Gate bill reading fetches the invoice photo by itself.
+- Item colour swatches are drawn in the browser from the colours. The opening download fell from about 9–10 MB to about 2.8 MB per person.

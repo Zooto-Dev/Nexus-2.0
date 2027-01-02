@@ -1,0 +1,5 @@
+-- Applied 2-Jan-2027 (migrations lite_view_all_photos, lite_view_colour_swatch).
+-- Photos are not part of the bulk load: nx_docs_lite drops samples.image, boms/job_cards/inwards/materials.photo,
+-- checklist_log/task_proof.photos and materials.colour_photo, adding has_photo / photo_n. The app fetches a photo
+-- from nx_docs when it is opened (📷), printed or mailed. nx_keep_photo keeps the stored photo (and swatch) when a row
+-- without it is saved. See the migrations for the exact SQL.

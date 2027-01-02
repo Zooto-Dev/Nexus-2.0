@@ -126,13 +126,14 @@ function personTasks(doer) {
   return out;
 }
 // pictures that make an FMS task clear: the sample photo, or each article's job card photo (BOM photo before the job card exists)
+// returns references ({ col, id }), not the pictures: the list shows a 📷 per photo and fetches it on a tap
 function fmsPhotos(o) {
-  if (o.kind === 'sample') return o.image ? [o.image] : [];
+  if (o.kind === 'sample') return phHas('samples', o) ? [{ col: 'samples', id: o.id }] : [];
   const out = [];
   (o.lines || []).forEach(l => {
     const j = l.jc_no && jcBy(l.jc_no);
-    const b = !(j && j.photo) && Store.all('boms').filter(x => norm(x.article) === norm(l.article) && (!x.brand || norm(x.brand) === norm(o.customer_name || '')) && x.photo && (!l.colour || !x.colour || norm(x.colour) === norm(l.colour))).sort((a, c) => (c.version || 0) - (a.version || 0))[0];
-    const src = (j && j.photo) || (b && b.photo); if (src && !out.includes(src)) out.push(src);
+    const b = !(j && phHas('job_cards', j)) && Store.all('boms').filter(x => norm(x.article) === norm(l.article) && (!x.brand || norm(x.brand) === norm(o.customer_name || '')) && phHas('boms', x) && (!l.colour || !x.colour || norm(x.colour) === norm(l.colour))).sort((a, c) => (c.version || 0) - (a.version || 0))[0];
+    const ref = j && phHas('job_cards', j) ? { col: 'job_cards', id: j.id } : b ? { col: 'boms', id: b.id } : null; if (ref && !out.some(x => x.col === ref.col && x.id === ref.id)) out.push(ref);
   });
   return out.slice(0, 4);
 }
@@ -178,7 +179,7 @@ function homeTaskTable(tasks) {
   return '<div class="dcard"><div class="dh3">My tasks<span class="grow"></span>' +
     seg('htf', ['all', 'Delayed', 'Pending', 'Upcoming', 'Completed'].map(k => ({ v: k, l: (k === 'all' ? 'All' : k) + ' ' + n(k) })), HT_UI.f) + '</div>' +
     '<div class="tbl-wrap"><table data-pg="home_tasks"><tr><th class="num">#</th><th>Task</th><th>Reference</th><th>Party</th><th>Planned</th><th>Completed</th><th>Status</th><th class="num">Delay</th><th></th></tr>' +
-    (list.length ? list.map((t, i) => '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(t.task) + '<div class="muted small">' + esc(t.src) + (t.what ? ' · ' + esc(t.what) : '') + '</div>' + taskExtraHtml(t.id) + ((t.photos || []).length ? '<div class="tphotos">' + t.photos.map(photoThumb).join(' ') + '</div>' : '') + '</td><td><b>' + esc(t.ref || '') + '</b></td><td>' + esc(t.party || '') + '</td><td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="nowrap">' + (t.done ? fmtDT(t.done) : '') + '</td>' +
+    (list.length ? list.map((t, i) => '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(t.task) + '<div class="muted small">' + esc(t.src) + (t.what ? ' · ' + esc(t.what) : '') + '</div>' + taskExtraHtml(t.id) + ((t.photos || []).length ? '<div class="tphotos">' + t.photos.map(r => typeof r === 'string' ? photoThumb(r) : phIcon(r.col, r.id)).join(' ') + '</div>' : '') + '</td><td><b>' + esc(t.ref || '') + '</b></td><td>' + esc(t.party || '') + '</td><td class="nowrap">' + (t.planned ? fmtDT(t.planned) : '') + '</td><td class="nowrap">' + (t.done ? fmtDT(t.done) : '') + '</td>' +
       '<td><span class="st ' + (cls[t.status] || 'Waiting') + '">' + t.status + '</span>' + (t.why ? '<div class="small muted">' + esc(t.why) + '</div>' : '') + '</td><td class="num' + (t.late ? ' late-txt' : '') + '">' + (t.delay ? (typeof fmtDelayH === 'function' && t.holdMin != null ? fmtDelayH(t) : fmtDelay(t.delay)) : '') + '</td><td class="right">' + (t.btn || '') + '</td></tr>').join('')
       : '<tr><td colspan="9" class="empty">No tasks</td></tr>') + '</table></div></div>';
 }

@@ -141,6 +141,12 @@ function matThumb(m) {
   if (!m.has_photo) return '';
   return '<a class="phico" data-act="mat-photo" data-id="' + esc(m.id) + '" title="Show photo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></a>';
 }
+// 📷 of a sample / BOM / job card / gate entry / checklist proof: the photo is fetched on the tap (PH_FIELD in core.js)
+ACTIONS['ph-view'] = async el => {
+  if (el.classList) el.classList.add('busy'); const v = await phGet(el.dataset.col, el.dataset.id); if (el.classList) el.classList.remove('busy');
+  if (!v || (Array.isArray(v) && !v.length)) { flash('No photo.', 'err'); return; }
+  if (typeof v === 'string' && /^data:application\/pdf/.test(v) && typeof nxView === 'function') nxView(v); else nxView(v);
+};
 ACTIONS['mat-photo'] = async el => {
   const m = Store.get('materials', el.dataset.id); if (!m) return;
   if (el.classList) el.classList.add('busy'); await matPhotoLoad([m.id]); if (el.classList) el.classList.remove('busy');
@@ -349,7 +355,7 @@ function jcDocHtml(j) {
   }
   return '<div class="jcdoc"><div class="jcban">JOB CARD</div>' +
     '<div class="jcmid"><div class="jcl"><table class="jckv">' + leftRows.map((r, i) => '<tr><td class="k">' + esc(r[0]) + '</td><td class="v' + (i === 0 ? ' b' : '') + '">' + esc(String(r[1] || '')) + '</td></tr>').join('') + '</table></div>' +
-    '<div class="jcph">' + (j.photo ? '<img src="' + j.photo + '">' : 'PRODUCT PHOTO') + '</div>' +
+    '<div class="jcph">' + (j.photo ? '<img src="' + j.photo + '">' : phHas('job_cards', j) ? phIcon('job_cards', j.id, 'Show photo') : 'PRODUCT PHOTO') + '</div>' +
     '<div class="jcr"><table class="jcszt"><tr class="hd"><th>Order No</th><th>Order Date</th><th>SIZE</th><th>Act.Ord</th><th>With 2% Extra</th></tr>' + szRows +
     '<tr class="tt"><td></td><td>Total</td><td></td><td>' + qtyFmt(actT) + '</td><td>' + qtyFmt(extT) + '</td></tr></table></div></div>' +
     '<table class="jcbom"><tr class="hd"><th>Sr No</th><th>Process</th><th>Section</th><th>Item Category</th><th>Item Name</th><th>Item Code</th><th>Uom</th><th>Norms</th><th>Required Qty</th><th>Supplier</th></tr>' +
@@ -406,8 +412,9 @@ function excelGrid(tbl, opts) {
     opts.importText(txt);
   });
 }
-ACTIONS['print-jc'] = el => {
+ACTIONS['print-jc'] = async el => {
   const j = Store.get('job_cards', el.dataset.id); if (!j) return;
+  await phLoad('job_cards', [j.id]); await matPhotoLoad((j.lines || []).map(l => (matBy(l.material) || {}).id));   // a print carries its photos
   const w = nxDocWin();
   w.document.write('<html><head><title>' + esc(j.no) + '</title><style>' +
     '@page{size:A4 landscape;margin:8mm}' +
@@ -425,15 +432,16 @@ function bomDocHtml(b) {
   const rmc = (b.lines || []).reduce((a, l) => a + num(l.qty) * num(l.price || 0), 0);
   return '<div class="jcdoc"><div class="jcban">BILL OF MATERIALS</div><div class="jcmid">' +
     '<div class="jcl"><table class="jckv">' + leftRows.map(([k, v], i) => '<tr><td class="k">' + k + '</td><td class="v' + (i === 0 ? ' b' : '') + '">' + esc(String(v)) + '</td></tr>').join('') + '</table></div>' +
-    '<div class="jcph-wrap"><div class="jcph">' + (b.photo ? '<img src="' + b.photo + '">' : 'PRODUCT PHOTO') + '</div>' +
+    '<div class="jcph-wrap"><div class="jcph">' + (b.photo ? '<img src="' + b.photo + '">' : phHas('boms', b) ? phIcon('boms', b.id, 'Show photo') : 'PRODUCT PHOTO') + '</div>' +
     '<div class="jcrem"><span class="k">REMARK</span><span>' + esc(b.remark || '') + '</span></div></div></div>' +
     '<table class="jcbom"><tr class="hd"><th>Sr No</th><th>Process</th><th>Section</th><th>Category</th><th>Item Name</th><th>Item Code</th><th>UOM</th><th>Norms</th><th>Price</th><th>Cost</th><th>Supplier</th><th>Remark</th></tr>' +
     (b.lines || []).map((l, i) => '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(l.process || '') + '</td><td>' + esc(l.section || '') + '</td><td>' + esc(l.category || '') + '</td><td>' + esc((matBy(l.material) || {}).name || l.material) + '</td><td class="c">' + esc(l.material) + '</td><td class="c">' + esc(l.uom || '') + '</td><td class="c">' + l.qty + '</td><td class="c">' + money(l.price || 0) + '</td><td class="c">' + money(num(l.qty) * num(l.price || 0)) + '</td><td>' + esc(l.supplier || '') + '</td><td>' + esc(l.remark || '') + '</td></tr>').join('') +
     '<tr><td colspan="9" style="text-align:right;font-weight:bold;background:#e3f2f2">Total RMC/Pair</td><td class="c" style="font-weight:bold;background:#e3f2f2">' + money(rmc) + '</td><td style="background:#e3f2f2"></td><td style="background:#e3f2f2"></td></tr>' +
     '</table></div>';
 }
-ACTIONS['print-bom'] = el => {
+ACTIONS['print-bom'] = async el => {
   const b = Store.get('boms', el.dataset.id); if (!b) return;
+  await phLoad('boms', [b.id]);   // a print carries its photo
   const w = nxDocWin();
   w.document.write('<html><head><title>BOM ' + esc(b.article) + ' v' + b.version + '</title><style>' +
     '@page{size:A4 landscape;margin:8mm}html,body{margin:0;font-family:Helvetica,Arial,sans-serif;color:#000}' +
@@ -1221,7 +1229,7 @@ function jcfFillFromOrder() {
   // BOM auto-load
   const b = jcBomFor(l.article, l.colour, o.customer_name || o.brand || '', l.style || '');
   $$('#jfBom tr[data-bomrow]').forEach(tr => tr.remove());
-  if (b) { b.lines.forEach(x => $('#jfBom').insertAdjacentHTML('beforeend', jcfBomRow(x))); $('#jfBomTag').textContent = 'Auto-loaded from BOM (' + (b.brand ? b.brand + ' · ' : '') + b.article + (b.colour ? ' ' + b.colour : '') + ' v' + b.version + ', ' + b.lines.length + ' items)'; if (b.photo && !JCF.photo) { JCF.photo = b.photo; $('#jfPhotoTag').innerHTML = '<img src="' + b.photo + '">'; } }
+  if (b) { b.lines.forEach(x => $('#jfBom').insertAdjacentHTML('beforeend', jcfBomRow(x))); $('#jfBomTag').textContent = 'Auto-loaded from BOM (' + (b.brand ? b.brand + ' · ' : '') + b.article + (b.colour ? ' ' + b.colour : '') + ' v' + b.version + ', ' + b.lines.length + ' items)'; if (!JCF.photo && phHas('boms', b)) phGet('boms', b.id).then(ph => { if (ph && !JCF.photo) { JCF.photo = ph; const t = $('#jfPhotoTag'); if (t) t.innerHTML = '<img src="' + ph + '">'; } }); }
   else { $('#jfBom').insertAdjacentHTML('beforeend', jcfBomRow()); $('#jfBomTag').textContent = ''; flash('No approved Development BOM for this article — fill the rows manually, or get the BOM approved by the Development Head.', 'err'); }
   const grew = jcfExpandAll();   // size-wise items open into one line per size of this order
   if (grew) $('#jfBomTag').textContent += (($('#jfBomTag').textContent ? ' · ' : '') + grew + ' size-wise item(s) opened per size');

@@ -98,7 +98,7 @@ async function pbUploadFile(id, file) {
 }
 async function pbFileUrl(b) {
   if (b.file) return b.file;
-  if (!b.file_path && b.inward_id) return (Store.get('inwards', b.inward_id) || {}).photo || '';   // a gate bill shows the gate entry's own photo
+  if (!b.file_path && b.inward_id) return (await phGet('inwards', b.inward_id)) || '';   // a gate bill shows the gate entry's own photo
   if (!b.file_path || !SB) return '';
   const { data, error } = await SB.storage.from('bill-files').createSignedUrl(b.file_path, 300);
   if (error) { flash('Could not open the bill file: ' + esc(error.message), 'err'); return ''; }
@@ -241,7 +241,7 @@ function pbBind() {
   });
 }
 ACTIONS['pb-new'] = () => { if (!pbCan()) return; PB_UI.d = { id: '', vendor: '', gstin: '', state: '', bill_no: '', bill_date: todayYmd(), po_no: '', freight: '', total: '', lines: [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }], file: '' }; VIEWS.pbills.render(); };
-ACTIONS['pb-edit'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; PB_UI.d = clone(b); if (b.src === 'gate' && !b.file && !b.file_path) PB_UI.d.file = (Store.get('inwards', b.inward_id) || {}).photo || ''; if (!(PB_UI.d.lines || []).length) PB_UI.d.lines = [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }]; VIEWS.pbills.render(); };
+ACTIONS['pb-edit'] = async el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; const gph = b.src === 'gate' && !b.file && !b.file_path ? await phGet('inwards', b.inward_id) : ''; PB_UI.d = clone(b); if (b.src === 'gate' && !b.file && !b.file_path) PB_UI.d.file = gph || ''; if (!(PB_UI.d.lines || []).length) PB_UI.d.lines = [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }]; VIEWS.pbills.render(); };
 ACTIONS['pb-cancel'] = () => { PB_UI.d = null; PB_UI.busy = false; VIEWS.pbills.render(); };
 ACTIONS['pb-ai'] = () => { if (PB_UI.keep) PB_UI.keep(); pbAiRead(false); };
 ACTIONS['pb-ai2'] = () => { if (PB_UI.keep) PB_UI.keep(); pbAiRead(true); };
@@ -449,7 +449,7 @@ ACTIONS['pb-more'] = () => { PB_UI.limit = (PB_UI.limit || 200) + 500; VIEWS.pbi
 const pbGateId = iw => 'gb-' + iw.id;
 const pbGateCan = () => typeof aiCall === 'function' && (CLOUD ? !!(typeof SB !== 'undefined' && SB && CLOUD_OK) : !!window.NX_AI_DEMO);
 const pbInvRejected = iw => iw.inv_status === 'Rejected' || iw.status === 'Invoice Rejected';
-const pbGateWanted = iw => (iw.bill_type || 'Invoice') === 'Invoice' && !!iw.photo && !pbInvRejected(iw);
+const pbGateWanted = iw => (iw.bill_type || 'Invoice') === 'Invoice' && phHas('inwards', iw) && !pbInvRejected(iw);
 // the bill that carries a GRN's invoice to Tally: the gate bill of its gate entry, or a bill of the same number already sent
 const pbForGrn = g0 => pbAll().find(b => (b.inward_id && b.inward_id === g0.inward_id) || (b.tally_at && norm(b.bill_no) === norm(g0.invoice) && norm(b.vendor) === norm(g0.vendor))) || null;
 function pbGateWhy(d) {
@@ -529,7 +529,7 @@ async function pbGateScan(iw, better) {
     nxAuto(() => Store.put('purchase_bills', Object.assign(cur || { id, at: nowIso(), by: 'Nexus (auto)' }, { src: 'gate', inward_id: iw.id, inward_no: iw.no, grn_no: iw.grn_no || '', no: iw.bill_no, vendor: iw.vendor, gstin: pbGstin(v.gstin), state: v.state || '', address: v.address || '',
       bill_no: iw.bill_no, bill_date: iw.bill_date, po_no: iw.po_no || '', lines: [], freight: 0, freight_gst: '', total: 0, taxable: 0, tax: 0, tax_type: '', bill_tax: null, file: '', check: [], scan: 'reading', scan_err: '', scan_at: nowIso(), scan_tries: ((cur && cur.scan_tries) || 0) + 1 })));
     if (curView().v === 'pbills' && !PB_UI.d) VIEWS.pbills.render();
-    let src = iw.photo; let err = '', r = null;
+    let src = await phGet('inwards', iw.id); let err = '', r = null;   // the invoice photo is fetched for the reading
     try {
       if (/^data:image\//.test(src) && dataUrlBytes(src) > 3.5 * 1024 * 1024) src = await new Promise(ok => { const im = new Image(); im.onload = () => ok(imgShrink(im, 2600, 3.5 * 1024 * 1024, 1600)); im.onerror = () => ok(iw.photo); im.src = iw.photo; });
       const m = /^data:([^;]+);base64,(.*)$/.exec(src); if (!m) throw new Error('the gate photo is not a picture or a PDF');
@@ -589,7 +589,7 @@ setInterval(() => { pbGateSync().catch(e => console.error(e)); }, 180000);
 setTimeout(() => { pbGateSync().catch(e => console.error(e)); }, 20000);
 ACTIONS['pb-rescan'] = async el => {
   const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.src !== 'gate' || b.tally_at || b.checked) return;
-  const iw = Store.get('inwards', b.inward_id); if (!iw || !iw.photo) { flash('The gate entry has no invoice photo.', 'err'); return; }
+  const iw = Store.get('inwards', b.inward_id); if (!iw || !phHas('inwards', iw)) { flash('The gate entry has no invoice photo.', 'err'); return; }
   el.disabled = true; flash('Reading the invoice of ' + esc(b.bill_no) + '…');
   const r = await pbGateScan(iw, true);
   if (r && r.scan === 'done') flash('Bill ' + esc(r.bill_no) + ' read.' + (r.check.length ? ' To check: ' + esc(r.check.join('; ')) : ' Nothing to check.')); else flash('Could not read the invoice' + (r && r.scan_err ? ': ' + esc(r.scan_err) : '') + '.', 'err');

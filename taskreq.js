@@ -69,11 +69,11 @@ ACTIONS['nd-file'] = el => taskFileOpen(el.dataset.p);
 // what was attached, as links (pictures in a new tab, files through a signed link)
 function proofHtml(p) {
   if (!p) return '';
-  const imgs = (p.photos || []).length ? '<a data-act="nd-imgs" data-id="' + esc(p.id || '') + '">📷 ' + p.photos.length + ' photo(s)</a> ' : '';
+  const pn = (p.photos || []).length || num(p.photo_n); const imgs = pn ? '<a data-act="nd-imgs" data-id="' + esc(p.id || '') + '">📷 ' + pn + ' photo(s)</a> ' : '';
   const fls = (p.files || []).map(f => '<a data-act="nd-file" data-p="' + esc(f.path) + '">📎 ' + esc(f.name) + '</a>').join(' ');
   return imgs + fls;
 }
-ACTIONS['nd-imgs'] = el => { const p = Store.get('task_proof', el.dataset.id) || Store.get('checklist_log', el.dataset.id); if (p) nxView(p.photos || []); };
+ACTIONS['nd-imgs'] = async el => { const col = Store.get('task_proof', el.dataset.id) ? 'task_proof' : 'checklist_log'; const ph = await phGet(col, el.dataset.id); if (ph && ph.length) nxView(ph); else flash('No photo.', 'err'); };   // fetched on the tap
 
 /* ---------- set the requirements on a task that already exists ---------- */
 function needEditDialog(title, need, onOk) {

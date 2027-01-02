@@ -280,7 +280,7 @@ function icCreateHtml(edit) {
     const attrs = typeAttrs(t); const hasCol = attrs.some(isColourAttr);
     const sa = isSuperAdmin();
     h += '<h2>' + esc(t.name) + ' — existing items (' + list.length + ')</h2><div class="tbl-wrap"><table><tr><th>Photo</th>' + (hasCol ? '<th>Colour</th>' : '') + '<th>Item Code</th><th>Item Name</th>' + attrs.map((a, i) => '<th>' + (i + 1) + '. ' + esc(a.name) + '</th>').join('') + '<th>UOM</th><th class="num">Price</th>' + (sa ? '<th class="noprint"></th>' : '') + '</tr>' +
-      (list.length ? list.map(m => '<tr><td>' + (can('development', 'edit') ? '<label class="icphoto sm" title="Add / change photo">' + (m.photo ? '<img class="mthumb" data-mtc="' + esc(m.code) + '" alt=""' + (MT_THUMB.has(m.code) ? ' src="' + MT_THUMB.get(m.code) + '"' : '') + '>' : '<span class="muted small">' + (m.has_photo ? 'Change' : '+ Photo') + '</span>') + '<input type="file" accept="image/*" data-icmp="' + esc(m.id) + '" style="display:none"></label>' + (m.photo ? '' : ' ' + matThumb(m)) : matThumb(m)) + '</td>' + (hasCol ? '<td>' + photoThumb(m.colour_photo) + '</td>' : '') + '<td><b>' + esc(m.code) + '</b></td><td>' + esc(m.name) + '</td>' + attrs.map(a => '<td>' + esc((m.attrs || {})[a.name] || '') + '</td>').join('') + '<td>' + esc(m.uom || '') + '</td><td class="num">' + (m.price ? money(m.price) : '') + '</td>' +
+      (list.length ? list.map(m => '<tr><td>' + (can('development', 'edit') ? '<label class="icphoto sm" title="Add / change photo">' + (m.photo ? '<img class="mthumb" data-mtc="' + esc(m.code) + '" alt=""' + (MT_THUMB.has(m.code) ? ' src="' + MT_THUMB.get(m.code) + '"' : '') + '>' : '<span class="muted small">' + (m.has_photo ? 'Change' : '+ Photo') + '</span>') + '<input type="file" accept="image/*" data-icmp="' + esc(m.id) + '" style="display:none"></label>' + (m.photo ? '' : ' ' + matThumb(m)) : matThumb(m)) + '</td>' + (hasCol ? '<td>' + photoThumb(m.colour_photo || itemSwatch(m)) + '</td>' : '') + '<td><b>' + esc(m.code) + '</b></td><td>' + esc(m.name) + '</td>' + attrs.map(a => '<td>' + esc((m.attrs || {})[a.name] || '') + '</td>').join('') + '<td>' + esc(m.uom || '') + '</td><td class="num">' + (m.price ? money(m.price) : '') + '</td>' +
         (sa ? '<td class="noprint right">' + (itemUsedWhere(m.code) ? '<span class="muted small" title="' + esc(itemUsedWhere(m.code)) + '">in use</span>' : '<button class="btn sm ghost danger" data-act="ic-del" data-id="' + esc(m.id) + '" data-confirm="Delete ' + esc(m.code) + '?">×</button>') + '</td>' : '') + '</tr>').join('')
         : '<tr><td colspan="' + (attrs.length + 5 + (hasCol ? 1 : 0) + (sa ? 1 : 0)) + '" class="empty">No items of this type yet</td></tr>') + '</table></div>';
   } else if (IC_UI.cat) {
@@ -289,6 +289,9 @@ function icCreateHtml(edit) {
   return h;
 }
 // picture of the chosen colour(s), saved with the item: one stripe per colour, names under it
+// the colour swatch is drawn in the browser from the item's colours (it is not loaded from the cloud); one drawing per colour set
+const SW_CACHE = new Map();
+function itemSwatch(m) { const cols = (m && m.colours) || []; if (!cols.length) return ''; const k = cols.join('|'); if (!SW_CACHE.has(k)) SW_CACHE.set(k, colourSwatchImg(cols)); return SW_CACHE.get(k); }
 function colourSwatchImg(cols) {
   if (!cols.length) return '';
   const cv = document.createElement('canvas'); cv.width = 240; cv.height = 150; const g = cv.getContext('2d');

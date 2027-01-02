@@ -61,7 +61,7 @@ if (window.NX_APP === 'mobile') (function () {
         (list.length ? list.map(t => '<div class="mb-card' + (t.status === 'Delayed' || t.status === 'Not done' ? ' late' : '') + '">' +
           '<div class="mb-t">' + esc(t.task) + '</div>' +
           '<div class="mb-m">' + esc([t.src, t.ref, t.party].filter(Boolean).join(' · ')) + '</div>' +
-          (t.photos && t.photos.length ? '<div class="mb-ph">' + t.photos.slice(0, 3).map(photoThumb).join(' ') + '</div>' : '') +
+          (t.photos && t.photos.length ? '<div class="mb-ph">' + t.photos.slice(0, 3).map(r => typeof r === 'string' ? photoThumb(r) : phIcon(r.col, r.id)).join(' ') + '</div>' : '') +
           '<div class="mb-r"><span class="st ' + (stCls[t.status] || 'Waiting') + '">' + esc(t.status) + '</span>' +
           (t.planned ? '<span class="mb-d">' + fmtDT(t.planned) + '</span>' : '') +
           (t.delay ? '<span class="late-txt mb-d">' + fmtDelay(t.delay) + ' late</span>' : '') +
