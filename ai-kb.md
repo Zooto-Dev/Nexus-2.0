@@ -1783,3 +1783,7 @@ Keywords: compound reserve, compound po, eva compound, consumable
 
 ## Users › Work assigned (give work to someone else)
 - Manage Users → open a person: "Work assigned to <DOER>" lists every Task Setup activity (e.g. Material Inwarding), FMS flow step and recurring checklist task set on them, with the count of their open tasks. A Super Admin presses Change on any one and picks the new doer; from then new tasks of that work go to the new person (audit users.work_move). Tasks already made stay with the old doer.
+
+## Login with only a mobile number (no email)
+- Manage Users: leave Email empty and Save — Nexus makes the login on the mobile number (inside it is m<mobile>@mobile.zootofashion.com; the list shows "📱 mobile login"). First password = the mobile number.
+- The person signs in with WhatsApp OTP (mobile number), or types the mobile number in the email box with the password. No mail is ever sent to that login name (nx-mail drops it). Adding a real email later moves the login to it.

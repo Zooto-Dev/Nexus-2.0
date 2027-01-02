@@ -1240,8 +1240,12 @@ document.addEventListener('keydown', ev => {
 window.addEventListener('hashchange', route);
 
 /* ================= login ================= */
+// people without an email sign in with their mobile: their login name is m<mobile>@mobile.zootofashion.com (no mailbox, never mailed)
+const MOB_LOGIN_DOMAIN = 'mobile.zootofashion.com';
+const mobLoginEmail = m => { const d = String(m || '').replace(/\D/g, '').slice(-10); return /^[6-9]\d{9}$/.test(d) ? 'm' + d + '@' + MOB_LOGIN_DOMAIN : ''; };
+const isMobLogin = e => String(e || '').toLowerCase().endsWith('@' + MOB_LOGIN_DOMAIN);
 async function doLogin(email, pin) {
-  email = norm(email);
+  email = norm(email); if (/^\+?[\d\s-]{10,14}$/.test(email) && mobLoginEmail(email)) email = mobLoginEmail(email);   // a mobile number typed in the email box
   if (CLOUD && !DEMO) {
     const { error } = await sbRetry(() => SB.auth.signInWithPassword({ email, password: pin }), 3);
     if (error) throw new Error(netErr(error) ? 'Could not reach the login server (' + error.message + '). Check the internet and try again.' : error.message);

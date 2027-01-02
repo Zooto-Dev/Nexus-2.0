@@ -13,7 +13,8 @@ const cors = {
 const out = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 type Doc = Record<string, any>;
 const EMAIL = /^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+$/;
-const list = (s: unknown) => String(s ?? '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+// m<mobile>@mobile.zootofashion.com is only a login name for people who sign in with their mobile (no mailbox): never mailed
+const list = (s: unknown) => String(s ?? '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => x && !x.endsWith('@mobile.zootofashion.com'));
 const MAX_PDF = 5 * 1024 * 1024;
 
 function adminKey(): string {
