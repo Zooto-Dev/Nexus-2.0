@@ -189,7 +189,7 @@
     if (t.type === 'beforeDate') planned = ctx.cal.subtractWorkDays(source, value);
     else if (t.type === 'external' && !t.tat && !step.tat) planned = ctx.cal.normalize(source);
     else planned = ctx.cal.addTat(source, { value, unit: tat.unit || 'days' });
-    return { planned, trigger: t, reason: 'ok' };
+    return { planned, trigger: t, reason: 'ok', start: t.type === 'beforeDate' ? null : source };   // start: when the doer's clock began
   }
 
   // ---------- whole instance ----------
@@ -214,8 +214,8 @@
       const applies = evalCondition(step.applies, fields);
       const doer = resolveDoer(step, fields, spec);
       const actual = actuals[id] || null;
-      let planned = null, trigger = null, reason = 'n/a';
-      if (applies) ({ planned, trigger, reason } = computePlanned(step, { fields, actuals, cal, pri }, spec));
+      let planned = null, trigger = null, reason = 'n/a', start = null;
+      if (applies) ({ planned, trigger, reason, start = null } = computePlanned(step, { fields, actuals, cal, pri }, spec));
       let status;
       if (!applies) status = 'N/A';
       else if (pri.cancelled) status = 'Cancelled';
@@ -228,7 +228,7 @@
         const end = actual || now;
         delayMinutes = end > planned ? cal.workMinutesBetween(planned, end) : 0;
       }
-      out[id] = { id, name: step.name, doer, applies, planned, actual, status, delayMinutes, trigger, reason };
+      out[id] = { id, name: step.name, doer, applies, planned, actual, status, delayMinutes, trigger, reason, start };
     }
     return { steps: out, order, priority: pri };
   }

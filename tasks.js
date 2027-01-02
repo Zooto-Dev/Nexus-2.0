@@ -78,7 +78,10 @@ function allTasks(force) {
     if (hs.length) { x.hold = hs.find(h => !h.to) || null;
       if (x.planned && x.delay) { const end = x.actual || now;
         // overlapping holds (the same task held twice) count once
-        const iv = hs.map(h => [Math.max(+new Date(h.from), +x.planned), Math.min(h.to ? +new Date(h.to) : +now, +end)]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+        // hold time counts from when the doer's clock began (x.start), not only after the plan: the doer gets back the time
+        // the hold took from them. The plan date itself never moves (the 60-day delivery stays visible).
+        const from0 = x.start && +new Date(x.start) < +x.planned ? +new Date(x.start) : +x.planned;
+        const iv = hs.map(h => [Math.max(+new Date(h.from), from0), Math.min(h.to ? +new Date(h.to) : +now, +end)]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
         const mg = []; iv.forEach(([a, b]) => { const l = mg[mg.length - 1]; if (l && a <= l[1]) l[1] = Math.max(l[1], b); else mg.push([a, b]); });
         mg.forEach(([a, b]) => { x.holdMin += wm(new Date(a), new Date(b)); }); x.holdMin = Math.min(x.holdMin, x.delay); } }
     x.scoreDelay = Math.max(0, x.delay - x.holdMin);
@@ -98,7 +101,7 @@ function allTasks(force) {
     r.order.forEach(id => {
       const s = r.steps[id]; if (!s || !['Pending', 'Late', 'Done'].includes(s.status) || !stepShown(s)) return;
       push({ key: 'fms|' + o.id + '|' + id, src: label, proc: s.name, task: s.name, ref: s.per === 'order' ? (o.order_no || o.no) : o.no, party: o.customer_name || o.brand || '', doer: String(s.doer || (s.actual ? doerOfName((o.done_by || {})[id]) : '') || '').toUpperCase(), by: (o.done_by || {})[id] || '',
-        owner: String(s.doer || '').toUpperCase(), planned: s.planned ? new Date(s.planned) : null, actual: s.actual ? new Date(s.actual) : null, link: '#/order/' + o.id, vholds: oh });
+        owner: String(s.doer || '').toUpperCase(), planned: s.planned ? new Date(s.planned) : null, actual: s.actual ? new Date(s.actual) : null, start: s.start ? new Date(s.start) : null, link: '#/order/' + o.id, vholds: oh });
     });
   });
   // Checklist / Delegation (last 90 days up to next 7)
@@ -111,7 +114,7 @@ function allTasks(force) {
     if (!r.planned || r.status === 'Waiting') return;
     const owner = actDoer(r);
     push({ key: 'pa|' + r.k + '|' + r.ref, src: 'Nexus', proc: r.act, task: r.act + (r.amend ? ' — correction' + (r.amend_with ? ' by ' + r.amend_with : '') : ''), ref: r.ref, party: r.party || '', doer: owner || (r.actual ? doerOfName(r.by) : ''), owner, by: r.by || '',
-      planned: r.planned, actual: r.actual || null, link: '#/' + (ACT_LINK[r.k] || 'planactual'), grp: paDef(r.k).grp, k: r.k,
+      planned: r.planned, actual: r.actual || null, start: r.start || null, link: '#/' + (ACT_LINK[r.k] || 'planactual'), grp: paDef(r.k).grp, k: r.k,
       vholds: r.k === 'po_raise' ? jcHolds.get(norm(String(r.ref || '').split(' · ')[0])) || [] : [] });   // a held order holds its job cards' PO Raise too
   });
   // tickets assigned to someone: a task of the assignee, due by the priority's TAT, done when closed
@@ -311,6 +314,26 @@ ACTIONS['esc-up'] = el => {
   });
 };
 /* ---------- task hold (PC / Super Admin): hold time is not delay ---------- */
+// every hold in one list: task holds (PC Desk) plus order and job card holds; active ones older than 7 days are flagged
+const HOLD_ALERT_DAYS = 7;
+function allHolds() {
+  const out = Store.all('task_holds').slice();
+  Store.all('orders').forEach(o => {
+    (o.holds || []).forEach(h => out.push({ id: 'oh|' + o.id + '|' + h.from, kind: 'order', task: 'Whole order on hold', ref: o.no, party: o.customer_name || o.brand || '', doer: '', planned: '', from: h.from, to: h.to || '', by: h.by || '', at: h.from, reason: h.reason || '', released_by: h.released_by || '', oid: o.id }));
+    Object.entries(o.jc || {}).forEach(([k, b]) => (b && b.holds || []).forEach(h => out.push({ id: 'jh|' + o.id + '|' + k + '|' + h.from, kind: 'jc', task: 'Job card on hold', ref: k, party: o.customer_name || o.brand || '', doer: '', planned: '', from: h.from, to: h.to || '', by: h.by || '', at: h.from, reason: h.reason || '', released_by: h.released_by || '', oid: o.id })));
+  });
+  return out;
+}
+const holdDays = h => Math.floor((Date.now() - new Date(h.from || h.at).getTime()) / 86400000);
+const holdLong = h => !h.to && holdDays(h) >= HOLD_ALERT_DAYS;
+// Home card (Super Admin / PC): holds running for 7 days or more, so none is forgotten
+function longHoldCard() {
+  const L = allHolds().filter(holdLong).sort((a, b) => holdDays(b) - holdDays(a)); if (!L.length) return '';
+  return '<div class="dcard" style="border-left:4px solid var(--danger,#dc2626)"><div class="dh3">On hold for ' + HOLD_ALERT_DAYS + '+ days<span class="n">' + L.length + '</span><span class="grow"></span><a class="small" data-act="go" data-v="pcdesk">Open holds</a></div>' +
+    '<div class="tbl-wrap"><table class="nopage nofilter"><tr><th>What</th><th>Reference</th><th>Held by</th><th>Reason</th><th class="num">Days</th></tr>' +
+    L.slice(0, 8).map(h => '<tr><td>' + esc(h.task) + '</td><td>' + (h.oid ? '<a href="#/order/' + esc(h.oid) + '">' + esc(h.ref) + '</a>' : esc(h.ref || '')) + '</td><td>' + esc(h.by || '') + '</td><td class="small">' + esc(h.reason || '') + '</td><td class="num late-txt"><b>' + holdDays(h) + '</b></td></tr>').join('') +
+    '</table></div></div>';
+}
 // delay as shown: the full delay, plus how much of it was on hold (that part does not count in the score)
 const fmtDelayH = t => fmtDelay(t.delay) + (t.holdMin > 0 ? ' <span class="small muted" title="Time on hold is shown but not counted in the score">(' + fmtDelay(t.holdMin) + ' on hold · not counted)</span>' : '');
 function holdMap() { const m = new Map(); Store.all('task_holds').forEach(h => { if (!h.key) return; if (!m.has(h.key)) m.set(h.key, []); m.get(h.key).push(h); }); return m; }
@@ -668,7 +691,7 @@ VIEWS.pcdesk = {
     escRun(true); PCX_ROWS = new Map();
     const open = Store.all('escalations').filter(e => e.status === 'Open');
     const nReady = open.filter(escCanUp).length, nL2 = open.filter(e => e.level === 2).length;
-    const holds = Store.all('task_holds').slice().sort((a, b) => (!a.to && b.to ? -1 : a.to && !b.to ? 1 : (b.at || '') < (a.at || '') ? -1 : 1));
+    const holds = allHolds().sort((a, b) => (!a.to && b.to ? -1 : a.to && !b.to ? 1 : (b.at || '') < (a.at || '') ? -1 : 1));
     const allOpen = allTasks().filter(t => !t.done && t.planned && !t.demo && t.doer !== 'SYSTEM');
     const tab = (v, ico, l, n, c) => '<a class="pcx-tab' + (PCD_UI.tab === v ? ' on' : '') + '" data-act="pcx-tab" data-t="' + v + '">' + pcxIco(ico) + '<span>' + l + '</span>' + (n != null ? '<span class="pcx-tn pcx-c-' + c + '">' + n + '</span>' : '') + '</a>';
     let h = '<div class="pcx"><div class="pcx-tabs">' + tab('dash', 'grid', 'Dashboard') + tab('tickets', 'ticket', 'Tickets', open.length, 'red') + tab('tasks', 'list', 'All tasks', allOpen.length, 'grey') + tab('holds', 'pause', 'On hold', holds.filter(x => !x.to).length, 'dark') + tab('team', 'users', 'Team') + '</div>';
@@ -696,8 +719,8 @@ VIEWS.pcdesk = {
       const pill = (v, l, n) => '<a class="pcx-fp' + (PCD_UI.hf === v ? ' on' : '') + '" data-act="pcx-hf" data-f="' + v + '">' + l + ' <span>' + n + '</span></a>';
       h += '<div class="pcx-card pcx-bar"><div class="pcx-fps">' + pill('active', 'On hold now', holds.filter(x => !x.to).length) + pill('released', 'Released', holds.filter(x => x.to).length) + pill('all', 'All', holds.length) + '</div><span class="pcx-mute small">Hold time is not delay. Holding an order holds all its tasks.</span></div>' +
         '<div class="pcx-card pcx-flat"><div class="tbl-wrap"><table class="pcx-t"><tr><th>Task</th><th>Reference</th><th>Party</th><th>Doer</th><th>Planned</th><th>Held from</th><th>Held by</th><th>Reason</th><th>Released</th><th>Released by</th><th class="num">Hold time</th><th></th></tr>' +
-        (list.length ? list.map(x => '<tr><td><b>' + esc(x.task) + '</b></td><td><span class="pcx-ref">' + esc(x.ref) + '</span></td><td>' + esc(x.party) + '</td><td><span class="pcx-who">' + pcxAv(x.doer) + esc(x.doer) + '</span></td><td class="nowrap pcx-mono">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap pcx-mono">' + fmtDT(x.from) + '</td><td>' + esc(x.by) + '</td><td>' + esc(x.reason) + '</td>' +
-          '<td class="nowrap">' + (x.to ? '<span class="pcx-mono">' + fmtDT(x.to) + '</span>' : pcxSt('On hold')) + '</td><td>' + esc(x.released_by || '') + '</td><td class="num pcx-mono"><b>' + fmtDelay(wm(new Date(x.from), x.to ? new Date(x.to) : new Date())) + '</b></td><td class="right">' + (x.to ? '' : '<button class="btn sm pcx-ok" data-act="task-unhold" data-key="' + esc(x.key) + '">Release hold</button>') + '</td></tr>').join('')
+        (list.length ? list.map(x => '<tr><td><b>' + esc(x.task) + '</b>' + (holdLong(x) ? ' <span class="st Late">' + holdDays(x) + ' days on hold</span>' : '') + '</td><td><span class="pcx-ref">' + esc(x.ref) + '</span></td><td>' + esc(x.party) + '</td><td><span class="pcx-who">' + pcxAv(x.doer) + esc(x.doer) + '</span></td><td class="nowrap pcx-mono">' + (x.planned ? fmtDT(x.planned) : '') + '</td><td class="nowrap pcx-mono">' + fmtDT(x.from) + '</td><td>' + esc(x.by) + '</td><td>' + esc(x.reason) + '</td>' +
+          '<td class="nowrap">' + (x.to ? '<span class="pcx-mono">' + fmtDT(x.to) + '</span>' : pcxSt('On hold')) + '</td><td>' + esc(x.released_by || '') + '</td><td class="num pcx-mono"><b>' + fmtDelay(wm(new Date(x.from), x.to ? new Date(x.to) : new Date())) + '</b></td><td class="right">' + (x.to ? '' : x.oid ? '<a class="btn sm" href="#/order/' + esc(x.oid) + '">Open order</a>' : '<button class="btn sm pcx-ok" data-act="task-unhold" data-key="' + esc(x.key) + '">Release hold</button>') + '</td></tr>').join('')
           : '<tr><td colspan="12" class="empty">Nothing here</td></tr>') + '</table></div></div>';
     } else h += pcTeamCard();
     setMain(h + '</div>');
@@ -877,7 +900,7 @@ function saHomeHtml(names) {
   const tab = SA_TABS.some(t => t.v === SX_UI.tab) ? SX_UI.tab : 'apr';
   let exN = 0; try { exN = excessPurchaseRows().length + excessIssueRows().length; } catch (e) { }
   const h0 = saTabBar(tab, { apr: exc.length + poa.length + prq.length + smpN + adjN + Store.all('tickets').filter(t => t.status === 'Pending approval' && t.access).length, esc: l2.length, exc: exN, dly: delayed.length, tkt: Store.all('tickets').filter(t => !['Closed', 'Rejected'].includes(t.status)).length });
-  let h = h0;
+  let h = h0 + longHoldCard();   // holds running 7+ days stay in front of the Super Admin
 
   const tbl = (pg, head, rows, cols) => '<div class="tbl-wrap"><table class="' + (pg === 'sa_proc' ? '' : 'nofilter ') + 'nopage sa-tb" data-pg="' + pg + '"><tr>' + head.map(x => '<th' + (/^#|Delay|Total|Done|Late|Open|Avg|Score|On|Overdue|Level|%/.test(x) ? ' class="num"' : '') + '>' + x + '</th>').join('') + '</tr>' + (rows.length ? rows.join('') : '<tr><td colspan="' + cols + '" class="empty">Nothing pending</td></tr>') + '</table></div>';
   const dl = m => m ? '<span class="late-txt">' + fmtDelay(m) + '</span>' : '';

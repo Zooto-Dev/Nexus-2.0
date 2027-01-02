@@ -1792,3 +1792,10 @@ Keywords: compound reserve, compound po, eva compound, consumable
 - Sample, BOM, job card, gate entry invoice, checklist / task proof and item photos are not downloaded when Nexus opens. Lists and pages show a 📷 icon; tapping it fetches and shows that one photo.
 - Print and PDF (job card, BOM print, PO / job card PDF sent by mail or WhatsApp) fetch the photos first, so the printout and the mailed PDF carry them. Gate bill reading fetches the invoice photo by itself.
 - Item colour swatches are drawn in the browser from the colours. The opening download fell from about 9–10 MB to about 2.8 MB per person.
+
+## Hold rules (Jan 2027)
+- Plan dates and the dispatch date never move because of a hold (the 60-day delivery stays visible; a late order shows late).
+- The doer's score does not count any time the task spent on hold — counted from when the task started (its previous step / trigger), not only after its plan date. The Delay column still shows the full delay with "(… on hold · not counted)".
+- Order / job card on hold: its "Raise PO" tasks stop (no needless purchase) and it leaves Material Tracking / Net Requirement. On release: free stock is booked to it again (earliest need first) and whoever raises its POs gets a to-do (phone alarm, not scored) listing what is still to order.
+- Only the PC or a Super Admin can put an order, job card or task on hold or release it (reason required).
+- PC Desk › On hold lists task, order and job card holds; a hold running 7+ days is flagged, and a "On hold for 7+ days" card shows on the Super Admin's and the PC's Home.

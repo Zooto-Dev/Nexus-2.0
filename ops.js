@@ -232,6 +232,7 @@ VIEWS.home = {
     // tabs like the Super Admin home: each section in exactly one tab
     const S = { work: '', held: '', esc: '', team: '', score: '', req: '', act: '', co: '' };
     if (self && typeof pcTeamCard === 'function' && isPcUser()) S.work += pcTeamCard();
+    if (self && typeof longHoldCard === 'function' && holdOk()) S.work += longHoldCard();
     if (typeof escL1Card === 'function' && Store.all('escalations').some(e => e.status === 'Open' && e.level === 1 && norm(e.l1 || '') === norm(who))) S.work += escL1Card(who);
     if (self && typeof sampleApprCard === 'function') S.work += sampleApprCard(false);
     if (self && typeof sadjHomeCard === 'function' && typeof sadjCanApprove === 'function' && sadjCanApprove()) S.work += sadjHomeCard();
@@ -775,6 +776,7 @@ async function punchSaveNow() {
   if (o.lines.some(l => !l.jc_no)) { const m = $('#pMsg'); if (m) m.textContent = 'Saving… taking the next Job Card number.'; jcSeq = Math.max(jcSeq, await jcCloudMax()); }
   o.lines.forEach(l => { if (!l.jc_no) { jcSeq += 1; l.jc_no = 'ZF-' + String(jcSeq).padStart(4, '0'); } });
   o.no = o.lines[0].jc_no;   // the Job Card No is the order number
+  if (P.id && holdMoves(oldPri, o.priority || '') && !holdOk()) { o.priority = oldPri; flash('Hold can be set or released only by the PC or a Super Admin — priority kept as ' + (oldPri || 'Normal') + '.', 'err'); }
   if (P.id) ordHoldLog(o, oldPri, o.priority || '', '');   // a hold set from the edit form is recorded too, so its tasks stop counting delay
   Store.put('orders', o);
   if (!P.id && typeof draftConsumed === 'function') draftConsumed(P);
@@ -838,7 +840,7 @@ VIEWS.order = {
     if (openSteps.length) h += '<div class="panel ord-now"><b>Current status</b> · ' + openSteps.length + ' step(s) open<div class="ord-steps">' +
       openSteps.map(s => '<span class="ord-step ' + (s.status === 'Late' ? 'late' : '') + '"><b>' + esc((s.jc ? s.jc + ' · ' : '') + s.name) + '</b> · ' + esc(s.doer || '') + ' · ' + fmtDT(s.planned) + (s.status === 'Late' ? ' · <span class="late-txt">Late ' + fmtDelay(s.delayMinutes) + '</span>' : ' · <span class="pend-txt">Pending</span>') + '</span>').join('') + '</div></div>';
     if (o.priority === 'On Hold') { const hh = (typeof ordHolds === 'function' ? ordHolds(o) : []).find(x => !x.to) || {}; h += '<div class="panel" style="border-left:4px solid var(--warn,#d97706);margin-bottom:8px"><b>On hold</b>' + (hh.from ? ' since ' + fmtDT(hh.from) : '') + (hh.by ? ' by ' + esc(hh.by) : '') + (hh.reason ? ' — ' + esc(hh.reason) : '') + '<div class="small muted">Every task of this order is on hold; the hold time does not count as delay. Set Priority back to Normal to release.</div></div>'; }
-    if (can('orders', 'edit') && st.label !== 'Dispatched') h += '<div class="toolbar noprint"><span class="muted small">' + ((o.lines || []).length > 1 ? 'Whole order (all ' + o.lines.length + ' job cards)' : 'Priority') + '</span>' + seg('opri', [{ v: '', l: 'Normal' }, { v: 'Urgent', l: 'Urgent' }, { v: 'On Hold', l: 'On Hold' }, { v: 'Cancelled', l: 'Cancel order' }], o.priority || '') + '</div>';
+    if ((can('orders', 'edit') || holdOk()) && st.label !== 'Dispatched') h += '<div class="toolbar noprint"><span class="muted small">' + ((o.lines || []).length > 1 ? 'Whole order (all ' + o.lines.length + ' job cards)' : 'Priority') + '</span>' + seg('opri', [{ v: '', l: 'Normal' }, { v: 'Urgent', l: 'Urgent' }, { v: 'On Hold', l: 'On Hold' }, { v: 'Cancelled', l: 'Cancel order' }], o.priority || '') + '</div>';
     h += '<div class="grid2"><div>';
     h += '<div class="panel"><table class="kv">' + [['Time stamp', fmtDT(o.created_at)], ['Order date', fmtD(o.order_date)], ['Buyer PO no', o.buyer_po], ['PO expiry date', fmtD(o.po_expiry_date)], ['Tooling / Mould no', o.tooling_no], ['Category', o.category], ['Channel', o.channel], ['Priority', o.priority || 'Normal'], ['Remarks', o.remarks], ['Punched by', o.created_by], ['FMS flow', proc ? proc.name + ' v' + proc.version : '—']]
       .concat(Object.entries(o.extra || {}).filter(e => e[1]).map(([k, v]) => { const f = proc && proc.spec.fields.find(x => x.key === k); return [f ? f.label : k, v]; }))
@@ -857,7 +859,7 @@ VIEWS.order = {
         // each job card can be held / cancelled on its own (the order's Hold / Cancel above covers all of them)
         const own = ((o.jc || {})[inst.jkey] || {}).priority || '';
         const badge = inst.priority === 'Cancelled' ? ' <span class="st Cancelled">Cancelled</span>' : inst.priority === 'On Hold' ? ' <span class="st Waiting">On hold</span>' + (inst.hold_reason ? ' <span class="muted small">' + esc(inst.hold_reason) + '</span>' : '') : inst.priority === 'Urgent' ? ' <span class="st Late">Urgent</span>' : '';
-        const ctl = can('orders', 'edit') && st.label !== 'Dispatched' && o.priority !== 'Cancelled' && o.priority !== 'On Hold' && (o.lines || []).length > 1
+        const ctl = (can('orders', 'edit') || holdOk()) && st.label !== 'Dispatched' && o.priority !== 'Cancelled' && o.priority !== 'On Hold' && (o.lines || []).length > 1
           ? '<span class="grow"></span><span class="noprint">' + seg('jpri:' + inst.jkey, [{ v: '', l: 'Normal' }, { v: 'Urgent', l: 'Urgent' }, { v: 'On Hold', l: 'On Hold' }, { v: 'Cancelled', l: 'Cancel job card' }], own) + '</span>' : '';
         h += '<div class="dh3" style="padding:10px 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>' + esc(inst.no) + '</b> · ' + esc(l.article || '') + (l.colour ? ' · ' + esc(l.colour) : '') + ' · ' + qtyFmt(l.qty) + ' pairs' + badge + pdHtml(inst) + ctl + '</div>';
       }
@@ -896,11 +898,14 @@ VIEWS.order = {
     const sp = $('[data-seg="opri"]');
     if (sp) sp.addEventListener('segchange', e => {
       const old = o.priority || ''; const nv = e.detail || '';
+      if (holdMoves(old, nv) && !holdOk()) { flash('Only the PC or a Super Admin can put an order on hold or release it.', 'err'); route(); return; }
+      if (!holdMoves(old, nv) && !can('orders', 'edit')) { flash('You can only put the order on hold or release it.', 'err'); route(); return; }
       const apply = why => {
         ordHoldLog(o, old, nv, why);
         o.priority = nv; Store.put('orders', o); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0;
         audit('order.priority', o.no, (old || 'Normal') + ' → ' + (nv || 'Normal') + (why ? ' — ' + why : ''));
         flash(esc(o.no) + (nv === 'On Hold' ? ' is on hold — all its tasks are on hold too.' : old === 'On Hold' ? ' hold released — its tasks run again.' : ' priority: ' + esc(nv || 'Normal')));
+        if (old === 'On Hold' && nv !== 'On Hold' && nv !== 'Cancelled') setTimeout(() => unholdFollow(o, (o.lines || []).map(l => l.jc_no)), 300);
         if (nv === 'Cancelled' && old !== 'Cancelled') { waSend('order_cancel', o.id); jcCancelPoLines(o, (o.lines || []).map(l => l.jc_no), why || 'order ' + o.no + ' cancelled').then(jcCancelReport); }
         route();
       };
@@ -912,6 +917,8 @@ VIEWS.order = {
     $$('[data-seg^="jpri:"]').forEach(sp => sp.addEventListener('segchange', e => {
       const k = sp.dataset.seg.slice(5); const nv = e.detail || ''; const old = ((o.jc || {})[k] || {}).priority || '';
       if (nv === old) return;
+      if (holdMoves(old, nv) && !holdOk()) { flash('Only the PC or a Super Admin can put a job card on hold or release it.', 'err'); route(); return; }
+      if (!holdMoves(old, nv) && !can('orders', 'edit')) { flash('You can only put the job card on hold or release it.', 'err'); route(); return; }
       if (nv === 'On Hold' || nv === 'Cancelled') { route(); return formDialog((nv === 'On Hold' ? 'Put job card ' : 'Cancel job card ') + k + (nv === 'On Hold' ? ' on hold' : ''), [{ k: 'r', l: nv === 'On Hold' ? 'Why on hold' : 'Why cancelled', type: 'textarea', req: true }], nv === 'On Hold' ? 'Hold job card' : 'Cancel job card', v => { jcSetPriority(o, k, nv, v.r.trim()); return ''; }); }
       jcSetPriority(o, k, nv, '');
     }));
@@ -1062,6 +1069,30 @@ async function jcCancelPoLines(o, jcNos, why) {
 }
 function jcCancelReport(res) { if (res && res.length) flash('PO lines cancelled — ' + res.map(esc).join(' · '), res.some(x => /not sent|no email/.test(x)) ? 'err' : ''); }
 // one job card's own priority: Normal / Urgent / On Hold / Cancelled (its hold time is not delay; a cancelled job card's tasks stop)
+// Hold / unhold of an order or job card: only the PC or a Super Admin (a hold cannot be used to dodge a deadline)
+function holdOk() { return isSuperAdmin() || (typeof isPcUser === 'function' && isPcUser()); }
+const holdMoves = (a, b) => (a === 'On Hold') !== (b === 'On Hold');
+/* After an unhold: free stock is booked again for those job cards (earliest need first), and whoever raises their POs
+   gets a to-do (phone alarm, not scored) listing what is still to order. Plan dates do not move; the hold time is not
+   counted against anyone. */
+function unholdFollow(o, jcNos) {
+  try {
+    const nos = (jcNos || []).filter(Boolean).map(norm); if (!nos.length) return;
+    const codes = []; Store.all('job_cards').filter(j => nos.includes(norm(j.no))).forEach(j => (j.lines || []).forEach(l => codes.push(l.material)));
+    if (typeof mtTopUp === 'function' && codes.length) mtTopUp(codes, 'unhold ' + o.no);
+    if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0; if (typeof RES_CACHE !== 'undefined') RES_CACHE.clear();
+    const open = allTasks(true).filter(t => t.k === 'po_raise' && !t.done && nos.includes(norm(String(t.ref || '').split(' · ')[0])));
+    const by = {}; open.forEach(t => { const d = t.doer || ''; if (d) (by[d] = by[d] || []).push(t); });
+    const at = new Date(Date.now() + 5 * 60000); const hh = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+    Object.entries(by).forEach(([d, ts]) => {
+      const r = { id: uid(), title: 'Raise PO — ' + o.no + ' is back from hold (' + ts.length + ' item' + (ts.length > 1 ? 's' : '') + ')', category: 'Follow-up', priority: 'High', due_date: todayYmd(), due_time: hh, remind: '0',
+        note: ts.map(t => t.ref).join('\n'), doer: d, active: true, status: 'Open', auto: 'unhold' };
+      Store.put('todos', r); if (typeof alarmFor === 'function') alarmFor('todo', r);
+    });
+    audit('order.unhold_follow', o.no, 'stock booked again; PO to raise: ' + (open.length ? open.map(t => t.ref).join(', ') + ' → ' + Object.keys(by).join(', ') : 'nothing'));
+    if (open.length) flash(open.length + ' item(s) of ' + esc(o.no) + ' still need a PO — ' + esc(Object.keys(by).join(', ')) + ' got a to-do.');
+  } catch (e) { console.error(e); }
+}
 function jcSetPriority(o, k, nv, why) {
   o.jc = o.jc || {}; const b = Object.assign({}, o.jc[k] || {}); const old = b.priority || '';
   if ((old === 'On Hold') !== (nv === 'On Hold')) {
@@ -1072,6 +1103,7 @@ function jcSetPriority(o, k, nv, why) {
   b.priority = nv;
   if (nv === 'Cancelled') { b.cancelled_at = nowIso(); b.cancelled_by = ME.name; b.cancel_reason = why || ''; } else { delete b.cancelled_at; delete b.cancelled_by; delete b.cancel_reason; }
   o.jc[k] = b; Store.put('orders', o); if (typeof AT_CACHE !== 'undefined') AT_CACHE.t = 0; if (typeof RES_CACHE !== 'undefined') RES_CACHE.clear();
+  if (old === 'On Hold' && nv !== 'On Hold' && nv !== 'Cancelled') setTimeout(() => unholdFollow(o, [k]), 300);
   audit('jobcard.priority', k, o.no + ' · ' + (old || 'Normal') + ' → ' + (nv || 'Normal') + (why ? ' — ' + why : ''));
   let msg = 'Job card ' + esc(k) + (nv === 'On Hold' ? ' is on hold — its tasks are on hold too.' : old === 'On Hold' ? ' hold released — its tasks run again.' : nv === 'Cancelled' ? ' cancelled — its tasks stop and its reserved material is free again.' : ' priority: ' + esc(nv || 'Normal') + '.');
   flash(msg); route();

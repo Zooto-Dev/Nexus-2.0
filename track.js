@@ -39,7 +39,7 @@ function paRows() {
   // PO Raise: ONE TASK PER JOB CARD × ITEM that has something to order (TBO = Required − Reserve > 0).
   // It starts when the job card is made and is done when the POs raised for that job card cover the item
   // (POR ≥ TBO, i.e. POB = 0); the actual is the PO that completed the cover, the doer the one who raised it.
-  const stopped = typeof jcStopped === 'function' ? jcStopped(false) : new Set();   // cancelled order / job card: nothing more to buy
+  const stopped = typeof jcStopped === 'function' ? jcStopped(true) : new Set();   // cancelled or on-hold order / job card: nothing to buy now (a hold stops needless purchase)
   jcs.forEach(j => {
     const at = ts(j.at || j.created_at); if (!at || j.status === 'Closed' || stopped.has(norm(j.no))) return;
     // no PO Raise for a consumable (Compound): it is bought for stock
