@@ -163,9 +163,14 @@ function changeLog(col, doc, isDelete) {
   });
   if (diffs.length) writeLog(col + '.edit', docRef(col, doc), diffs.join(' · '));
 }
+// work Nexus does by itself (background jobs) is saved as "Nexus (auto)", not as the person whose computer ran it;
+// that person is kept in 'on'. Only synchronous code may run inside nxAuto().
+let NX_AUTO = 0;
+function nxAuto(fn) { NX_AUTO++; try { return fn(); } finally { NX_AUTO--; } }
+const nxWho = () => NX_AUTO ? 'Nexus (auto)' : (ME ? ME.name : 'System');
 function writeLog(action, ref, detail) {
   if (!ME) return;
-  const a = { id: uid(), at: nowIso(), user: ME ? ME.name : 'System', user_email: ME ? ME.email : '', action, ref: String(ref || ''), detail: String(detail || '').slice(0, 8000), auto: true };
+  const a = { id: uid(), at: nowIso(), user: nxWho(), on: NX_AUTO && ME ? ME.name : undefined, user_email: ME ? ME.email : '', action, ref: String(ref || ''), detail: String(detail || '').slice(0, 8000), auto: true };
   (DB.audit || (DB.audit = [])).push(a); Store.persist('audit', a);
 }
 const Store = {
@@ -174,7 +179,7 @@ const Store = {
   put(col, doc) {
     DB_VER++;
     if (!doc.id) doc.id = uid();
-    const now = nowIso(); const who = ME ? ME.name : 'System';
+    const now = nowIso(); const who = nxWho();
     if (!doc.created_at) doc.created_at = now;
     if (!doc.created_by) doc.created_by = who;
     doc.updated_at = now; doc.updated_by = who;
@@ -495,7 +500,7 @@ function nextNo(col, prefix) {
   return head + String(max + 1).padStart(4, '0');
 }
 function audit(action, ref, detail) {
-  Store.put('audit', { id: uid(), at: nowIso(), user: ME ? ME.name : 'system', action, ref: ref || '', detail: detail || '' });
+  Store.put('audit', Object.assign({ id: uid(), at: nowIso(), user: NX_AUTO ? 'Nexus (auto)' : (ME ? ME.name : 'system'), action, ref: ref || '', detail: detail || '' }, NX_AUTO && ME ? { on: ME.name } : {}));
 }
 
 /* ---- dropdown options: managed in Settings, not hardcoded ---- */
@@ -932,7 +937,8 @@ function fmsRepeatAt(o, at) {
   if (t.getTime() > 0 && new Date(at) < t) return t.toISOString();
   return at;
 }
-function fmsAutoRun(force) {
+function fmsAutoRun(force) { return nxAuto(() => fmsAutoRun0(force)); }
+function fmsAutoRun0(force) {
   if (!force && Date.now() - FMS_AUTO_T < 4000) return; FMS_AUTO_T = Date.now();
   fmsDocs().filter(o => o.kind === 'jc').forEach(o => {
     if (o.priority === 'Cancelled') return;

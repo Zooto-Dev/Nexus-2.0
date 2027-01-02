@@ -1777,3 +1777,6 @@ Keywords: compound reserve, compound po, eva compound, consumable
 ## Purchase bill lines = the invoice as written (for Tally)
 - A gate / AI-read purchase bill keeps each line exactly as the vendor's invoice has it — item name and unit — and that is what goes to Tally (Tally Sync creates the stock item / unit if missing). It no longer needs a Nexus item: no "not a Nexus item" or "unit on the bill …" checks. The matched Nexus item is only noted (code) and used to compare the PO rate.
 - Bill date: the gate entry's date is used. Only a different day or month is raised; a different year alone (e.g. the photo read as 2022) is taken as a reading mistake.
+
+## "Nexus (auto)" in Audit / records
+- Work Nexus does by itself in the background (opening tickets, closing FMS steps by rule, reading gate invoices into purchase bills) is saved as "Nexus (auto)", not as the person whose computer happened to run it. The Audit Log shows "on <name>'s computer" under it. Earlier records (before 2-Jan-2027) still show that person's name although they did nothing by hand — e.g. Vijay Verma / Hemant on tickets, FMS repeats and the gate bills.

@@ -526,8 +526,8 @@ async function pbGateScan(iw, better) {
     if (cur && (cur.cancelled || cur.tally_at || cur.checked)) return cur;
     const v = vendorBy(iw.vendor) || {};
     // the stub goes first: it shows at once in Purchase Bills and tells other computers this one is being read
-    Store.put('purchase_bills', Object.assign(cur || { id, at: nowIso(), by: ME.name }, { src: 'gate', inward_id: iw.id, inward_no: iw.no, grn_no: iw.grn_no || '', no: iw.bill_no, vendor: iw.vendor, gstin: pbGstin(v.gstin), state: v.state || '', address: v.address || '',
-      bill_no: iw.bill_no, bill_date: iw.bill_date, po_no: iw.po_no || '', lines: [], freight: 0, freight_gst: '', total: 0, taxable: 0, tax: 0, tax_type: '', bill_tax: null, file: '', check: [], scan: 'reading', scan_err: '', scan_at: nowIso(), scan_tries: ((cur && cur.scan_tries) || 0) + 1 }));
+    nxAuto(() => Store.put('purchase_bills', Object.assign(cur || { id, at: nowIso(), by: 'Nexus (auto)' }, { src: 'gate', inward_id: iw.id, inward_no: iw.no, grn_no: iw.grn_no || '', no: iw.bill_no, vendor: iw.vendor, gstin: pbGstin(v.gstin), state: v.state || '', address: v.address || '',
+      bill_no: iw.bill_no, bill_date: iw.bill_date, po_no: iw.po_no || '', lines: [], freight: 0, freight_gst: '', total: 0, taxable: 0, tax: 0, tax_type: '', bill_tax: null, file: '', check: [], scan: 'reading', scan_err: '', scan_at: nowIso(), scan_tries: ((cur && cur.scan_tries) || 0) + 1 })));
     if (curView().v === 'pbills' && !PB_UI.d) VIEWS.pbills.render();
     let src = iw.photo; let err = '', r = null;
     try {
@@ -538,14 +538,15 @@ async function pbGateScan(iw, better) {
     const rec = Store.get('purchase_bills', id); if (!rec || rec.cancelled || rec.tally_at || rec.checked) return rec;
     const now = Store.get('inwards', iw.id) || iw;
     if (err) Object.assign(rec, { scan: 'failed', scan_err: err, check: ['the invoice could not be read (' + err + ')'] }); else pbGateBuild(rec, now, r);
-    Store.put('purchase_bills', rec);
-    audit('pbill.gate', rec.no, now.no + ' · ' + rec.vendor + (err ? ' · not read: ' + err : ' · ₹' + money(rec.total) + ' · ' + rec.lines.length + ' line(s) · ' + (rec.check.length ? 'to check: ' + rec.check.join('; ') : 'ready')));
+    nxAuto(() => { Store.put('purchase_bills', rec);
+    audit('pbill.gate', rec.no, now.no + ' · ' + rec.vendor + (err ? ' · not read: ' + err : ' · ₹' + money(rec.total) + ' · ' + rec.lines.length + ' line(s) · ' + (rec.check.length ? 'to check: ' + rec.check.join('; ') : 'ready'))); });
     if (curView().v === 'pbills' && !PB_UI.d) VIEWS.pbills.render();
     return rec;
   } catch (e) { console.error(e); return null; }
 }
 // the gate entry moved on: a rejected invoice takes its bill away, a corrected bill no. / date follows, the approver's item notes are used
-function pbGateReconcile() {
+function pbGateReconcile() { return nxAuto(pbGateReconcile0); }
+function pbGateReconcile0() {
   try {
     if (typeof ME === 'undefined' || !ME || !(pbCan() || can('store', 'edit'))) return;
     Store.all('purchase_bills').filter(b => b.src === 'gate' && !b.cancelled && !b.tally_at).forEach(b => {

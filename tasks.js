@@ -193,7 +193,8 @@ const escIsL1 = t => !!(ME && ME.doer && norm(t.l1 || '') === norm(ME.doer));
 function escCanResolve(t) { return isSuperAdmin() || escIsL2(t, (ME && ME.doer) || '') || (t.level === 1 && escIsL1(t)); }
 function escLog(t, what) { t.history = (t.history || []).concat([{ at: nowIso(), by: ME ? ME.name : 'System', what }]); }
 let ESC_T = 0;
-function escRun(force) {
+function escRun(force) { return nxAuto(() => escRun0(force)); }
+function escRun0(force) {
   if (!ME || typeof Store === 'undefined') return;
   if (!force && Date.now() - ESC_T < 60000) return; ESC_T = Date.now();
   const cfg = escCfg(); const cal = calInfo(); const now = new Date();
