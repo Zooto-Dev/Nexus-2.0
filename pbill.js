@@ -109,7 +109,8 @@ function pbMatchItem(desc, hsn) {
   const ms = Store.all('materials'); const n = norm(desc);
   return ms.find(m => norm(m.name) === n || norm(m.code) === n) || (hsn ? ms.filter(m => String(m.hsn || '') === String(hsn)).find(m => n.includes(norm(m.name)) || norm(m.name).includes(n)) : null) || null;
 }
-const pbAiLine = (l, mm) => { const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; };
+// Tally gets the bill exactly as the vendor wrote it: the item is the bill's own description and unit; the Nexus item is only noted (code)
+const pbAiLine = (l, mm) => { const qty = num(l.qty); return { code: mm ? mm.code : '', item: String(l.description || '').trim() || (mm ? mm.name : ''), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; };
 // the GST printed on the bill: kept to compare, picks the GST type, and gives a rate to lines that have none
 function pbAiTax(d, b) {
   const bt = { taxable: num(b.taxable), cgst: num(b.cgst), sgst: num(b.sgst), igst: num(b.igst) };
@@ -487,9 +488,8 @@ function pbGateBuild(rec, iw, r) {
   rec.ai = { model: r.model || '', unclear: b.unclear || [], at: nowIso() };
   rec.lines = (b.lines || []).filter(l => String(l.description || '').trim() && num(l.qty) > 0).map(l => {
     const mm = pbGateMatch(l, iw, po); const x = pbAiLine(l, mm);
-    if (!mm) check.push('item "' + x.desc.slice(0, 40) + '" is not a Nexus item');
-    else {
-      if (pbUnitKey(x.uom) !== pbUnitKey(mm.uom)) check.push(mm.code + ': unit on the bill ' + x.uom + ', item is in ' + (mm.uom || '—')); else x.uom = String(mm.uom || x.uom).toUpperCase();
+    // the line stays as the bill has it (name + unit) — no Nexus item or unit is needed for Tally; only a known item's PO rate is compared
+    if (mm) {
       const pr = po ? (po.lines || []).filter(p => p.material === mm.code && num(p.rate) > 0).map(p => num(p.rate)) : [];
       if (pr.length && x.rate > 0 && !pr.some(p => Math.abs(p - x.rate) <= Math.max(0.01, p * 0.01))) check.push(mm.code + ': rate on the bill ₹' + x.rate + ', PO rate ₹' + pr[0]);
     }
@@ -497,14 +497,15 @@ function pbGateBuild(rec, iw, r) {
   });
   rec.freight = num(b.freight) || 0; rec.freight_gst = ''; rec.total = pbR2(b.total);
   pbAiTax(rec, b);
-  rec.lines = rec.lines.map(l => ({ item: l.item, desc: l.desc, hsn: String(l.hsn || '').trim(), qty: l.qty, uom: l.uom, rate: l.rate, gst: num(l.gst) }));
+  rec.lines = rec.lines.map(l => ({ item: l.item, desc: l.desc, code: l.code || '', hsn: String(l.hsn || '').trim(), qty: l.qty, uom: l.uom, rate: l.rate, gst: num(l.gst) }));
   const k = pbCalc(rec); rec.taxable = k.taxable; rec.tax = k.tax;
   const g = pbGstin(b.vendor_gstin);
   if (g && rec.gstin && g !== rec.gstin) check.push('GSTIN on the bill ' + g + ', vendor master has ' + rec.gstin);
   if (!rec.gstin && g) rec.gstin = g;
   if (!rec.state) rec.state = rec.gstin.length === 15 ? gstState(rec.gstin) : String(b.vendor_state || '');
   if (b.bill_no && billKey(b.bill_no) !== billKey(iw.bill_no)) check.push('bill no. on the photo reads ' + b.bill_no + ', gate entry says ' + iw.bill_no);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') && b.bill_date !== iw.bill_date) check.push('bill date on the photo reads ' + fmtD(b.bill_date) + ', gate entry says ' + fmtD(iw.bill_date));
+  // the gate entry's date is used; only a different day or month is raised (a wrong year is the reading's mistake)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') && b.bill_date.slice(5) !== String(iw.bill_date || '').slice(5)) check.push('bill date on the photo reads ' + fmtD(b.bill_date) + ', gate entry says ' + fmtD(iw.bill_date));
   if (!rec.lines.length) check.push('no item lines could be read');
   else {
     const q = r3(rec.lines.reduce((t, l) => t + num(l.qty), 0)); if (Math.abs(q - num(iw.qty)) > 1e-6) check.push('qty on the bill ' + qtyFmt(q) + ', gate entry qty ' + qtyFmt(iw.qty));
@@ -557,6 +558,7 @@ function pbGateReconcile() {
 }
 // the invoice approver has named the items: lines still under the vendor's own name take the Nexus item
 function pbGateRemap(iw) {
+  return;   // bills keep the vendor's own item names for Tally (2-Jan-2027)
   try {
     const b = Store.get('purchase_bills', pbGateId(iw)); if (!b || b.cancelled || b.tally_at || b.checked || b.scan !== 'done') return;
     const po = iw.po_no ? Store.all('purchase_orders').find(x => norm(x.no) === norm(iw.po_no)) || null : null; let ch = false;

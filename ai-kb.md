@@ -1773,3 +1773,7 @@ Keywords: compound reserve, compound po, eva compound, consumable
 - Tasks from Payroll show the ticket's own subject and details (not "Payroll ticket · HR"); Reference shows the number and type (HR ticket / Admin ticket / Grievance / Suggestion).
 - Operations › Tickets › Payroll tab: every Payroll ticket, grievance and suggestion with details, raised by, doer, due and status.
 - Grievances go to HR (JYOTI) as tasks/tickets (3 working days from raised). Suggestions stay "Not assigned" until a Super Admin presses Assign and picks the doer — then it is that person's task, due 3 working days from the assignment. A Super Admin can Reassign a grievance / suggestion.
+
+## Purchase bill lines = the invoice as written (for Tally)
+- A gate / AI-read purchase bill keeps each line exactly as the vendor's invoice has it — item name and unit — and that is what goes to Tally (Tally Sync creates the stock item / unit if missing). It no longer needs a Nexus item: no "not a Nexus item" or "unit on the bill …" checks. The matched Nexus item is only noted (code) and used to compare the PO rate.
+- Bill date: the gate entry's date is used. Only a different day or month is raised; a different year alone (e.g. the photo read as 2022) is taken as a reading mistake.
