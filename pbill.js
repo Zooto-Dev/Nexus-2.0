@@ -2,7 +2,9 @@
    Accounts uploads a vendor bill (PDF / photo); AI users get it read (vendor, GSTIN, bill no. and date, items with
    HSN, qty, rate and GST, freight, total); Accounts checks every field, saves, and sends it to TallyPrime as a
    Purchase voucher through Tally Sync (same engine as GRNs). A bill whose invoice already has a GRN is refused, so a
-   purchase never goes to Tally twice. Collection: purchase_bills. */
+   purchase never goes to Tally twice. Collection: purchase_bills.
+   A gate entry of an invoice (Store › Inwarding) makes its purchase bill by itself: the invoice photo is read at the
+   gate, the bill (src 'gate', id gb-<gate entry>) is listed here at once and can go to Tally once its GRN is final. */
 'use strict';
 const PB_UI = { st: 'all', q: '', d: null, busy: false };
 const pbAll = () => Store.all('purchase_bills').filter(b => !b.cancelled);
@@ -47,7 +49,7 @@ function pbDup(d) {
   const no = norm(d.bill_no), g = pbGstin(d.gstin), vn = norm(d.vendor);
   const same = x => norm(x.bill_no || x.invoice) === no && (g ? pbGstin((vendorBy(x.vendor) || {}).gstin || x.gstin) === g || norm(x.vendor) === vn : norm(x.vendor) === vn);
   const b = pbAll().find(x => x.id !== d.id && same(x)); if (b) return 'already entered on ' + fmtD(String(b.at || '').slice(0, 10)) + ' by ' + (b.by || '');
-  const gr = Store.all('grns').find(x => !x.sample && !x.rgp && same(x)); if (gr) return 'this invoice has GRN ' + gr.no + ' — send it from Accounts › Tally Sync instead';
+  const gr = Store.all('grns').find(x => !x.sample && !x.rgp && !(d.inward_id && x.inward_id === d.inward_id) && same(x)); if (gr) return 'this invoice has GRN ' + gr.no + ' — send it from Accounts › Tally Sync instead';
   return '';
 }
 // what stops a bill from going to Tally — cheap, used by the list and auto-sync (the full voucher is built only to send)
@@ -60,6 +62,7 @@ function pbInMaster(d) {
 }
 function pbWhy(d, k) {
   k = k || pbCalc(d); const why = [];
+  if (d.src === 'gate') { const gw = pbGateWhy(d); if (d.scan !== 'done' && !d.checked) return gw.length ? gw : ['invoice not read yet']; why.push(...gw); }
   if (!k.acct) { if (!k.lines.length) why.push('no item lines'); if (k.lines.some(l => !(num(l.rate) > 0))) why.push('a line has no rate'); } else if (!(k.taxable > 0)) why.push('no taxable value');
   if (!d.vendor) why.push('no vendor'); else if (!pbInMaster(d)) why.push('vendor ' + (pbGstin(d.gstin) || d.vendor) + ' is not in the Vendor master — add it with + GST se vendor (its name, address, state and PIN go to Tally from there)'); if (!d.bill_no) why.push('no bill no.'); if (Math.abs(k.round) > 5) why.push('bill total differs from the lines by ₹' + money(k.round) + ' — check the lines');
   return why;
@@ -95,6 +98,7 @@ async function pbUploadFile(id, file) {
 }
 async function pbFileUrl(b) {
   if (b.file) return b.file;
+  if (!b.file_path && b.inward_id) return (Store.get('inwards', b.inward_id) || {}).photo || '';   // a gate bill shows the gate entry's own photo
   if (!b.file_path || !SB) return '';
   const { data, error } = await SB.storage.from('bill-files').createSignedUrl(b.file_path, 300);
   if (error) { flash('Could not open the bill file: ' + esc(error.message), 'err'); return ''; }
@@ -104,6 +108,14 @@ async function pbFileUrl(b) {
 function pbMatchItem(desc, hsn) {
   const ms = Store.all('materials'); const n = norm(desc);
   return ms.find(m => norm(m.name) === n || norm(m.code) === n) || (hsn ? ms.filter(m => String(m.hsn || '') === String(hsn)).find(m => n.includes(norm(m.name)) || norm(m.name).includes(n)) : null) || null;
+}
+const pbAiLine = (l, mm) => { const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; };
+// the GST printed on the bill: kept to compare, picks the GST type, and gives a rate to lines that have none
+function pbAiTax(d, b) {
+  const bt = { taxable: num(b.taxable), cgst: num(b.cgst), sgst: num(b.sgst), igst: num(b.igst) };
+  d.bill_tax = bt; d.tax_type = bt.igst > 0 ? 'IGST' : (bt.cgst > 0 || bt.sgst > 0) ? 'CGST+SGST' : '';
+  const tTax = bt.cgst + bt.sgst + bt.igst, tBase = bt.taxable || d.lines.reduce((t, l) => t + num(l.qty) * num(l.rate), 0);
+  if (tTax > 0 && tBase > 0) { const pct = [0, 0.25, 3, 5, 12, 18, 28].reduce((a, x) => Math.abs(x - tTax / tBase * 100) < Math.abs(a - tTax / tBase * 100) ? x : a, 0); d.lines.forEach(l => { if (!(num(l.gst) > 0) && !l.gst_read) l.gst = pct; }); }
 }
 async function pbAiRead(better) {
   const d = PB_UI.d; let src = d.file || '';
@@ -117,12 +129,9 @@ async function pbAiRead(better) {
     const ven = g ? Store.all('vendors').find(v => pbGstin(v.gstin) === g) : Store.all('vendors').find(v => norm(v.name) === norm(b.vendor_name || ''));   // GSTIN only, when the bill has one
     Object.assign(d, { vendor: ven ? ven.name : String(b.vendor_name || ''), gstin: ven ? pbGstin(ven.gstin) || g : g, state: ven && ven.state ? ven.state : (g.length === 15 ? gstState(g) : ''), address: ven ? ven.address || b.vendor_address || '' : String(b.vendor_address || d.address || ''),
       bill_no: String(b.bill_no || ''), bill_date: /^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') ? b.bill_date : d.bill_date, po_no: String(b.po_no || ''), freight: num(b.freight) || '', total: num(b.total) || '',
-      lines: (b.lines || []).map(l => { const mm = pbMatchItem(l.description, l.hsn); const qty = num(l.qty); return { item: mm ? mm.name : String(l.description || '').trim(), desc: String(l.description || ''), hsn: String(l.hsn || (mm && mm.hsn) || ''), qty, uom: String(l.uom || (mm && mm.uom) || 'NOS').toUpperCase(), rate: num(l.rate) || (qty ? pbR2(num(l.amount) / qty) : 0), gst: l.gst_pct != null ? num(l.gst_pct) : (mm ? num(mm.gst) : 0), gst_read: l.gst_pct != null, matched: !!mm }; }) });
+      lines: (b.lines || []).map(l => pbAiLine(l, pbMatchItem(l.description, l.hsn))) });
     if (!d.state && b.vendor_state) d.state = String(b.vendor_state);
-    const bt = { taxable: num(b.taxable), cgst: num(b.cgst), sgst: num(b.sgst), igst: num(b.igst) };
-    d.bill_tax = bt; d.tax_type = bt.igst > 0 ? 'IGST' : (bt.cgst > 0 || bt.sgst > 0) ? 'CGST+SGST' : '';
-    const tTax = bt.cgst + bt.sgst + bt.igst, tBase = bt.taxable || d.lines.reduce((t, l) => t + num(l.qty) * num(l.rate), 0);
-    if (tTax > 0 && tBase > 0) { const pct = [0, 0.25, 3, 5, 12, 18, 28].reduce((a, x) => Math.abs(x - tTax / tBase * 100) < Math.abs(a - tTax / tBase * 100) ? x : a, 0); d.lines.forEach(l => { if (!(num(l.gst) > 0) && !l.gst_read) l.gst = pct; }); }
+    pbAiTax(d, b);
     if (!d.lines.length) d.lines = [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }];
     flash('Bill read. Check every field before saving.' + (d.ai.unclear.length ? ' Not clear: ' + esc(d.ai.unclear.join(', ')) : ''));
   } catch (e) { flash(esc(e.message), 'err'); }
@@ -136,22 +145,23 @@ VIEWS.pbills = {
     if (PB_UI.d) { setMain(pbFormHtml()); pbBind(); return; }
     const q = norm(PB_UI.q);
     const rows = pbAll().filter(b => PB_UI.st === 'all' || (PB_UI.st === 'pending' ? !b.tally_at : !!b.tally_at)).filter(b => !q || norm([b.no, b.vendor, b.bill_no, b.gstin].join(' ')).includes(q)).sort((a, b) => (b.at || '') < (a.at || '') ? -1 : 1);
-    const pend = pbAll().filter(b => !b.tally_at).length, pc = tallyPc();
+    const pend = pbAll().filter(b => !b.tally_at).length, pc = tallyPc(), canGo = pbAll().filter(b => !b.tally_at && !pbWhy(b).length).length;
     let h = '<div class="toolbar">' + seg('pbSt', [{ v: 'all', l: 'All' }, { v: 'pending', l: 'Not in Tally (' + pend + ')' }, { v: 'sent', l: 'In Tally' }], PB_UI.st) +
       '<input id="pbQ" placeholder="Find vendor, bill no., GSTIN" value="' + esc(PB_UI.q) + '"><span class="grow"></span>' +
       '<label class="chip" title="Tick on the computer where TallyPrime runs"><input type="checkbox" id="pbPc"' + (pc ? ' checked' : '') + '> This computer has Tally</label>' +
       (ed ? '<button class="btn" data-act="tl-mast" title="Tally › E: Export › Masters › All Masters (XML)">⬆ Tally masters</button><button class="btn" data-act="pb-g2b" title="GSTR-2B / 2A Excel: GSTIN of supplier, Trade/Legal name, Invoice number, … Taxable Value, Integrated / Central / State Tax">⬆ GSTR-2B Excel</button><button class="btn primary" data-act="pb-new">+ Upload bill</button>' : '') +
-      (ed && pc && pend ? '<button class="btn primary" data-act="pb-send-all">Send all to Tally (' + pend + ')</button>' : '') + '</div>';
+      (ed && pc && canGo ? '<button class="btn primary" data-act="pb-send-all">Send all to Tally (' + canGo + ')</button>' : '') + '</div>';
     { const c = tallyCfg(); h += '<div class="small muted" style="margin:-4px 0 8px">Tally: <b>' + esc(c.url) + '</b> · ' + (c.edu ? '<span class="pend-txt">Educational mode ON — vouchers go dated the 1st of the bill month (free Tally takes only the 1st, 2nd and 31st)</span>' : 'Educational mode OFF — vouchers go with the bill date (a free / Educational Tally will refuse dates other than the 1st, 2nd and 31st)') + (isSuperAdmin() ? ' · change in Accounts › Tally Sync › ⚙ Settings' : '') + '<br>' + tallyMastLine() + '<br>' + tallyAutoLine() + '</div>'; }
-    h += '<div class="tbl-wrap"><table><tr><th>Bill No</th><th>Bill Date</th><th>Vendor</th><th>GSTIN</th><th>Entered</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>File</th><th>Tally</th><th></th></tr>' +
+    h += '<div class="tbl-wrap"><table><tr><th>Bill No</th><th>Bill Date</th><th>Vendor</th><th>GSTIN</th><th>Gate Entry</th><th>GRN No</th><th>Entered</th><th class="num">Items</th><th class="num">Taxable ₹</th><th class="num">GST ₹</th><th class="num">Total ₹</th><th>File</th><th>Tally</th><th></th></tr>' +
       (rows.length ? rows.slice(0, PB_UI.limit || 200).map(b => { const k = pbCalc(b); const V = { why: pbWhy(b, k) };
-        return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
+        return '<tr><td><b>' + esc(b.bill_no) + '</b></td><td class="nowrap">' + fmtD(b.bill_date) + '</td><td>' + esc(b.vendor) + '</td><td class="nowrap">' + esc(b.gstin || '') + '</td><td class="nowrap">' + esc(b.inward_no || '') + '</td><td class="nowrap">' + esc(b.grn_no || '') + '</td><td class="nowrap">' + fmtDT(b.at) + '<div class="small muted">' + esc(b.by || '') + '</div></td>' +
           '<td class="num">' + (k.acct ? '<span class="muted small" title="from GSTR-2B: ledger entry, no items">2B</span>' : k.lines.length) + '</td><td class="num">' + money(k.taxable) + '</td><td class="num">' + money(k.tax) + (k.inter ? ' <span class="muted small">IGST</span>' : '') + '</td><td class="num"><b>' + money(k.total) + '</b></td>' +
-          '<td>' + (b.file || b.file_path ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
+          '<td>' + (b.file || b.file_path || b.inward_id ? '<a data-act="pb-file" data-id="' + esc(b.id) + '">View</a>' : '') + '</td>' +
           '<td>' + (b.tally_at ? '<span class="ok-txt">Sent</span><div class="small muted">' + fmtDT(b.tally_at) + ' · ' + esc(b.tally_by || '') + '</div>' : V.why.length ? '<span class="late-txt small">' + esc(V.why.join(', ')) + '</span>' : '<span class="pend-txt">Pending</span>') + '</td>' +
           '<td class="nowrap right">' + (ed && pc && !V.why.length ? '<button class="btn sm' + (b.tally_at ? '' : ' primary') + '" data-act="pb-send" data-id="' + esc(b.id) + '"' + (b.tally_at ? ' data-confirm="' + esc(b.no) + ' was already sent to Tally. Send again? Check Tally first so it is not entered twice."' : '') + '>' + (b.tally_at ? 'Send again' : 'Send to Tally') + '</button> ' : '') +
-          (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && !b.tally_at && b.mode !== 'acct' ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
-        : '<tr><td colspan="12" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>' +
+          (!V.why.length ? '<button class="btn sm ghost" data-act="pb-xml" data-id="' + esc(b.id) + '">XML</button> ' : '') + (ed && b.src === 'gate' && !b.tally_at && !b.checked && b.scan !== 'reading' && pbGateCan() ? '<button class="btn sm ghost" data-act="pb-rescan" data-id="' + esc(b.id) + '">Read again</button> ' : '') +
+          (ed && !b.tally_at && b.mode !== 'acct' ? '<button class="btn sm ghost" data-act="pb-edit" data-id="' + esc(b.id) + '">Edit</button> <button class="btn sm ghost" data-act="pb-del" data-id="' + esc(b.id) + '" data-confirm="Cancel ' + esc(b.no) + '?">✕</button>' : '') + '</td></tr>'; }).join('')
+        : '<tr><td colspan="14" class="empty">No purchase bills yet' + (ed ? ' — press + Upload bill' : '') + '</td></tr>') + '</table></div>' +
       (rows.length > (PB_UI.limit || 200) ? '<div class="toolbar" style="justify-content:center"><span class="muted small">Showing ' + (PB_UI.limit || 200) + ' of ' + rows.length + ' — search to find a bill, or</span><button class="btn" data-act="pb-more">Show 500 more</button></div>' : '');
     if (!pc) h += '<div class="small muted" style="margin-top:8px">Send to Tally works on the computer that runs TallyPrime — open Nexus there and tick "This computer has Tally". XML download works anywhere.</div>';
     setMain(h);
@@ -230,7 +240,7 @@ function pbBind() {
   });
 }
 ACTIONS['pb-new'] = () => { if (!pbCan()) return; PB_UI.d = { id: '', vendor: '', gstin: '', state: '', bill_no: '', bill_date: todayYmd(), po_no: '', freight: '', total: '', lines: [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }], file: '' }; VIEWS.pbills.render(); };
-ACTIONS['pb-edit'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; PB_UI.d = clone(b); VIEWS.pbills.render(); };
+ACTIONS['pb-edit'] = el => { const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.tally_at) return; PB_UI.d = clone(b); if (b.src === 'gate' && !b.file && !b.file_path) PB_UI.d.file = (Store.get('inwards', b.inward_id) || {}).photo || ''; if (!(PB_UI.d.lines || []).length) PB_UI.d.lines = [{ item: '', hsn: '', qty: '', uom: 'NOS', rate: '', gst: 18 }]; VIEWS.pbills.render(); };
 ACTIONS['pb-cancel'] = () => { PB_UI.d = null; PB_UI.busy = false; VIEWS.pbills.render(); };
 ACTIONS['pb-ai'] = () => { if (PB_UI.keep) PB_UI.keep(); pbAiRead(false); };
 ACTIONS['pb-ai2'] = () => { if (PB_UI.keep) PB_UI.keep(); pbAiRead(true); };
@@ -265,6 +275,7 @@ ACTIONS['pb-save'] = async el => {
   if (fileRec) { rec.file = ''; rec.file_path = fileRec.path; rec.file_type = fileRec.type; rec.file_name = fileRec.name; rec.file_size = fileRec.size; }
   else if (d.fileObj && !(CLOUD && SB)) rec.file = d.file || '';   // demo / offline only
   else if (!d.file_path && d.file && !rec.file_path) rec.file = d.file;   // an older bill that kept its file in the record
+  if (rec.src === 'gate') { if (!rec.file_path) rec.file = ''; Object.assign(rec, { checked: true, checked_by: ME.name, checked_at: nowIso(), check: [], scan: 'done', scan_err: '' }); }
   Store.put('purchase_bills', rec); audit(isNew ? 'pbill.create' : 'pbill.edit', rec.no, rec.vendor + ' · bill ' + rec.bill_no + ' · ₹' + money(rec.total) + (d.ai ? ' · AI read' : ''));
   PB_UI.d = null; flash('Bill ' + esc(rec.bill_no) + ' saved.' + (tallyCfg().auto ? ' It goes to Tally by itself (auto-sync).' : tallyPc() ? ' Press Send to Tally.' : '')); VIEWS.pbills.render();
   if (tallyCfg().auto && tallyPc()) setTimeout(() => tallyAutoRun().catch(e => console.error(e)), 1500);
@@ -275,7 +286,7 @@ ACTIONS['pb-send'] = async el => {
   const V = pbVoucher(b); if (V.why.length) { flash(esc(b.no + ': ' + V.why.join(', ')), 'err'); el.disabled = false; return; }
   try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1500)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
   catch (e) { el.disabled = false; flash('Tally not reachable at ' + esc(tallyCfg().url) + ' — is TallyPrime open on this computer with the server on (port 9000)?', 'err'); return; }
-  b.tally_at = nowIso(); b.tally_by = ME.name; b.tally_sends = (b.tally_sends || 0) + 1; Store.put('purchase_bills', b);
+  b.tally_at = nowIso(); b.tally_by = ME.name; b.tally_sends = (b.tally_sends || 0) + 1; Store.put('purchase_bills', b); pbAfterSend(b);
   audit('tally.pbill', b.no, b.vendor + ' · bill ' + b.bill_no + ' · ₹' + money(V.total) + (tallyCfg().edu ? ' · educational date ' + fmtD(V.date) : ''));
   flash(esc(b.no) + ' sent to Tally (₹' + money(V.total) + '). Check it in Tally › Day Book' + (tallyCfg().edu ? ' on ' + fmtD(V.date) : '') + '.'); VIEWS.pbills.render();
 };
@@ -364,7 +375,7 @@ ACTIONS['pb-send-all'] = async el => {
     const V = pbVoucher(b);
     try { await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V); }
     catch (e) { bad.push(b.bill_no + ': Tally not reachable'); break; }
-    const x = Store.get('purchase_bills', b.id); x.tally_at = nowIso(); x.tally_by = ME.name; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); ok++;
+    const x = Store.get('purchase_bills', b.id); x.tally_at = nowIso(); x.tally_by = ME.name; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); pbAfterSend(x); ok++;
     await new Promise(r => setTimeout(r, 400));
   }
   audit('tally.pbill_all', 'Purchase Bills', ok + ' sent' + (bad.length ? ', stopped: ' + bad.join('; ') : ''));
@@ -377,7 +388,7 @@ ACTIONS['pb-send-all'] = async el => {
 async function pbSendOne(b) {
   const V = pbVoucher(b); if (V.why.length) return b.bill_no + ': ' + V.why.join(', ');
   await tallyPost(tallyMastersXml(V)); await new Promise(r => setTimeout(r, 1200)); await tallyPost(tallyVoucherXml(V)); tallyRemember(V);
-  const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); }
+  const x = Store.get('purchase_bills', b.id); if (x) { x.tally_at = nowIso(); x.tally_by = ME.name + ' (auto)'; x.tally_sends = (x.tally_sends || 0) + 1; Store.put('purchase_bills', x); pbAfterSend(x); }
   audit('tally.pbill', b.bill_no, b.vendor + ' · ₹' + money(V.total) + ' · auto-sync');
   return '';
 }
@@ -388,6 +399,7 @@ async function tallyAutoRun() {
   try { const l = JSON.parse(localStorage.getItem(lockKey) || 'null'); if (l && l.t > now - 90000 && l.id !== TL_AUTO.id) return; localStorage.setItem(lockKey, JSON.stringify({ id: TL_AUTO.id, t: now })); } catch (e) { }
   TL_AUTO.busy = true; let sent = 0; const bad = [];
   try {
+    pbGateReconcile();
     for (const b of pbAll().filter(x => !x.tally_at && !pbWhy(x).length)) {
       try { const e = await pbSendOne(b); if (e) bad.push(e); else sent++; } catch (e) { TL_AUTO.lastErr = 'Tally not reachable — is TallyPrime open?'; break; }
       await new Promise(r => setTimeout(r, 400));
@@ -425,3 +437,166 @@ async function pbAddrBeforeSend(b) {
 }
 
 ACTIONS['pb-more'] = () => { PB_UI.limit = (PB_UI.limit || 200) + 500; VIEWS.pbills.render(); };
+
+/* ---------- Gate entry → purchase bill ----------
+   Saving a gate entry of an invoice reads the invoice photo (nx-ai, action 'bill' — open to every Nexus user, it only
+   reads the file sent) and makes the bill gb-<gate entry id>: vendor, bill no. and date from the gate entry, lines,
+   GST, freight and total from the photo. What does not agree (GSTIN, bill no., qty, rate against the PO, an item not
+   found, totals) is listed in `check`; such a bill waits for Accounts to open and save it. A bill with nothing to check
+   is ready. Either way it goes to Tally only after its GRN is final, and that GRN then does not go from Tally Sync.
+   Any signed-in Store / Accounts user's Nexus picks up gate entries that have no bill yet (every 3 minutes). */
+const pbGateId = iw => 'gb-' + iw.id;
+const pbGateCan = () => typeof aiCall === 'function' && (CLOUD ? !!(typeof SB !== 'undefined' && SB && CLOUD_OK) : !!window.NX_AI_DEMO);
+const pbInvRejected = iw => iw.inv_status === 'Rejected' || iw.status === 'Invoice Rejected';
+const pbGateWanted = iw => (iw.bill_type || 'Invoice') === 'Invoice' && !!iw.photo && !pbInvRejected(iw);
+// the bill that carries a GRN's invoice to Tally: the gate bill of its gate entry, or a bill of the same number already sent
+const pbForGrn = g0 => pbAll().find(b => (b.inward_id && b.inward_id === g0.inward_id) || (b.tally_at && norm(b.bill_no) === norm(g0.invoice) && norm(b.vendor) === norm(g0.vendor))) || null;
+function pbGateWhy(d) {
+  const why = []; const iw = Store.get('inwards', d.inward_id);
+  if (d.scan === 'reading') why.push('the invoice is being read');
+  if (!d.checked && (d.check || []).length) why.push('check: ' + d.check.join('; '));
+  if (!iw) return why;
+  if (pbInvRejected(iw)) { why.push('invoice rejected at approval'); return why; }
+  const gs = Store.all('grns').filter(g => g.inward_id === iw.id);
+  if (!gs.length || gs.some(g => g.hold || !g.released_at)) why.push('waits for the GRN (' + (typeof inwardStage === 'function' ? inwardStage(iw) : iw.status) + ')');
+  else if (!d.tally_at && gs.some(g => g.tally_at && !g.tally_via_bill)) why.push('already in Tally as GRN ' + gs[0].no + ' (Tally Sync)');
+  return why;
+}
+// a bill line → the Nexus item: the name itself, then the invoice approver's note (invoice item name → item code), then the PO
+function pbGateMatch(l, iw, po) {
+  const exact = pbMatchItem(l.description, l.hsn); if (exact) return exact;
+  const toks = s => norm(s).split(/[^a-z0-9]+/).filter(Boolean); const dt = new Set(toks(l.description));
+  const codes = Array.from(new Set((iw.grn_notes || []).filter(n => n.code && n.inv_item).filter(n => { const t = toks(n.inv_item); return t.length && t.every(x => dt.has(x)); }).map(n => n.code)));
+  if (codes.length === 1 && matBy(codes[0])) return matBy(codes[0]);
+  if (!po) return null;
+  const pls = (po.lines || []).filter(x => !x.cancelled); const mats = Array.from(new Set(pls.map(x => x.material)));
+  const rate = num(l.rate) || (num(l.qty) ? num(l.amount) / num(l.qty) : 0);
+  const near = c => pls.some(x => x.material === c && num(x.rate) > 0 && Math.abs(num(x.rate) - rate) <= num(x.rate) * 0.2);
+  if (mats.length === 1) return !rate || near(mats[0]) || !pls.some(x => num(x.rate) > 0) ? matBy(mats[0]) || null : null;
+  if (rate > 0) { const hit = mats.filter(c => pls.some(x => x.material === c && Math.abs(num(x.rate) - rate) <= Math.max(0.005, rate * 0.005))); if (hit.length === 1) return matBy(hit[0]) || null; }
+  // the PO item whose name shares the most words with the bill's, then the only one whose PO rate is near the bill's
+  const sc = mats.map(c => ({ c, n: toks((matBy(c) || {}).name || '').filter(t => t.length > 2 && dt.has(t)).length })).sort((x, y) => y.n - x.n);
+  if (sc[0].n > 0 && (sc.length < 2 || sc[0].n > sc[1].n)) return matBy(sc[0].c) || null;
+  if (rate > 0) { const hit = mats.filter(near); if (hit.length === 1) return matBy(hit[0]) || null; }
+  return null;
+}
+const pbUnitKey = u => { const k = String(u || '').toUpperCase().replace(/[^A-Z]/g, '').replace(/S$/, ''); return { NO: 'PC', PCS: 'PC', PIECE: 'PC', KGS: 'KG', MTR: 'M', METER: 'M', METRE: 'M' }[k] || k; };
+// the read bill against the gate entry, the vendor master and the PO
+function pbGateBuild(rec, iw, r) {
+  const b = r.bill || {}; const po = iw.po_no ? Store.all('purchase_orders').find(x => norm(x.no) === norm(iw.po_no)) || null : null; const check = [];
+  rec.ai = { model: r.model || '', unclear: b.unclear || [], at: nowIso() };
+  rec.lines = (b.lines || []).filter(l => String(l.description || '').trim() && num(l.qty) > 0).map(l => {
+    const mm = pbGateMatch(l, iw, po); const x = pbAiLine(l, mm);
+    if (!mm) check.push('item "' + x.desc.slice(0, 40) + '" is not a Nexus item');
+    else {
+      if (pbUnitKey(x.uom) !== pbUnitKey(mm.uom)) check.push(mm.code + ': unit on the bill ' + x.uom + ', item is in ' + (mm.uom || '—')); else x.uom = String(mm.uom || x.uom).toUpperCase();
+      const pr = po ? (po.lines || []).filter(p => p.material === mm.code && num(p.rate) > 0).map(p => num(p.rate)) : [];
+      if (pr.length && x.rate > 0 && !pr.some(p => Math.abs(p - x.rate) <= Math.max(0.01, p * 0.01))) check.push(mm.code + ': rate on the bill ₹' + x.rate + ', PO rate ₹' + pr[0]);
+    }
+    return x;
+  });
+  rec.freight = num(b.freight) || 0; rec.freight_gst = ''; rec.total = pbR2(b.total);
+  pbAiTax(rec, b);
+  rec.lines = rec.lines.map(l => ({ item: l.item, desc: l.desc, hsn: String(l.hsn || '').trim(), qty: l.qty, uom: l.uom, rate: l.rate, gst: num(l.gst) }));
+  const k = pbCalc(rec); rec.taxable = k.taxable; rec.tax = k.tax;
+  const g = pbGstin(b.vendor_gstin);
+  if (g && rec.gstin && g !== rec.gstin) check.push('GSTIN on the bill ' + g + ', vendor master has ' + rec.gstin);
+  if (!rec.gstin && g) rec.gstin = g;
+  if (!rec.state) rec.state = rec.gstin.length === 15 ? gstState(rec.gstin) : String(b.vendor_state || '');
+  if (b.bill_no && billKey(b.bill_no) !== billKey(iw.bill_no)) check.push('bill no. on the photo reads ' + b.bill_no + ', gate entry says ' + iw.bill_no);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(b.bill_date || '') && b.bill_date !== iw.bill_date) check.push('bill date on the photo reads ' + fmtD(b.bill_date) + ', gate entry says ' + fmtD(iw.bill_date));
+  if (!rec.lines.length) check.push('no item lines could be read');
+  else {
+    const q = r3(rec.lines.reduce((t, l) => t + num(l.qty), 0)); if (Math.abs(q - num(iw.qty)) > 1e-6) check.push('qty on the bill ' + qtyFmt(q) + ', gate entry qty ' + qtyFmt(iw.qty));
+    if (!(rec.total > 0)) check.push('bill total could not be read');
+    else if (Math.abs(k.round) > 5) check.push('lines + GST + freight ₹' + money(k.calc) + ', bill total ₹' + money(k.total));
+    const bt = rec.bill_tax || {}; const bts = num(bt.cgst) + num(bt.sgst) + num(bt.igst);
+    if (bts > 0 && (Math.abs(bts - k.tax) > 1 || (num(bt.igst) > 0) !== k.inter)) check.push('GST on the bill ₹' + money(bts) + ', Nexus works out ₹' + money(k.tax) + (k.inter ? ' IGST' : ' CGST + SGST'));
+    if (k.cs && k.vs && k.inter !== (norm(k.cs) !== norm(k.vs))) check.push('the bill charges ' + (k.inter ? 'IGST' : 'CGST + SGST') + ' but the vendor is in ' + k.vs + (k.inter ? ', our own state' : ''));
+  }
+  rec.check = check; rec.scan = 'done'; rec.scan_err = '';
+  return rec;
+}
+// reads the gate entry's invoice and saves its bill; never throws
+async function pbGateScan(iw, better) {
+  try {
+    if (!iw || !pbGateWanted(iw) || !pbGateCan()) return null;
+    const id = pbGateId(iw); const cur = Store.get('purchase_bills', id);
+    if (cur && (cur.cancelled || cur.tally_at || cur.checked)) return cur;
+    const v = vendorBy(iw.vendor) || {};
+    // the stub goes first: it shows at once in Purchase Bills and tells other computers this one is being read
+    Store.put('purchase_bills', Object.assign(cur || { id, at: nowIso(), by: ME.name }, { src: 'gate', inward_id: iw.id, inward_no: iw.no, grn_no: iw.grn_no || '', no: iw.bill_no, vendor: iw.vendor, gstin: pbGstin(v.gstin), state: v.state || '', address: v.address || '',
+      bill_no: iw.bill_no, bill_date: iw.bill_date, po_no: iw.po_no || '', lines: [], freight: 0, freight_gst: '', total: 0, taxable: 0, tax: 0, tax_type: '', bill_tax: null, file: '', check: [], scan: 'reading', scan_err: '', scan_at: nowIso(), scan_tries: ((cur && cur.scan_tries) || 0) + 1 }));
+    if (curView().v === 'pbills' && !PB_UI.d) VIEWS.pbills.render();
+    let src = iw.photo; let err = '', r = null;
+    try {
+      if (/^data:image\//.test(src) && dataUrlBytes(src) > 3.5 * 1024 * 1024) src = await new Promise(ok => { const im = new Image(); im.onload = () => ok(imgShrink(im, 2600, 3.5 * 1024 * 1024, 1600)); im.onerror = () => ok(iw.photo); im.src = iw.photo; });
+      const m = /^data:([^;]+);base64,(.*)$/.exec(src); if (!m) throw new Error('the gate photo is not a picture or a PDF');
+      r = await aiCall({ action: 'bill', data: m[2], media_type: m[1] === 'image/jpg' ? 'image/jpeg' : m[1], better: !!better });
+    } catch (e) { err = String((e && e.message) || e).slice(0, 200); }
+    const rec = Store.get('purchase_bills', id); if (!rec || rec.cancelled || rec.tally_at || rec.checked) return rec;
+    const now = Store.get('inwards', iw.id) || iw;
+    if (err) Object.assign(rec, { scan: 'failed', scan_err: err, check: ['the invoice could not be read (' + err + ')'] }); else pbGateBuild(rec, now, r);
+    Store.put('purchase_bills', rec);
+    audit('pbill.gate', rec.no, now.no + ' · ' + rec.vendor + (err ? ' · not read: ' + err : ' · ₹' + money(rec.total) + ' · ' + rec.lines.length + ' line(s) · ' + (rec.check.length ? 'to check: ' + rec.check.join('; ') : 'ready')));
+    if (curView().v === 'pbills' && !PB_UI.d) VIEWS.pbills.render();
+    return rec;
+  } catch (e) { console.error(e); return null; }
+}
+// the gate entry moved on: a rejected invoice takes its bill away, a corrected bill no. / date follows, the approver's item notes are used
+function pbGateReconcile() {
+  try {
+    if (typeof ME === 'undefined' || !ME || !(pbCan() || can('store', 'edit'))) return;
+    Store.all('purchase_bills').filter(b => b.src === 'gate' && !b.cancelled && !b.tally_at).forEach(b => {
+      const iw = Store.get('inwards', b.inward_id); if (!iw) return;
+      if (pbInvRejected(iw)) { Object.assign(b, { cancelled: true, cancelled_by: 'Nexus', cancelled_at: nowIso(), cancel_reason: 'invoice rejected at approval' }); Store.put('purchase_bills', b); audit('pbill.cancel', b.no, b.vendor + ' · invoice rejected at approval (' + iw.no + ')'); return; }
+      if (b.checked) return;
+      if (iw.bill_no !== b.bill_no || iw.bill_date !== b.bill_date || (iw.grn_no || '') !== (b.grn_no || '')) { Object.assign(b, { no: iw.bill_no, bill_no: iw.bill_no, bill_date: iw.bill_date, grn_no: iw.grn_no || '', check: (b.check || []).filter(c => !/^bill (no\.|date) on the photo/.test(c)) }); Store.put('purchase_bills', b); }
+    });
+  } catch (e) { console.error(e); }
+}
+// the invoice approver has named the items: lines still under the vendor's own name take the Nexus item
+function pbGateRemap(iw) {
+  try {
+    const b = Store.get('purchase_bills', pbGateId(iw)); if (!b || b.cancelled || b.tally_at || b.checked || b.scan !== 'done') return;
+    const po = iw.po_no ? Store.all('purchase_orders').find(x => norm(x.no) === norm(iw.po_no)) || null : null; let ch = false;
+    b.lines.forEach(l => { if (Store.all('materials').some(m => norm(m.name) === norm(l.item))) return; const mm = pbGateMatch({ description: l.desc || l.item, hsn: l.hsn, qty: l.qty, rate: l.rate }, iw, po); if (!mm) return;
+      const tag = 'item "' + String(l.desc || l.item).slice(0, 40) + '" is not a Nexus item'; b.check = (b.check || []).filter(c => c !== tag);
+      l.item = mm.name; if (!l.hsn) l.hsn = mm.hsn || ''; if (pbUnitKey(l.uom) === pbUnitKey(mm.uom)) l.uom = String(mm.uom || l.uom).toUpperCase(); else b.check.push(mm.code + ': unit on the bill ' + l.uom + ', item is in ' + (mm.uom || '—')); ch = true; });
+    if (ch) { Store.put('purchase_bills', b); if (curView().v === 'pbills' && !PB_UI.d) VIEWS.pbills.render(); }
+  } catch (e) { console.error(e); }
+}
+// gate entries with no bill yet (made before this, or the reading failed): oldest first
+function pbGateTodo() {
+  return Store.all('inwards').filter(pbGateWanted).filter(iw => {
+    const b = Store.get('purchase_bills', pbGateId(iw));
+    if (!b) return !Store.all('grns').some(g => g.inward_id === iw.id && g.tally_at) && !pbAll().some(x => billKey(x.bill_no) === billKey(iw.bill_no) && norm(x.vendor) === norm(iw.vendor));
+    if (b.cancelled || b.tally_at || b.checked || b.scan === 'done') return false;
+    const age = Date.now() - new Date(b.scan_at || 0).getTime();
+    return b.scan === 'reading' ? age > 5 * 60000 : (b.scan_tries || 0) < 3 && age > 10 * 60000;
+  }).sort((a, b) => (a.at || '') < (b.at || '') ? -1 : 1);
+}
+const PB_GATE = { busy: false };
+async function pbGateSync() {
+  if (PB_GATE.busy || typeof ME === 'undefined' || !ME || !pbGateCan() || !(pbCan() || can('store', 'edit'))) return;
+  PB_GATE.busy = true;
+  try { pbGateReconcile(); for (const iw of pbGateTodo().slice(0, 3)) await pbGateScan(iw); } finally { PB_GATE.busy = false; }
+}
+setInterval(() => { pbGateSync().catch(e => console.error(e)); }, 180000);
+setTimeout(() => { pbGateSync().catch(e => console.error(e)); }, 20000);
+ACTIONS['pb-rescan'] = async el => {
+  const b = Store.get('purchase_bills', el.dataset.id); if (!b || !pbCan() || b.src !== 'gate' || b.tally_at || b.checked) return;
+  const iw = Store.get('inwards', b.inward_id); if (!iw || !iw.photo) { flash('The gate entry has no invoice photo.', 'err'); return; }
+  el.disabled = true; flash('Reading the invoice of ' + esc(b.bill_no) + '…');
+  const r = await pbGateScan(iw, true);
+  if (r && r.scan === 'done') flash('Bill ' + esc(r.bill_no) + ' read.' + (r.check.length ? ' To check: ' + esc(r.check.join('; ')) : ' Nothing to check.')); else flash('Could not read the invoice' + (r && r.scan_err ? ': ' + esc(r.scan_err) : '') + '.', 'err');
+  VIEWS.pbills.render();
+};
+// a gate bill in Tally: its GRN is in Tally with it, and the Accounts task "Tally Entry — GRN …" is done
+function pbAfterSend(b) {
+  try {
+    if (b.src !== 'gate') return; const at = b.tally_at || nowIso();
+    Store.all('grns').filter(g => g.inward_id === b.inward_id).forEach(g => { const x = Store.get('grns', g.id); if (!x) return; Object.assign(x, { tally_at: at, tally_by: b.tally_by || ME.name, tally_amt: b.total, tally_via_bill: b.id }); Store.put('grns', x); });
+    if (b.grn_no) Store.all('checklist').filter(t => t.kind === 'tally_entry' && String(t.title || '').includes('GRN ' + b.grn_no + ' ')).forEach(t => { t.done = t.done || {}; if (!t.done.once) { t.done.once = { at, by: ME.name, remark: 'Sent to Tally from Purchase Bills' }; t.done_at = at; Store.put('checklist', t); } });
+  } catch (e) { console.error(e); }
+}

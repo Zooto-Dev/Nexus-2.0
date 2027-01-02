@@ -619,6 +619,7 @@ ACTIONS['inw-save'] = () => {
     req_by: U.bt === 'Sample' ? U.req : '', sample_item: U.bt === 'Sample' ? U.item : '' });
   if (smp && typeof autoTask === 'function') { try { const ru = Store.all('users').find(u => norm(u.name) === norm(U.req)); if (ru && ru.doer) autoTask('Approve sample — ' + U.ven + ' · ' + billNo + ' (' + ((matBy(U.item) || {}).name || U.item) + ')', ru.doer, 0, { kind: 'sample_approve', inward_id: i.id, party: U.ven, ref: billNo }, 'Gate entry'); } catch (e) { console.error(e); } }
   audit('inward.create', i.no, U.bt + ' · ' + U.ven + (smp ? '' : ' · ' + U.po) + ' · ' + billNo + ' · ' + grnNo + (U.bt === 'Sample' ? ' · asked by ' + U.req + ' · ' + U.item : '')); waSend('gate_entry', i.id);
+  if (typeof pbGateScan === 'function') pbGateScan(i);   // the invoice is read now and its purchase bill waits in Accounts › Purchase Bills
   Object.assign(U, { form: false, ven: '', po: '', f: {}, photo: '', qcDoc: '', req: '', item: '' });
   flash(esc(i.no) + ' saved — GRN No ' + esc(grnNo) + '. ' + (U.bt === 'Sample' ? 'Waiting for ' + esc(U.req) + ' to approve it.' : 'Invoice approval pending.')); VIEWS.inward.render();
 };
@@ -719,6 +720,7 @@ ACTIONS['ia-approve'] = el => {
   i.inv_status = 'Approved'; i.grn_notes = notes; i.inv_by = ME.name; i.inv_at = nowIso(); i.inv_hold_reason = '';
   if (inwIsSample(i)) sampleTaskClose(i, 'approved');
   Store.put('inwards', i); audit('inward.invoice_approve', i.no, i.bill_no + ' · ' + notes.length + ' note(s)'); if ((i.qc || []).length) waSend('invoice_approved', i.id);
+  if (typeof pbGateRemap === 'function') pbGateRemap(i);
   IA_UI.view = null; IA_UI.notes = []; flash(esc(i.bill_no) + ' approved.' + ((i.qc || []).length ? ' QC check pending.' : ' Ready for GRN.')); iaAfter();
 };
 ACTIONS['ia-confirm'] = el => {

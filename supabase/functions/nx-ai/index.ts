@@ -1,5 +1,6 @@
 // Nexus AI: "Ask Nexus" (questions answered from live Nexus data) and bill / invoice reading.
 // Only users the Super Admin ticks in Settings → AI access (settings.main.ai_users) may call it; Super Admin always can.
+// Bill reading (action 'bill') is open to every signed-in Nexus user.
 // Secret (Supabase → Edge Functions → Secrets): ANTHROPIC_API_KEY. It never leaves this function.
 // The model only READS: count / search / get over a fixed list of collections, plus the tasks list the app sends; contact fields are stripped.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -128,7 +129,9 @@ Deno.serve(async (req) => {
     const st = (sRow?.data || {}) as Doc;
     const meUser = (uRows || []).map((r: { data: Doc }) => r.data).find((u: Doc) => String(u.email || '').toLowerCase() === String(me.email || '').toLowerCase()) || {};
     const allowed = me.role === 'superadmin' || (st.ai_users || []).includes(meUser.id);
-    if (!allowed) return out({ error: 'AI access is not given to you. Ask the Super Admin.' }, 403);
+    // Reading a bill works only on the file the caller sends, so every Nexus user may do it: each invoice is read at the
+    // gate (Store > Inwarding) to make its purchase bill. Ask Nexus and the BOM check read Nexus data: ticked users only.
+    if (!allowed && b.action !== 'bill') return out({ error: 'AI access is not given to you. Ask the Super Admin.' }, 403);
     const key = Deno.env.get('ANTHROPIC_API_KEY') || '';
     if (!key) return out({ error: 'AI is not set up yet (ANTHROPIC_API_KEY secret missing).' }, 400);
     const ai = new Anthropic({ apiKey: key });
